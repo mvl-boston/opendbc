@@ -124,6 +124,14 @@ NIDEC_SPEED_BANDS = (
   ("high", 16.0),
 )
 
+# MDX 3G: steer torque bound (CAN counts) while any brake is commanded. The EPS faults above it, so the
+# bound applies instantly on the same tick the brake command goes non-zero, however small. It is only
+# released MDX_BRAKE_STEER_LIMIT_HOLD after the brake command returns to zero: the Nidec brake command
+# flickers 0 <-> on at low speed (route 0000010e: 469 clipped runs, median 2-3 ticks long, median gap
+# 0.1 s), so without the hold the wire toggled 433 <-> 233 for the whole turn.
+MDX_BRAKE_STEER_LIMIT = 233
+MDX_BRAKE_STEER_LIMIT_HOLD = int(1.0 / DT_CTRL)
+
 # the low/high nodes keep the param keys the two-band scheme persisted, so learned state survives
 NIDEC_GAS_FACTOR_KEYS: dict[str, str] = {band: f"HondaGasFactor{band}Params" for band, _ in NIDEC_GAS_BANDS}
 NIDEC_GAS_FACTOR_KEYS["low"] = "HondaGasFactorLowParams"
@@ -260,6 +268,8 @@ class CarController(CarControllerBase):
     self.gas = 0.0
     self.brake = 0.0
     self.last_torque = 0.0
+    self.steer_limit = 1.0                 # normalized |torque| bound in force this tick (1.0, or the MDX brake limit)
+    self.brake_steer_limit_frames = 0
     self.bosch_last_gas = 0
 
     self.lkas_button_send_remaining = 0
@@ -549,19 +559,30 @@ class CarController(CarControllerBase):
       if self.CP.carFingerprint not in HONDA_BOSCH:
         self.nidec_pid.reset()
 
-    # *** add the plant model's feedforward correction, then rate limit ***
-    # self.last_torque is what actually went to the EPS last tick (rate limiter + MDX brake clip
+    # *** add the plant model's feedforward correction, then bound the wire ***
+    # self.last_torque is what actually went to the EPS last tick (wire limits + MDX brake clip
     # applied); the model regresses measured lateral accel on it to identify the car's gain.
     steer_torque = self.lat_model.update(actuators.torque, self.last_torque, CC.latActive, CS.steer_control_active,
                                          CS.out.steeringPressed, CS.out.vEgo, actuators.curvature, CC.currentCurvature)
-    limited_torque = rate_limit(steer_torque, self.last_torque, -self.params.STEER_DELTA_DOWN * DT_CTRL,
-                                self.params.STEER_DELTA_UP * DT_CTRL)
-    # Lower steer limit only while the brake is actually commanded. It used to also apply whenever the
-    # PCM gas command was zero, which pinned the wire at 233/433 through most coasting low-speed turns
-    # (26% of sharp-demand time in route 0000010e) while the controller was asking for full torque.
-    if (self.CP.carFingerprint == CAR.ACURA_MDX_3G) and (self.apply_brake_last > 0):
-      brake_limit = float(233.0 / self.params.STEER_MAX)
-      limited_torque = float(np.clip(limited_torque, -brake_limit, brake_limit))
+    # ISO 11270 lateral jerk / lateral accel, applied in lateral-accel space through the identified speed
+    # gain (see lateral_model.limit). This replaces the fixed STEER_DELTA torque rate, which was the same
+    # jerk target evaluated with one linear gain for every speed: at town speeds it held the wheel's
+    # return to center to a fraction of the ISO rate, on the highway it allowed more than the ISO rate.
+    limited_torque = self.lat_model.limit(steer_torque, self.last_torque, CS.out.vEgo)
+    # MDX brake steer limit: 233 counts is an EPS fault boundary while the brake is commanded, so it
+    # clips the rate-limited output on the same tick the brake command goes non-zero (a wire above 233
+    # for even the rate limiter's descent is not acceptable). Only while the brake is actually
+    # commanded: the coast half (gas command zero) pinned the wire at 233/433 through most coasting
+    # low-speed turns in route 0000010e. Held for MDX_BRAKE_STEER_LIMIT_HOLD after the brake command
+    # returns to zero, so the flickering low-speed brake command does not toggle the wire 433 <-> 233
+    # (the buzz-then-let-go felt in hard low-speed turns); the rate limiter slews the release.
+    if self.CP.carFingerprint == CAR.ACURA_MDX_3G:
+      if self.apply_brake_last > 0:
+        self.brake_steer_limit_frames = MDX_BRAKE_STEER_LIMIT_HOLD
+      elif self.brake_steer_limit_frames > 0:
+        self.brake_steer_limit_frames -= 1
+    self.steer_limit = float(MDX_BRAKE_STEER_LIMIT / self.params.STEER_MAX) if self.brake_steer_limit_frames > 0 else 1.0
+    limited_torque = float(np.clip(limited_torque, -self.steer_limit, self.steer_limit))
     self.last_torque = limited_torque if CS.steer_control_active else 0.0
 
     # *** apply brake hysteresis ***
@@ -1217,7 +1238,10 @@ class CarController(CarControllerBase):
       if self.CP.carFingerprint in HONDA_BOSCH:
         steer_maxed = abs(apply_torque) >= self.params.STEER_MAX
       else:
-        steer_maxed = (abs(apply_torque) >= self.params.STEER_MAX) or not (CS.steer_control_active)
+        # against the bound actually in force, so the lane lines go grey when the MDX brake limit is
+        # what is holding the wire, not only at STEER_MAX. int() mirrors apply_torque's truncation
+        # (233/433 * 433 lands at 232 on one sign).
+        steer_maxed = (abs(apply_torque) >= int(self.steer_limit * self.params.STEER_MAX)) or not (CS.steer_control_active)
 
       lkas_state_change = None
       if self.CP.carFingerprint in (HONDA_BOSCH_RADARLESS | HONDA_BOSCH_CANFD):
@@ -1316,10 +1340,11 @@ class CarController(CarControllerBase):
                                                      CS.scm_ambient_light, self.CP.carFingerprint, bus=self.CAN.camera))
 
     new_actuators = actuators.as_builder()
-    # request plus only the limiting that actually happened (rate limiter, brake clip, steer_control_active),
+    # request plus only the limiting that actually happened (brake clip, rate limiter, steer_control_active),
     # NOT the wire torque: controlsd freezes the torque controller's integrator whenever this differs from the
     # request by >0.01, and torqued fits latAccelFactor to it (see lateral_model.py, "Reporting"). The wire
-    # torque is actuatorsOutput.torque + actuatorsOutput.brake.
+    # torque is actuatorsOutput.torque + actuatorsOutput.brake. steer_torque is the model output before the
+    # brake clip, so the clip is reported (route 00000114 09:22:58: 4.3 s of wire at 232 reported as unlimited).
     new_actuators.torque = float(actuators.torque + (self.last_torque - steer_torque))
     # actuatorsOutput gas/brake/speed: lateral model gain at this speed (m/s^2 per unit torque), feedforward
     # correction actually added this tick, and whether identification ran (was long-channel telemetry)
