@@ -4,11 +4,11 @@ import numpy as np
 
 from opendbc.car import DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.honda.lateral_model import (DEFAULT_LAT_ACCEL_FACTOR, FF_CORRECTION_MAX, FF_SATURATION_FADE, FILTER_TAU,
-                                             GAIN_BINS_MPH, GAIN_BINS_MS, GAIN_KEY_FMT, GAIN_MAX, GAIN_MIN, GAIN_PRIOR, MAX_LAT_ACCEL,
-                                             MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, PRESS_HOLDOFF, SHAPE_ANCHOR_LAT_ACCEL,
-                                             SHAPE_BINS_LAT_ACCEL, SHAPE_KEY_FMT, SHAPE_MAX, SHAPE_MIN, WIRE_RATE_MAX,
-                                             HondaLateralModel)
+from opendbc.car.honda.lateral_model import (CEILING_KEY, CEILING_MAX, CEILING_MIN, CEILING_PROBE, DEFAULT_LAT_ACCEL_FACTOR,
+                                             FF_CORRECTION_MAX, FF_SATURATION_FADE, FILTER_TAU, GAIN_BINS_MPH, GAIN_BINS_MS,
+                                             GAIN_KEY_FMT, GAIN_MAX, GAIN_MIN, GAIN_PRIOR, MAX_LAT_ACCEL, MAX_LAT_JERK_DOWN,
+                                             MAX_LAT_JERK_UP, PRESS_HOLDOFF, SHAPE_ANCHOR_LAT_ACCEL, SHAPE_BINS_LAT_ACCEL,
+                                             SHAPE_KEY_FMT, SHAPE_MAX, SHAPE_MIN, WIRE_RATE_MAX, HondaLateralModel)
 from opendbc.car.lateral import ISO_LATERAL_ACCEL, ISO_LATERAL_JERK
 
 
@@ -17,9 +17,11 @@ def make_model(params=None):
   return HondaLateralModel(DEFAULT_LAT_ACCEL_FACTOR, store.get)
 
 
-def step(model, request, wire, v_ego, desired_la, actual_la, lat_active=True, steer_control_active=True, pressed=False):
+def step(model, request, wire, v_ego, desired_la, actual_la, lat_active=True, steer_control_active=True, pressed=False,
+         angle=0.0, rate=0.0):
   v_sq = v_ego * v_ego
-  return model.update(request, wire, lat_active, steer_control_active, pressed, v_ego, desired_la / v_sq, actual_la / v_sq)
+  return model.update(request, wire, lat_active, steer_control_active, pressed, v_ego, desired_la / v_sq, actual_la / v_sq,
+                      angle, rate)
 
 
 PLANT_LAG_SIM = 0.8   # s; the routes fit 1.0-1.3 s, deliberately not the model's PLANT_TAU so the tests see a mismatch
@@ -64,7 +66,8 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertAlmostEqual(model.gain(5 * CV.MPH_TO_MS), GAIN_MIN)
     self.assertAlmostEqual(model.gain(40 * CV.MPH_TO_MS), GAIN_PRIOR[GAIN_BINS_MPH.index(40)])
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) + len(SHAPE_BINS_LAT_ACCEL))
+    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) + len(SHAPE_BINS_LAT_ACCEL) + 1)
+    self.assertTrue(CEILING_KEY in model.learned_values())
 
   def test_shape_prior_is_neutral(self):
     model = make_model()
@@ -375,6 +378,332 @@ class TestHondaLateralModel(unittest.TestCase):
     model = make_model()
     drive(model, v, g_true, 300.0, lambda t: 0.6 if (t // 15.0) % 2 == 0 else -0.6, shape_true=lambda la: 5.0)
     self.assertLessEqual(max(model.shapes), SHAPE_MAX)
+
+
+def drive_through_limit(model, v_ego, g_true, seconds, wire_fn, plant):
+  """Like drive(), but the request goes through limit() first the way the car controller sends it, so the
+  EPS ceiling clip acts on the wire the plant sees. plant(g, wire, la) is the steady-state lateral accel."""
+  la = 0.0
+  last = 0.0
+  a = np.exp(-DT_CTRL / PLANT_LAG_SIM)
+  for k in range(int(seconds / DT_CTRL)):
+    req = wire_fn(k * DT_CTRL)
+    last = model.limit(req, last, v_ego)
+    la = a * la + (1 - a) * plant(g_true, last, la)
+    step(model, req, last, v_ego, -la, -la)
+  return la
+
+
+def levels_fn(levels, dwell, half_period):
+  return lambda t: levels[int(t // dwell) % len(levels)] * (1.0 if (t // half_period) % 2 == 0 else -1.0)
+
+
+# wire levels for the ceiling tests: a real wire holds many different levels on both sides of the ceiling. With
+# only two levels above the lowest candidate every candidate fits them exactly (a line through two points)
+CEILING_LEVELS = (0.3, 0.5, 0.6, 0.7, 0.85, 1.0, 0.45, 0.8, 0.55, 0.95)
+CEILING_DWELL = 10.0
+CEILING_HALF_PERIOD = 100.0
+
+
+def ceiling_levels():
+  return levels_fn(CEILING_LEVELS, CEILING_DWELL, CEILING_HALF_PERIOD)
+
+
+def clamp_plant(ceiling):
+  return lambda g, w, la: g * np.clip(w, -ceiling, ceiling)
+
+
+def linear_plant(g, w, la):
+  return g * w
+
+
+class TestHondaLateralEpsCeiling(unittest.TestCase):
+  def test_prior_is_no_ceiling_and_persisted_value_loads_and_clips(self):
+    model = make_model()
+    self.assertEqual(model.ceiling, CEILING_MAX)
+    self.assertEqual(model.wire_limit, 1.0)
+    self.assertEqual(model.effective_wire(0.9), 0.9)
+    model = make_model({CEILING_KEY: 0.55})
+    self.assertAlmostEqual(model.ceiling, 0.55)
+    self.assertAlmostEqual(model.wire_limit, 0.55 + CEILING_PROBE)
+    self.assertAlmostEqual(model.effective_wire(-0.9), -0.55)
+    self.assertEqual(model.effective_wire(0.3), 0.3)
+    self.assertEqual(make_model({CEILING_KEY: 0.1}).ceiling, CEILING_MIN)
+    self.assertEqual(make_model({CEILING_KEY: 7.0}).ceiling, CEILING_MAX)
+    # a car-specific seed is used only when nothing is persisted
+    self.assertAlmostEqual(HondaLateralModel(DEFAULT_LAT_ACCEL_FACTOR, {}.get, ceiling_prior=0.6).ceiling, 0.6)
+    self.assertAlmostEqual(HondaLateralModel(DEFAULT_LAT_ACCEL_FACTOR, {CEILING_KEY: 0.8}.get, ceiling_prior=0.6).ceiling, 0.8)
+
+  def test_limit_holds_the_wire_to_the_ceiling_plus_the_probe_band(self):
+    model = make_model({CEILING_KEY: 0.55})
+    v = 15.0
+    wire = run_limit(model, v, lambda k: 1.0, 400)
+    self.assertAlmostEqual(wire[-1], 0.55 + CEILING_PROBE)
+    self.assertTrue(model.ceiling_limited)
+    wire = run_limit(model, v, lambda k: -1.0, 400)
+    self.assertAlmostEqual(wire[-1], -(0.55 + CEILING_PROBE))
+    # inside the band nothing changes
+    model = make_model({CEILING_KEY: 0.55})
+    wire = run_limit(model, v, lambda k: 0.5, 400)
+    self.assertAlmostEqual(wire[-1], 0.5)
+    self.assertFalse(model.ceiling_limited)
+    # and with no ceiling the unit clip is all there is
+    model = make_model()
+    self.assertEqual(model.limit(5.0, 0.999, v), 1.0)
+    self.assertFalse(model.ceiling_limited)
+
+  def test_shape_regresses_on_the_wire_the_eps_acted_on_and_the_speed_table_skips_it(self):
+    # a car that clamps at 0.5: pinned at 1.0 it delivers g_true * 0.5. With the ceiling known, the speed
+    # table must read g_true from the dwells the clip did not shape and leave the pinned ones alone
+    v = 12.0
+    g_true = 1.2
+    wire_fn = levels_fn((0.3, 0.5, 1.0), 15.0, 45.0)
+    model = make_model({CEILING_KEY: 0.5})
+    drive_through_limit(model, v, g_true, 270.0, wire_fn, clamp_plant(0.5))
+    self.assertAlmostEqual(model.ceiling, 0.5, delta=0.06)
+    self.assertAlmostEqual(model.gain(v), g_true, delta=0.1)
+    # without it the pinned dwells read the gain low (and the shape table then has to make up the difference)
+    model = make_model()
+    model.ceiling_samples = -10**9   # hold the bank out of it
+    drive_through_limit(model, v, g_true, 270.0, wire_fn, clamp_plant(0.5))
+    self.assertLess(model.gain(v), g_true - 0.2)
+
+  def test_speed_table_does_not_learn_from_a_clipped_sample(self):
+    # a persisted ceiling below the car's: the gain must not be regressed on the wire the clip left, which
+    # would read the car's response per unit of a wire it never got (route 00000129: 2-3x the measured gain)
+    v = 12.0
+    g_true = 1.2
+    model = make_model({CEILING_KEY: 0.4})
+    drive(model, v, g_true, 200.0, levels_fn((1.0,), 20.0, 20.0))
+    self.assertEqual(model.gain(v), make_model().gain(v))
+    # a wire inside the ceiling trains it as before
+    model = make_model({CEILING_KEY: 0.4})
+    drive(model, v, g_true, 200.0, levels_fn((0.3,), 20.0, 20.0))
+    self.assertAlmostEqual(model.gain(v), g_true, delta=0.1)
+
+  def test_learns_a_torque_clamp(self):
+    # a plant that ignores everything above 0.55 of full torque, driven at many levels on both sides of it
+    v = 15.0
+    model = make_model()
+    g_true = model.gain(v)
+    drive_through_limit(model, v, g_true, 400.0, ceiling_levels(), clamp_plant(0.55))
+    self.assertTrue(model.learning_ceiling)
+    self.assertAlmostEqual(model.ceiling, 0.55, delta=0.06)
+    self.assertAlmostEqual(model.wire_limit, 0.55 + CEILING_PROBE, delta=0.06)
+    # the shape table has little left to explain at the lateral accel the car reaches once the ceiling is
+    # in (it learned from the pinned dwells before the ceiling came down, and recovers afterwards)
+    self.assertGreater(model.shape(g_true * 0.55), 0.85)
+    # and the learned value is persisted
+    self.assertAlmostEqual(model.learned_values()[CEILING_KEY], model.ceiling)
+    # a higher clamp is found where it is
+    model = make_model()
+    drive_through_limit(model, v, g_true, 400.0, ceiling_levels(), clamp_plant(0.7))
+    self.assertAlmostEqual(model.ceiling, 0.7, delta=0.06)
+
+  def test_no_clamp_is_learned_on_a_linear_plant(self):
+    v = 15.0
+    model = make_model()
+    drive_through_limit(model, v, model.gain(v), 400.0, ceiling_levels(), linear_plant)
+    self.assertAlmostEqual(model.ceiling, CEILING_MAX, places=2)
+    # nor on a pinned one, where a clamp and a shape cannot be told apart
+    model = make_model()
+    drive(model, 12.0, 0.6, 200.0, levels_fn((1.0,), 20.0, 20.0))
+    self.assertAlmostEqual(model.ceiling, CEILING_MAX, places=2)
+
+  def test_centering_shape_is_not_mistaken_for_a_clamp(self):
+    # the plant of test_identifies_centering_shape: lateral accel saturates with lateral accel, not torque.
+    # The data cannot separate the two perfectly (both say the top of the wire buys little), but the ceiling
+    # may not collapse: whatever it settles on costs at most a few percent of lateral accel on such a car
+    v = 20.0
+    model = make_model()
+    g_true = model.gain(v)
+    la_full = 0.0
+    for _ in range(100):
+      la_full = g_true * 0.85 * centering_shape(la_full)
+    plant = lambda g, w, la: g * centering_shape(abs(la)) * w  # noqa: E731
+    drive_through_limit(model, v, g_true, 600.0, levels_fn((0.3, 0.45, 0.85), 15.0, 90.0), plant)
+    self.assertGreaterEqual(model.ceiling, 0.6)
+    la_limited = 0.0
+    for _ in range(100):
+      la_limited = g_true * min(0.85, model.wire_limit) * centering_shape(la_limited)
+    self.assertGreater(la_limited, 0.95 * la_full)
+    model = make_model()
+    drive_through_limit(model, v, g_true, 600.0, ceiling_levels(), plant)
+    self.assertGreaterEqual(model.ceiling, 0.6)
+
+  def test_recovers_from_a_persisted_ceiling_that_is_too_low(self):
+    # the probe band lets the bank see torque above the ceiling; on a car that answers to it the ceiling climbs.
+    # On a linear plant the last step is slow: the band above the ceiling carries little of the variance
+    v = 15.0
+    model = make_model({CEILING_KEY: 0.45})
+    self.assertAlmostEqual(model.wire_limit, 0.55)
+    drive_through_limit(model, v, model.gain(v), 600.0, ceiling_levels(), linear_plant)
+    self.assertGreaterEqual(model.ceiling, 0.85)
+    # and on a car with a clamp above the persisted value it climbs to the clamp (route 00000129 left the
+    # MDX 3G at 0.416 against a measured 0.50-0.58)
+    model = make_model({CEILING_KEY: 0.416})
+    drive_through_limit(model, v, model.gain(v), 400.0, ceiling_levels(), clamp_plant(0.55))
+    self.assertAlmostEqual(model.ceiling, 0.55, delta=0.06)
+
+  def test_inflated_gain_table_does_not_pull_the_ceiling_down(self):
+    # route 00000129's tables: 2-3x the measured gain at 10-20 mph. Whatever the table says, the bank's score is
+    # about how |lat accel| follows |wire| and the ceiling stays where the car's clamp is while the table corrects
+    gains = (0.39, 0.77, 1.12, 1.57, 2.63, 2.86, 2.1, 2.3, 2.6)
+    params = {GAIN_KEY_FMT.format(slot=mph): g for mph, g in zip(GAIN_BINS_MPH, gains, strict=True)}
+    params[CEILING_KEY] = 0.538
+    for v, g_true in ((10.0, 0.4), (15.0, 1.2), (20.0, 2.0), (25.0, 2.4)):
+      model = make_model(params)
+      drive_through_limit(model, v, g_true, 400.0, ceiling_levels(), clamp_plant(0.55))
+      self.assertGreaterEqual(model.ceiling, 0.53, msg=f"v={v}")
+      self.assertLessEqual(model.ceiling, 0.61, msg=f"v={v}")
+      self.assertAlmostEqual(model.gain(v), g_true, delta=0.15 * g_true, msg=f"v={v}")
+
+  def test_ceiling_holds_without_settled_dwells(self):
+    # a wire that never holds a level above the lowest candidate (a town drive: routes 00000127 and 00000129
+    # had no settled, unpressed dwell above 0.42) is no evidence either way for the dwell bank, whatever the
+    # plant; without the steering sensor (not fed here) the steer-rate bank has nothing to say either
+    v = 15.0
+    sweep = lambda t: 0.75 * np.sin(2 * np.pi * t / 6.0) + 0.25 * np.sin(2 * np.pi * t / 2.3)  # noqa: E731
+    for prior, plant in ((0.538, clamp_plant(0.55)), (0.538, linear_plant), (1.0, clamp_plant(0.55))):
+      model = make_model({CEILING_KEY: prior})
+      drive_through_limit(model, v, model.gain(v), 300.0, sweep, plant)
+      self.assertAlmostEqual(model.ceiling, prior, places=3)
+      self.assertEqual(model.ceiling_samples, 0)
+
+  def test_ceiling_does_not_learn_while_pressed(self):
+    v = 15.0
+    model = make_model()
+    g_true = model.gain(v)
+    la = 0.0
+    a = np.exp(-DT_CTRL / PLANT_LAG_SIM)
+    wire_fn = ceiling_levels()
+    for k in range(int(200.0 / DT_CTRL)):
+      wire = wire_fn(k * DT_CTRL)
+      la = a * la + (1 - a) * g_true * float(np.clip(wire, -0.55, 0.55))
+      step(model, wire, wire, v, -la, -la, pressed=True)
+    self.assertEqual(model.ceiling, CEILING_MAX)
+    self.assertEqual(model.ceiling_samples, 0)
+
+
+STEER_RATIO_SIM = 15.5
+WHEELBASE_SIM = 2.7
+RATE_GAIN_SIM = 18.0        # deg/s per unit wire the EPS acts on (route 00000139 fits 17-19 at the knee)
+CENTERING_SIM = 1.0         # 1/s, self-aligning return: 0.55 of wire holds ~10 deg
+RATE_DELAY_SIM = 0.12       # s, deliberately not the model's RATE_DELAY
+
+
+def steer_plant(clamp=None):
+  """Steer-rate plant: rate = RATE_GAIN_SIM * clip(wire, +-clamp) - CENTERING_SIM * angle (deg/s). clamp None is linear."""
+  def plant(wire, angle):
+    w = wire if clamp is None else float(np.clip(wire, -clamp, clamp))
+    return RATE_GAIN_SIM * w - CENTERING_SIM * angle
+  return plant
+
+
+def sweep_wire(t):
+  """A town drive's wire: never holds a level, runs to full scale on both sides (the dwell bank gets nothing from it)."""
+  return 0.75 * np.sin(2 * np.pi * t / 6.0) + 0.25 * np.sin(2 * np.pi * t / 2.3)
+
+
+def drive_steer(model, v_ego, seconds, wire_fn, plant, pressed=False, noise=0.0, seed=0):
+  """Drive the steer-rate plant with the request through limit() the way the car controller sends it, feeding the
+  model the steering sensor (angle, rate) and the lateral accel the angle implies. Returns the angle trace."""
+  rng = np.random.default_rng(seed)
+  angle = 0.0
+  last = 0.0
+  from collections import deque
+  delay_line = deque([0.0] * int(round(RATE_DELAY_SIM / DT_CTRL)), maxlen=int(round(RATE_DELAY_SIM / DT_CTRL)))
+  angles = []
+  for k in range(int(seconds / DT_CTRL)):
+    last = model.limit(wire_fn(k * DT_CTRL), last, v_ego)
+    delayed = delay_line[0]
+    delay_line.append(last)
+    rate = plant(delayed, angle)
+    angle += rate * DT_CTRL
+    la = np.radians(angle) * v_ego * v_ego / (STEER_RATIO_SIM * WHEELBASE_SIM)
+    step(model, last, last, v_ego, -la, -la, pressed=pressed, angle=angle, rate=rate + noise * rng.standard_normal())
+    angles.append(angle)
+  return np.array(angles)
+
+
+class TestHondaLateralEpsCeilingSteerRate(unittest.TestCase):
+  def test_learns_a_clamp_from_a_wire_that_never_dwells(self):
+    # the Integra case: the dwell bank counts nothing on this wire, the steer-rate bank finds the clamp
+    v = 15.0
+    model = make_model()
+    drive_steer(model, v, 300.0, sweep_wire, steer_plant(0.55))
+    self.assertEqual(model.ceiling_samples, 0)
+    self.assertGreater(model.rate_samples, 0)
+    self.assertLess(min(model.rate_resid), 1.0)   # the bank scored
+    self.assertAlmostEqual(model.rate_knee, 0.55, delta=0.06)
+    self.assertLess(model.ceiling, 0.75)
+    # a longer stretch settles it
+    drive_steer(model, v, 600.0, sweep_wire, steer_plant(0.55))
+    self.assertAlmostEqual(model.ceiling, 0.55, delta=0.06)
+    self.assertAlmostEqual(model.learned_values()[CEILING_KEY], model.ceiling)
+    # a higher clamp is found where it is
+    model = make_model()
+    drive_steer(model, v, 900.0, sweep_wire, steer_plant(0.75))
+    self.assertAlmostEqual(model.ceiling, 0.75, delta=0.06)
+
+  def test_holds_the_seed_on_the_car_it_was_measured_on(self):
+    v = 15.0
+    model = make_model({CEILING_KEY: 0.55})
+    drive_steer(model, v, 300.0, sweep_wire, steer_plant(0.55), noise=3.0)
+    self.assertAlmostEqual(model.ceiling, 0.55, delta=0.03)
+
+  def test_no_clamp_is_learned_on_a_linear_plant(self):
+    v = 15.0
+    for noise in (0.0, 3.0):
+      model = make_model()
+      drive_steer(model, v, 300.0, sweep_wire, steer_plant(None), noise=noise)
+      self.assertGreater(model.rate_samples, 0)
+      self.assertAlmostEqual(model.ceiling, CEILING_MAX, places=2, msg=f"noise={noise}")
+
+  def test_recovers_from_a_persisted_ceiling_that_is_too_low(self):
+    # the probe band shows the bank torque above the ceiling; a car that answers to it has no clamp there
+    v = 15.0
+    model = make_model({CEILING_KEY: 0.45})
+    drive_steer(model, v, 600.0, sweep_wire, steer_plant(None))
+    self.assertGreaterEqual(model.ceiling, 0.85)
+    model = make_model({CEILING_KEY: 0.416})
+    drive_steer(model, v, 900.0, sweep_wire, steer_plant(0.55))
+    self.assertAlmostEqual(model.ceiling, 0.55, delta=0.06)
+
+  def test_centering_is_not_mistaken_for_a_clamp(self):
+    # a car with a strong self-aligning torque and a linear EPS: the angle it reaches saturates, the rate it
+    # buys per unit wire does not. The centering terms carry that, the clip must not
+    v = 15.0
+    model = make_model()
+    strong = lambda wire, angle: RATE_GAIN_SIM * wire - 3.0 * CENTERING_SIM * angle  # noqa: E731
+    drive_steer(model, v, 300.0, sweep_wire, strong)
+    self.assertGreater(model.rate_samples, 0)
+    self.assertAlmostEqual(model.ceiling, CEILING_MAX, places=2)
+
+  def test_needs_speed_wire_and_an_unpressed_wheel(self):
+    model = make_model()
+    drive_steer(model, 8.0, 60.0, sweep_wire, steer_plant(0.55))            # below RATE_MIN_SPEED
+    self.assertEqual(model.rate_samples, 0)
+    drive_steer(model, 15.0, 60.0, lambda t: 0.2 * np.sin(t), steer_plant(0.55))   # never above RATE_MIN_WIRE
+    self.assertEqual(model.rate_samples, 0)
+    drive_steer(model, 15.0, 120.0, sweep_wire, steer_plant(0.55), pressed=True)
+    self.assertEqual(model.rate_samples, 0)
+    self.assertEqual(model.ceiling, CEILING_MAX)
+
+  def test_a_poor_fit_is_not_evidence(self):
+    # a steer rate the wire does not explain (noise dominates): the bank counts samples but moves nothing
+    v = 15.0
+    model = make_model({CEILING_KEY: 0.55})
+    drive_steer(model, v, 300.0, sweep_wire, steer_plant(None), noise=60.0)
+    self.assertGreater(model.rate_samples, 0)
+    self.assertAlmostEqual(model.ceiling, 0.55, places=3)
+
+  def test_grey_lines_bound_follows_the_learned_ceiling(self):
+    v = 15.0
+    model = make_model()
+    drive_steer(model, v, 900.0, sweep_wire, steer_plant(0.55))
+    self.assertAlmostEqual(model.wire_limit, model.ceiling + CEILING_PROBE)
+    self.assertLess(model.wire_limit, 0.75)
 
 
 def run_limit(model, v_ego, request_fn, ticks, last=0.0):
