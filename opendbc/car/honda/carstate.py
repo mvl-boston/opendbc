@@ -36,6 +36,14 @@ class CarState(CarStateBase):
     self.brake_error_msg = "HYBRID_BRAKE_ERROR" if CP.flags & HondaFlags.HYBRID else "STANDSTILL"
     self.brakehold_msg = "BRAKE_HOLD_HYBRID_ALT" if CP.flags & HondaFlags.HYBRID_ALT_BRAKEHOLD else "VSA_STATUS"
 
+    self.steer_control_active = False
+    self.steer_status = "UNKNOWN"
+
+    # Stock-ACC steering bypass (see radar_steer_bypass.py): the radar's STEERING_CONTROL stream on the
+    # powertrain bus is observed so the car controller can race it with the counter it is about to use
+    self.pt_steer_bypass = bool(CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS) and not CP.openpilotLongitudinalControl
+    self.radar_steer_counters: list[int] = []
+
     self.steer_status_values = defaultdict(lambda: "UNKNOWN", can_define.dv["STEER_STATUS"]["STEER_STATUS"])
 
     self.brake_switch_prev = False
@@ -108,6 +116,13 @@ class CarState(CarStateBase):
       # FIXME: the stock camera stops steering on NO_TORQUE_ALERT_1
       ret.steerFaultTemporary = steer_status not in ("NORMAL", "LOW_SPEED_LOCKOUT", "NO_TORQUE_ALERT_2")
 
+    self.steer_control_active = bool(cp.vl["STEER_STATUS"]["STEER_CONTROL_ACTIVE"])
+    self.steer_status = steer_status
+
+    if self.pt_steer_bypass:
+      # every radar STEERING_CONTROL frame that arrived on the powertrain bus this tick, in order. openpilot's
+      # own 0xE4 transmissions are not looped back as RX, so these are the radar's frames only.
+      self.radar_steer_counters = [int(c) for c in cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])]
     # All Honda EPS cut off slightly above standstill, some much higher
     # Don't alert in the near-standstill range, but alert for per-vehicle configured minimums above that
     if CarControllerParams.STEER_GLOBAL_MIN_SPEED < ret.vEgo < (self.CP.minSteerSpeed + 0.5):
@@ -244,11 +259,19 @@ class CarState(CarStateBase):
     return ret
 
   def get_can_parsers(self, CP):
+    pt_messages = []
+    if self.pt_steer_bypass:
+      pt_messages += [("STEERING_CONTROL", float('nan'))]
+
     parsers = {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], [], CanBus(CP).pt),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, CanBus(CP).pt),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], CanBus(CP).camera),
     }
     if CP.enableBsm:
       parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], [], CanBus(CP).radar)
+    if self.pt_steer_bypass:
+      # the bypass has to follow the radar's counter wherever it goes, and the continuity of the radar's
+      # stream is not a canValid matter for openpilot, so skip the parser's counter check on it
+      parsers[Bus.pt].message_states[0xE4].ignore_counter = True
 
     return parsers
