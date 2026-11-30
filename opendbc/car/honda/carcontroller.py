@@ -741,18 +741,20 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
     # Send steering command.
     if self.pt_steer_bypass is not None:
-      # EPS inactivity only means we are losing the race against the radar's copy when the EPS is otherwise healthy:
-      # not locked out at its own low-speed limit, not faulted, and not yielding to the driver
-      feedback_valid = CS.steer_status == "NORMAL" and not CS.out.steeringPressed and \
-                       CS.out.vEgo > self.params.STEER_GLOBAL_MIN_SPEED
-      self.pt_steer_bypass.update(CS.radar_steer_counters, self.pt_steer_last_request, CS.steer_control_active, feedback_valid)
-      pt_counter = self.pt_steer_bypass.next_counter()
-      # queued ahead of the bus-0 frame: if the radar re-authors on receipt of ours rather than on its own clock,
-      # the direct frame still reaches the EPS first
-      can_sends.append(hondacan.create_steering_control(self.pt_steer_packer, self.CAN, apply_torque, CC.latActive, self.tja_control,
-                                                        bus=self.CAN.pt, counter=pt_counter))
-      self.pt_steer_bypass.sent(pt_counter)
-      self.pt_steer_last_request = CC.latActive
+      # Panda firmware buffers bus-1 STEERING_CONTROL and triggers TX immediately after each radar
+      # 0xE4 RX (stamping radar_counter + 1) to avoid CAN bus-1 collisions. Only send on bus 1 while
+      # actively steering below ~75 kph (plus one clear frame on exit to drop the panda buffer immediately).
+      pt_bypass_active = CC.latActive and CS.out.vEgo < 21.0
+      if pt_bypass_active or self.pt_steer_last_request:
+        feedback_valid = CS.steer_status == "NORMAL" and not CS.out.steeringPressed and \
+                         CS.out.vEgo > self.params.STEER_GLOBAL_MIN_SPEED
+        self.pt_steer_bypass.update(CS.radar_steer_counters, self.pt_steer_last_request, CS.steer_control_active, feedback_valid)
+        pt_counter = self.pt_steer_bypass.next_counter()
+        can_sends.append(hondacan.create_steering_control(self.pt_steer_packer, self.CAN, apply_torque if pt_bypass_active else 0,
+                                                          pt_bypass_active, self.tja_control,
+                                                          bus=self.CAN.pt, counter=pt_counter))
+        self.pt_steer_bypass.sent(pt_counter)
+      self.pt_steer_last_request = pt_bypass_active
     can_sends.append(hondacan.create_steering_control(self.packer, self.CAN, apply_torque, CC.latActive, self.tja_control))
 
     wind_brake_ms2 = np.interp(CS.out.vEgo, [0.0, 13.4, 22.4, 31.3, 40.2], [0.000, 0.049, 0.136, 0.267, 0.441]) # in m/s2 units
