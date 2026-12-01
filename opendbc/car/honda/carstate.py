@@ -389,11 +389,13 @@ class CarState(CarStateBase, CarStateExt):
         self.stock_acc_counter += 1
       self.stock_acc_alive = self.stock_acc_counter < 4
 
-      # While the comma relay is closed the camera's STEERING_CONTROL is physically visible on the PT
-      # bus (on classic Bosch the live radar forwards it from the radar bus); when the relay opens it
-      # disappears (openpilot's own 0xE4 TX is not parsed as RX). As a fallback, assume the relay is
-      # open after 5 s of controls in case the camera was never seen.
-      if len(cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])) > 0:
+      # While the comma relay is closed the camera's STEERING_CONTROL is visible on the split bus:
+      # Bus.pt (bus 0) on CAN FD, and Bus.radar (bus 0) on classic Bosch (on classic Bosch the live
+      # radar keeps sending STEERING_CONTROL on PT bus 1 even after the relay opens). When the relay
+      # opens it disappears from bus 0 (openpilot's own 0xE4 TX is not parsed as RX). As a fallback,
+      # assume the relay is open after 5 s of controls in case the camera was never seen.
+      cp_steer_rx = cp if (self.CP.flags & HondaFlags.BOSCH_CANFD) else can_parsers[Bus.radar]
+      if len(cp_steer_rx.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])) > 0:
         self.camera_steer_counter = 0
         self.camera_steer_seen = True
       else:
@@ -430,7 +432,9 @@ class CarState(CarStateBase, CarStateExt):
       # Radar-alive and relay-open detection for the deferred radar disable (see carcontroller).
       # Both messages intentionally go silent (the radar is disabled, the camera ends up behind the
       # open relay), so subscribe with NaN frequency to skip the alive/timeout checks.
-      pt_messages += [("ACC_CONTROL", float('nan')), ("STEERING_CONTROL", float('nan'))]
+      pt_messages += [("ACC_CONTROL", float('nan'))]
+      if self.CP.flags & HondaFlags.BOSCH_CANFD:
+        pt_messages += [("STEERING_CONTROL", float('nan'))]
     if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
       # HUD_OBJECTS is polled by the HudObjectTracker, but not every radarless camera emits it,
       # so subscribe with NaN frequency to skip the alive/timeout checks.
@@ -450,6 +454,12 @@ class CarState(CarStateBase, CarStateExt):
         ("RADAR_SUPP_TICK_REFERENCE", 0),
         ("RADAR_HUD_TICK_REFERENCE", 0),
         ("RADAR_50HZ_TICK_REFERENCE", 0),
+      ], CanBus(CP).radar)
+    elif self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS):
+      # Classic Bosch splits the radar bus (bus 0) at the comma relay; watch STEERING_CONTROL there
+      # with NaN frequency to detect relay-open without affecting can_valid.
+      parsers[Bus.radar] = CANParser(DBC[CP.carFingerprint][Bus.pt], [
+        ("STEERING_CONTROL", float('nan')),
       ], CanBus(CP).radar)
 
     return parsers
