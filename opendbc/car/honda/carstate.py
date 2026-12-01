@@ -394,13 +394,24 @@ class CarState(CarStateBase, CarStateExt):
       # radar keeps sending STEERING_CONTROL on PT bus 1 even after the relay opens). When the relay
       # opens it disappears from bus 0 (openpilot's own 0xE4 TX is not parsed as RX). As a fallback,
       # assume the relay is open after 5 s of controls in case the camera was never seen.
-      cp_steer_rx = cp if (self.CP.flags & HondaFlags.BOSCH_CANFD) else can_parsers[Bus.radar]
+      is_canfd = bool(self.CP.flags & HondaFlags.BOSCH_CANFD)
+      cp_steer_rx = cp if is_canfd else can_parsers[Bus.radar]
       if len(cp_steer_rx.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])) > 0:
         self.camera_steer_counter = 0
         self.camera_steer_seen = True
       else:
         self.camera_steer_counter += 1
-      self.bosch_relay_open = (self.camera_steer_seen and self.camera_steer_counter >= 5) or self.bosch_relay_frames >= 500
+      if is_canfd:
+        self.bosch_relay_open = (self.camera_steer_seen and self.camera_steer_counter >= 5) or self.bosch_relay_frames >= 500
+      else:
+        # Wait 250 ms after bus-0 0xE4 stops so panda finishes the ~90-110 ms elm327->hondaBosch switch
+        # before CarController sends UDS disable (still well inside panda's 1-2 s RELAY_TRNS_TIMEOUT).
+        # If CarState starts after the relay is already open while stock ACC is live, fall back at 500 ms
+        # instead of 5 s so radar silencing still beats RELAY_TRNS_TIMEOUT.
+        self.bosch_relay_open = (
+          (self.camera_steer_seen and self.camera_steer_counter >= 25) or
+          (not self.camera_steer_seen and self.stock_acc_alive and self.camera_steer_counter >= 50)
+        )
 
     if self.CP.flags & HondaFlags.HAS_BSM:
       # BSM messages are on B-CAN, requires a panda forwarding B-CAN messages to CAN 0
