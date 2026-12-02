@@ -424,19 +424,19 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   }
 
   // Only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
-  // On CAN FD the radar is silenced from CarController once the comma relay is open (rather than from
-  // CarInterface.init() under the ELM327 mode, which raced the safety-mode switch and could leave the
-  // brake module without ACC_CONTROL long enough to latch CRUISE_FAULT), so additionally allow exactly
-  // the extended-diagnostic-session request and the suppressed-response CommunicationControl
-  // disableRxAndTx request. The corresponding enable stays blocked: re-enabling the radar into OP's
-  // ACC_CONTROL stream would double up control messages while driving.
+  // On Bosch physical-radar cars (CAN FD and classic, e.g. ACURA_MDX_4G), the radar is silenced from
+  // CarController once the comma relay is open (rather than from CarInterface.init() under the ELM327
+  // mode, which raced the safety-mode switch and could leave the brake module without ACC_CONTROL long
+  // enough to latch CRUISE_FAULT), so additionally allow exactly the extended-diagnostic-session
+  // request and the suppressed-response CommunicationControl disableRxAndTx request. The corresponding
+  // enable stays blocked: re-enabling the radar into OP's ACC_CONTROL stream would double up control
+  // messages while driving.
   if (msg->addr == 0x18DAB0F1U) {
+    // 0x18DAB0F1 is only whitelisted in HONDA_BOSCH_LONG_TX_MSGS and HONDA_CANFD_LONG_TX_MSGS
     const uint32_t first_bytes = GET_BYTES_LE(msg, 0, 4);
-    bool allowed = (first_bytes == 0x00803E02U);
-    if (honda_bosch_canfd) {
-      allowed = allowed || (first_bytes == 0x00031002U);  // 02 10 03: extended diagnostic session
-      allowed = allowed || (first_bytes == 0x03832803U);  // 03 28 83 03: CommunicationControl disable rx/tx
-    }
+    bool allowed = (first_bytes == 0x00803E02U) ||  // 02 3E 80: tester present (suppress response)
+                   (first_bytes == 0x00031002U) ||  // 02 10 03: extended diagnostic session
+                   (first_bytes == 0x03832803U);    // 03 28 83 03: CommunicationControl disable rx/tx
     if (!allowed || (GET_BYTES_LE(msg, 4, 4) != 0x0U)) {
       tx = false;
     }
