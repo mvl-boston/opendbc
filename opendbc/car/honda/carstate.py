@@ -392,8 +392,7 @@ class CarState(CarStateBase, CarStateExt):
       # While the comma relay is closed the camera's STEERING_CONTROL is visible on the split bus:
       # Bus.pt (bus 0) on CAN FD, and Bus.radar (bus 0) on classic Bosch (on classic Bosch the live
       # radar keeps sending STEERING_CONTROL on PT bus 1 even after the relay opens). When the relay
-      # opens it disappears from bus 0 (openpilot's own 0xE4 TX is not parsed as RX). As a fallback,
-      # assume the relay is open after 5 s of controls in case the camera was never seen.
+      # opens it disappears from bus 0 (openpilot's own 0xE4 TX is not parsed as RX).
       is_canfd = bool(self.CP.flags & HondaFlags.BOSCH_CANFD)
       cp_steer_rx = cp if is_canfd else can_parsers[Bus.radar]
       if len(cp_steer_rx.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])) > 0:

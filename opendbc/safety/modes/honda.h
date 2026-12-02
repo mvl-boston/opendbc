@@ -432,12 +432,11 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // enable stays blocked: re-enabling the radar into OP's ACC_CONTROL stream would double up control
   // messages while driving.
   if (msg->addr == 0x18DAB0F1U) {
+    // 0x18DAB0F1 is only whitelisted in HONDA_BOSCH_LONG_TX_MSGS and HONDA_CANFD_LONG_TX_MSGS
     const uint32_t first_bytes = GET_BYTES_LE(msg, 0, 4);
-    bool allowed = (first_bytes == 0x00803E02U);
-    if (honda_bosch_long && !honda_bosch_radarless) {
-      allowed = allowed || (first_bytes == 0x00031002U);  // 02 10 03: extended diagnostic session
-      allowed = allowed || (first_bytes == 0x03832803U);  // 03 28 83 03: CommunicationControl disable rx/tx
-    }
+    bool allowed = (first_bytes == 0x00803E02U) ||  // 02 3E 80: tester present (suppress response)
+                   (first_bytes == 0x00031002U) ||  // 02 10 03: extended diagnostic session
+                   (first_bytes == 0x03832803U);    // 03 28 83 03: CommunicationControl disable rx/tx
     if (!allowed || (GET_BYTES_LE(msg, 4, 4) != 0x0U)) {
       tx = false;
     }
