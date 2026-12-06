@@ -185,6 +185,7 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate == CAR.ACURA_RDX:
       ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 1000], [0, 1000]]  # TODO: determine if there is a dead zone at the top end
+      ret.minSteerSpeed = 23. * CV.MPH_TO_MS  # rdx-steer-fix: EPS stops steering below ~22 mph (measured 6 Dec 2026)
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
 
     elif candidate == CAR.ACURA_RDX_3G:
