@@ -41,54 +41,33 @@ class CarControllerParams:
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
 
   def __init__(self, CP):
-    # CarParams.lateralParams is deprecated upstream, so the per-platform torque command range lives here.
-    # Custom-EPS cars with a nonlinear command map get explicit (request, command) breakpoints; everything else is linear.
-    if CP.carFingerprint == CAR.ACURA_TLX_1G:
-      torque_bp, torque_v = [0, 179, 239], [0, 179, 830]
+    if CP.carFingerprint in (CAR.HONDA_ACCORD_9G, CAR.ACURA_MDX_3G, CAR.ACURA_TLX_1G):
+      self.STEER_MAX = 239
+    elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
+      self.STEER_MAX = 1000  # TODO: determine if there is a dead zone at the top end
+    elif CP.carFingerprint in (CAR.HONDA_CIVIC, CAR.HONDA_CLARITY):
+      self.STEER_MAX = 2560
+    elif CP.carFingerprint == CAR.ACURA_ILX:
+      self.STEER_MAX = 3840  # TODO: determine if there is a dead zone at the top end
+    elif CP.carFingerprint == CAR.ACURA_ADX:
+      self.STEER_MAX = 5000
+    elif CP.carFingerprint == CAR.HONDA_CRV_6G:
+      self.STEER_MAX = 5100
+    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA):
+      self.STEER_MAX = 5120  # TODO: determine if there is a dead zone at the top end
+    elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
+                               CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
+      self.STEER_MAX = 12789
+    elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX_HYBRID):
+      self.STEER_MAX = 32767  # TODO: determine if there is a dead zone at the top end
+    elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_PRELUDE_6G, CAR.HONDA_ACCORD,
+                               CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
+                               CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
+                               CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
+                               CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_TLX_2G_MMR, CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR):
+      self.STEER_MAX = 4096
     else:
-      if CP.carFingerprint == CAR.HONDA_ACCORD_9G:
-        steer_max = 239
-      elif CP.carFingerprint == CAR.ACURA_MDX_3G:
-        steer_max = 433
-      elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
-        steer_max = 1000  # TODO: determine if there is a dead zone at the top end
-      elif CP.carFingerprint in (CAR.HONDA_CIVIC, CAR.HONDA_CLARITY):
-        steer_max = 2560
-      elif CP.carFingerprint == CAR.ACURA_ILX:
-        steer_max = 3840  # TODO: determine if there is a dead zone at the top end
-      elif CP.carFingerprint == CAR.ACURA_RDX_3G:
-        steer_max = 4095  # TODO: determine if there is a dead zone at the top end
-      elif CP.carFingerprint == CAR.ACURA_RDX_3G_MMR:
-        steer_max = 4076
-      elif CP.carFingerprint == CAR.HONDA_CRV_6G:
-        steer_max = 5100
-      elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA, CAR.ACURA_ADX):
-        steer_max = 5120  # TODO: determine if there is a dead zone at the top end
-      elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
-                                 CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
-        steer_max = 12789
-      elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX_PRE_MMR):
-        steer_max = 32767  # TODO: determine if there is a dead zone at the top end
-      elif CP.carFingerprint == CAR.ACURA_RLX:
-        steer_max = 12835
-      elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_PRELUDE_6G, CAR.HONDA_ACCORD,
-                                 CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
-                                 CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
-                                 CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
-                                 CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_TLX_2G_MMR):
-        steer_max = 4096  # TODO: determine if there is a dead zone at the top end
-      else:
-        steer_max = 3840
-      torque_bp, torque_v = [0, steer_max], [0, steer_max]
-
-    self.STEER_MAX = torque_bp[-1]
-    # mirror of list (assuming first item is zero) for interp of signed request
-    # values and verify that both arrays begin at zero
-    assert torque_bp[0] == 0
-    assert torque_v[0] == 0
-    self.STEER_LOOKUP_BP = [v * -1 for v in torque_bp][1:][::-1] + list(torque_bp)
-    self.STEER_LOOKUP_V = [v * -1 for v in torque_v][1:][::-1] + list(torque_v)
-
+      self.STEER_MAX = 3840
 
 class HondaSafetyFlags(IntFlag):
   ALT_BRAKE = 1
@@ -327,6 +306,8 @@ class CAR(Platforms):
   )
   HONDA_PRELUDE_6G = HondaBoschPlatformConfig(
     [HondaCarDocs("Honda Prelude 2026", "All")],
+    # Shares the Civic e:HEV platform and the radarless Bosch messaging. 63/37 front/rear weight distribution.
+    # steerRatio from liveParameters, converged at 13.65 on a EU-market car (variable ratio rack, 14.9 on-center)
     CarSpecs(wheelbase=2.605, steerRatio=13.65, centerToFrontRatio=0.37),
     {Bus.pt: 'honda_bosch_radarless_generated'},
     flags=HondaFlags.BOSCH_RADARLESS,
@@ -461,19 +442,13 @@ class CAR(Platforms):
     radar_dbc_dict('acura_mdx_3g_can_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
   )
-  ACURA_RLX_PRE_MMR = HondaNidecPlatformConfig(
+  ACURA_RLX_HYBRID = HondaNidecPlatformConfig(
     # 2017 RLX Sport Hybrid. Don't add to cardocs: the EPS is on a separate steer bus; a
     # pre-flashed red panda bridges steer messages onto the powertrain bus this code sees
     [],
     CarSpecs(wheelbase=2.85, centerToFrontRatio=0.43, steerRatio=18.3),
     radar_dbc_dict('acura_rlx_2017_can_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
-  )
-  ACURA_RLX = HondaNidecPlatformConfig(
-    [HondaCarDocs("Acura RLX Hybrid 2018")],
-    CarSpecs(wheelbase=2.85, steerRatio=14.35, centerToFrontRatio=0.43, tireStiffnessFactor=0.82),
-    radar_dbc_dict('honda_odyssey_twn_2018_generated'),
-    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
   )
   HONDA_PILOT = HondaNidecPlatformConfig(
     [
@@ -510,6 +485,16 @@ class CAR(Platforms):
   )
 
 
+HONDA_NIDEC_ALT_PCM_ACCEL = frozenset(c for c in CAR if c.config.flags & HondaFlags.NIDEC_ALT_PCM_ACCEL)
+HONDA_NIDEC_ALT_SCM_MESSAGES = frozenset(c for c in CAR if c.config.flags & HondaFlags.NIDEC_ALT_SCM_MESSAGES)
+HONDA_BOSCH = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH)
+HONDA_BOSCH_RADARLESS = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_RADARLESS)
+HONDA_BOSCH_CANFD = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_CANFD)
+HONDA_BOSCH_ALT_RADAR = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_ALT_RADAR)
+HONDA_BOSCH_TJA_CONTROL = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_TJA_CONTROL)
+HONDA_LKAS_MINSPEED_CUTOFF = frozenset(c for c in CAR if c.config.flags & HondaFlags.LKAS_MINSPEED_CUTOFF)
+
+
 DBC = CAR.create_dbc_map()
 
 
@@ -531,7 +516,7 @@ STEER_THRESHOLD = {
   CAR.HONDA_ACCORD_9G: 30,
   CAR.ACURA_MDX_3G: 300,
   CAR.ACURA_TLX_1G: 200,
-  CAR.ACURA_RLX_PRE_MMR: 2400,
+  CAR.ACURA_RLX_HYBRID: 2400,
 }
 
 
@@ -578,11 +563,11 @@ FW_QUERY_CONFIG = FwQueryConfig(
   # This is or'd with (ALL_ECUS - ESSENTIAL_ECUS) from fw_versions.py
   non_essential_ecus={
     Ecu.eps: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_MDX_4G,
-              CAR.HONDA_CRV_SA, CAR.ACURA_MDX_3G, CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR,
+              CAR.HONDA_CRV_SA, CAR.ACURA_MDX_3G, CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_HYBRID,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
     Ecu.vsa: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_CIVIC, CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_E,
               CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G,
-              CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR, CAR.ACURA_MDX_3G, CAR.ACURA_RLX,
+              CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_HYBRID, CAR.ACURA_MDX_3G,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
   },
   extra_ecus=[
