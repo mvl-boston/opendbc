@@ -31,6 +31,10 @@
 #define HONDA_GAS_INTERCEPTOR_ADDR_CHECK \
   {.msg = {{0x201, 0, 6, 50U, .max_counter = 15U, .ignore_checksum = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
 
+// Bosch longitudinal reuses 0x201 with an 8-byte engine payload (distinct from the 6-byte gas interceptor).
+#define HONDA_BOSCH_ENGINE_DATA_ADDR_CHECK(pt_bus) \
+  {.msg = {{0x201, (pt_bus), 8, 50U, .max_counter = 3U, .ignore_checksum = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
+
 #define HONDA_N_COMMON_TX_MSGS \
   {0xE4,  0, 5, .check_relay = true},   \
   {0x194, 0, 4, .check_relay = true},   \
@@ -191,10 +195,6 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     }
   }
 
-  // length check because bosch hardware also uses this id (0x201 w/ len = 8)
-  if ((msg->addr == 0x201U) && (GET_LEN(msg) != 6U)) {
-    (void)honda_get_counter(msg);
-  }
   if ((msg->addr == 0x201U) && (GET_LEN(msg) == 6U)) {
     // panda interceptor threshold needs to be equivalent to openpilot threshold to avoid controls mismatches
     // If thresholds are mismatched then it is possible for panda to see the gas fall and rise while openpilot is in the pre-enabled state
@@ -656,6 +656,19 @@ static safety_config honda_bosch_init(uint16_t param) {
     HONDA_ALT_BRAKE_ADDR_CHECK(1)
   };
 
+#ifdef ALLOW_DEBUG
+  static RxCheck honda_bosch_pt1_long_rx_checks[] = {
+    HONDA_COMMON_RX_CHECKS(1)
+    HONDA_BOSCH_ENGINE_DATA_ADDR_CHECK(1)
+  };
+
+  static RxCheck honda_bosch_pt1_long_alt_brake_rx_checks[] = {
+    HONDA_COMMON_RX_CHECKS(1)
+    HONDA_ALT_BRAKE_ADDR_CHECK(1)
+    HONDA_BOSCH_ENGINE_DATA_ADDR_CHECK(1)
+  };
+#endif
+
   safety_setup.honda_hw = HONDA_BOSCH;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
@@ -686,11 +699,22 @@ static safety_config honda_bosch_init(uint16_t param) {
       SET_RX_CHECKS(honda_bosch_pt0_rx_checks, ret);
     }
   } else {
-   if (safety_setup.honda_alt_brake_msg) {
-     SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
-   } else {
-     SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
-   }
+#ifdef ALLOW_DEBUG
+    if (safety_setup.honda_bosch_long) {
+      if (safety_setup.honda_alt_brake_msg) {
+        SET_RX_CHECKS(honda_bosch_pt1_long_alt_brake_rx_checks, ret);
+      } else {
+        SET_RX_CHECKS(honda_bosch_pt1_long_rx_checks, ret);
+      }
+    } else
+#endif
+    {
+      if (safety_setup.honda_alt_brake_msg) {
+        SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
+      } else {
+        SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
+      }
+    }
   }
 
   if (safety_setup.honda_bosch_radarless) {
