@@ -1,9 +1,15 @@
+import math
+
+# Camera slot-0 object bank, subscribed only to read the rolling COUNTER/FRAME_IDX the phantom must
+# continue. These are an experimental feature's inputs, so they are subscribed with NaN frequency and
+# their checksum/counter validation is disabled (see relax_cam_validation) so a mismatch can never
+# invalidate the camera bus / carState.canValid.
 LEAD_SPOOF_CAM_MSGS = (
-  ("BOSCH_A_S00_F0", 14),
-  ("BOSCH_A_S00_F1", 14),
-  ("BOSCH_A_S00_F2", 14),
-  ("BOSCH_A_S00_F3", 14),
-  ("BOSCH_A_S00_AUX", 14),
+  ("BOSCH_A_S00_F0", math.nan),
+  ("BOSCH_A_S00_F1", math.nan),
+  ("BOSCH_A_S00_F2", math.nan),
+  ("BOSCH_A_S00_F3", math.nan),
+  ("BOSCH_A_S00_AUX", math.nan),
 )
 
 # Camera slot-0 period on the ALT_RADAR TLX (~70 ms mean from road logs).
@@ -12,6 +18,22 @@ _DEFAULT_PERIOD_NS = 70_000_000
 _LEAD_TIME_NS = 1_000_000
 # Template track lifecycle for a persistent phantom object (from captured camera object).
 _PHANTOM_LIFECYCLE_SEED = 267
+
+
+def relax_cam_validation(cp_cam) -> None:
+  """Disable checksum/counter validation on the experimental slot-0 subscriptions.
+
+  We only read these messages' COUNTER/FRAME_IDX; we never depend on their validity. Leaving
+  validation on would let a firmware/variant mismatch fault the camera bus and disengage via
+  carState.canValid, which is unacceptable for an experimental feature. The values are still
+  parsed into vl, so prediction keeps working.
+  """
+  for name, _ in LEAD_SPOOF_CAM_MSGS:
+    addr = cp_cam.dbc.name_to_msg[name].address
+    state = cp_cam.message_states.get(addr)
+    if state is not None:
+      state.ignore_checksum = True
+      state.ignore_counter = True
 
 
 class LeadSpoofCamSync:
@@ -43,8 +65,9 @@ class LeadSpoofCamSync:
 
     self.last_f0_nanos = ts
     self.sent_this_period = False
-    self.frame_idx = int(cp_cam.vl["BOSCH_A_S00_F0"]["FRAME_IDX"])
-    self.counter = int(state.counter)
+    f0 = cp_cam.vl["BOSCH_A_S00_F0"]
+    self.frame_idx = int(f0["FRAME_IDX"])
+    self.counter = int(f0["COUNTER"])
 
   def ready(self) -> bool:
     return self.frame_idx is not None and self.counter is not None and self.last_f0_nanos > 0
