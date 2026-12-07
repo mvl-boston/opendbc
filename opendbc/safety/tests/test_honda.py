@@ -425,6 +425,14 @@ class TestHondaNidecSafetyBase(HondaBase):
     self.safety.set_honda_fwd_brake(False)
     self.assertTrue(self._tx(self._send_brake_msg(68)))
 
+  def test_brake_release_grace_blocked_over_max(self):
+    self.safety.set_controls_allowed(True)
+    self._driver_gas_off()
+    self.assertTrue(self._tx(self._send_brake_msg(self.MAX_BRAKE)))
+    self._driver_gas_on()
+    self.assertFalse(self.safety.get_longitudinal_allowed())
+    self.assertFalse(self._tx(self._send_brake_msg(self.MAX_BRAKE + 1)))
+
   def test_brake_release_grace_one_frame(self):
     # gas reaches the panda one tick before carState; a hold at the pre-override level may repeat once
     self.safety.set_controls_allowed(True)
@@ -486,6 +494,9 @@ class TestHondaNidecPcmSafety(HondaPcmEnableBase, TestHondaNidecSafetyBase):
   """
     Covers the Honda Nidec safety mode
   """
+
+  def test_nidec_brake_fwd_without_stock_longitudinal(self):
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1FA))
 
   # Nidec doesn't disengage on falling edge of cruise. See comment in safety_honda.h
   def test_disable_control_allowed_from_cruise(self):
@@ -591,6 +602,10 @@ class TestHondaNidecStockLongitudinalSafety(HondaPcmEnableBase, TestHondaNidecSa
   def test_acc_hud_gas_pressed_passthrough(self):
     pass
 
+  def test_stock_longitudinal_brake_fwd(self):
+    # stock longitudinal does not blacklist forwarding 0x1FA from the camera
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x1FA))
+
   def test_fwd_hook(self):
     pass
 
@@ -607,6 +622,9 @@ class TestHondaNidecStockLongitudinalSafety(HondaPcmEnableBase, TestHondaNidecSa
     pass
 
   def test_brake_release_grace_unrestricted_one_frame(self):
+    pass
+
+  def test_brake_release_grace_blocked_over_max(self):
     pass
 
   def test_block_aeb(self):
@@ -798,6 +816,9 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
     comm_control_disable = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\x28\x83\x03\x00\x00\x00\x00")
     self.assertFalse(self._tx(comm_control_disable))
 
+    trailing_garbage = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x3E\x80\x00\x01\x02\x03\x04")
+    self.assertFalse(self._tx(trailing_garbage))
+
   def test_gas_safety_check(self):
     for controls_allowed in [True, False]:
       for gas in np.arange(self.NO_GAS, self.MAX_GAS + 2000, 100):
@@ -862,6 +883,12 @@ class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
       self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
+    # still blocked with a single fresh count left (kills >0 vs >1 mutation)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    for _ in range(9):
+      self._rx(self._button_msg(Btn.NONE, main_on=True))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+
 
 class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessSafetyBase):
   """
@@ -914,6 +941,17 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
   def _rx_check_builders(self):
     # ABS_SENSOR movement uses raw wheel bytes; skip 0x20E in the generic padding test
     return [(i, m, b) for i, m, b in super()._rx_check_builders() if m.addr != 0x20E]
+
+  def test_abs_sensor_dedup(self):
+    # repeated ABS_SENSOR with the same counter/checksum must not re-sample movement
+    self._abs_tick = 0
+    self._abs_counter = 0
+    self.assertFalse(self.safety.get_vehicle_moving())
+    msg = self._speed_msg(4)
+    self.assertTrue(self._rx(msg))
+    self.assertTrue(self.safety.get_vehicle_moving())
+    self.assertTrue(self._rx(msg))
+    self.assertTrue(self.safety.get_vehicle_moving())
 
   def test_vehicle_moving(self):
     # Brake disengage while moving uses ABS_SENSOR deltas, not XMISSION_SPEED bit semantics
@@ -970,6 +1008,11 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     for _ in range(10):
       self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
+
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    for _ in range(9):
+      self._rx(self._button_msg(Btn.NONE, main_on=True))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
 
   def test_radar_diag_response_fwd(self):
     # the radar's UDS responses (0x18DAF1B0) never forward to the camera: the radar disable handshake

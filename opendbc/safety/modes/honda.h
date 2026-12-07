@@ -193,6 +193,7 @@ static void honda_rx_hook(const CANPacket_t *msg) {
 
   // length check because bosch hardware also uses this id (0x201 w/ len = 8)
   if (msg->addr == 0x201U) {
+    (void)honda_get_counter(msg);  // PEDAL_COUNTER lives in byte 4; RX checks ignore counters on this addr
     // panda interceptor threshold needs to be equivalent to openpilot threshold to avoid controls mismatches
     // If thresholds are mismatched then it is possible for panda to see the gas fall and rise while openpilot is in the pre-enabled state
     // Threshold calculated from DBC gains: round(((83.3 / 0.253984064) + (83.3 / 0.126992032)) / 2) = 492
