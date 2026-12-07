@@ -98,13 +98,13 @@ class GasInterceptorSafetyTest(CarSafetyTest):
       if m.addr != 0x201:
         out.append((i, m, build))
         continue
-      pedal_cnt = [-1]
+      counter_state = [-1]
 
-      def pedal_build(values=None, _build=build, _m=m):
+      def pedal_build(values=None, _build=build, _m=m, _state=counter_state):
         vals = dict(values or {})
         if "PEDAL_COUNTER" not in vals:
-          pedal_cnt[0] = (pedal_cnt[0] + 1) % (_m.max_counter + 1)
-          vals["PEDAL_COUNTER"] = pedal_cnt[0]
+          _state[0] = (_state[0] + 1) % (_m.max_counter + 1)
+          vals["PEDAL_COUNTER"] = _state[0]
         return _build(vals)
 
       out.append((i, m, pedal_build))

@@ -100,7 +100,7 @@ static void honda_rx_hook(const CANPacket_t *msg) {
 
   // sample speed - 0x158 used for all supported Hondas except Integra (use 0x20E abs_sensor message)
   if (safety_setup.honda_no_engine_data_msg && (msg->addr == 0x20EU)) {
-    const uint8_t abs_counter_checksum = (uint8_t)((honda_get_counter(msg) << 4U) | (honda_get_checksum(msg) & 0xFU));
+    const uint8_t abs_counter_checksum = (uint8_t)((honda_get_counter(msg) << 4U) | honda_get_checksum(msg));
     if (abs_counter_checksum != safety.honda_abs_prev_counter_checksum) {  // occasionally car sends repeated abs_sensor messages, need to ignore
       safety.vehicle_moving = ((msg->data[0] != safety.honda_abs_prev_fl) || (msg->data[1] != safety.honda_abs_prev_fr) || (msg->data[2] != safety.honda_abs_prev_rl) || (msg->data[3] != safety.honda_abs_prev_rr));
     }
@@ -192,6 +192,9 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   }
 
   // length check because bosch hardware also uses this id (0x201 w/ len = 8)
+  if ((msg->addr == 0x201U) && (GET_LEN(msg) != 6U)) {
+    (void)honda_get_counter(msg);
+  }
   if ((msg->addr == 0x201U) && (GET_LEN(msg) == 6U)) {
     // panda interceptor threshold needs to be equivalent to openpilot threshold to avoid controls mismatches
     // If thresholds are mismatched then it is possible for panda to see the gas fall and rise while openpilot is in the pre-enabled state
