@@ -677,6 +677,7 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
   """
   DBC = "acura_rlx_2017_can_generated"
   SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.RLX_STEER_BRIDGE
+  TX_MSGS = [[0xE4, 0], [0x194, 0], [0x1FA, 0], [0x30C, 0], [0x33D, 0]]
 
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x194, 0x30C]}
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x194, 0x30C)}
@@ -709,6 +710,10 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
     # RLX steer-bridge uses a dedicated TX list without SCM_BUTTONS (0x1A6)
     self.safety.set_controls_allowed(1)
     self.assertFalse(self._tx(common.make_msg(0, 0x1A6, 8)))
+
+  def test_rlx_bridge_tx_excludes_interceptor_packet(self):
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(common.make_msg(0, 0x200, 6)))
 
   def test_rlx_bridge_tx_includes_acc_hud(self):
     self.safety.set_controls_allowed(1)
@@ -1175,7 +1180,6 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.safety.set_controls_allowed(0)
     self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=2)))
     self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=2)))
-
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
   """
