@@ -69,6 +69,17 @@ class CarControllerParams:
     else:
       self.STEER_MAX = 3840
 
+    if CP.carFingerprint == CAR.ACURA_TLX_1G:
+      torque_bp, torque_v = [0, 179, 239], [0, 179, 830]
+    else:
+      torque_bp, torque_v = [0, self.STEER_MAX], [0, self.STEER_MAX]
+
+    self.STEER_MAX = torque_bp[-1]
+    assert torque_bp[0] == 0
+    assert torque_v[0] == 0
+    self.STEER_LOOKUP_BP = [v * -1 for v in torque_bp][1:][::-1] + list(torque_bp)
+    self.STEER_LOOKUP_V = [v * -1 for v in torque_v][1:][::-1] + list(torque_v)
+
 class HondaSafetyFlags(IntFlag):
   ALT_BRAKE = 1
   BOSCH_LONG = 2
