@@ -10,6 +10,7 @@ from opendbc.car.honda.values import CAR, DBC, STEER_THRESHOLD, HondaFlags, Crui
                                                  GearShifter, CarControllerParams
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.honda.hud_objects import HudObjectTracker
+from opendbc.car.honda.lead_spoof import LEAD_SPOOF_CAM_MSGS, LeadSpoofCamSync
 
 from opendbc.sunnypilot.car.honda.carstate_ext import CarStateExt
 
@@ -109,6 +110,7 @@ class CarState(CarStateBase, CarStateExt):
     # Experimental lead spoof: whether the camera currently reports a nearest forward object (slot 0)
     self.lead_spoof = bool(CP.flags & HondaFlags.BOSCH_LEAD_SPOOF) and not CP.openpilotLongitudinalControl
     self.camera_lead_present = False
+    self.spoof_cam_sync = LeadSpoofCamSync() if self.lead_spoof else None
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -410,6 +412,7 @@ class CarState(CarStateBase, CarStateExt):
 
     if self.lead_spoof:
       # Camera's nearest forward-object slot (0x280). STATUS 0xF and RANGE_RAW 0xFFF mean the slot is empty.
+      self.spoof_cam_sync.update(cp_cam)
       cam_obj = cp_cam.vl["BOSCH_A_S00_F0"]
       self.camera_lead_present = cam_obj["STATUS"] != 0xF and cam_obj["RANGE_RAW"] != 0xFFF
 
@@ -437,6 +440,8 @@ class CarState(CarStateBase, CarStateExt):
       # HUD_OBJECTS is polled by the HudObjectTracker, but not every radarless camera emits it,
       # so subscribe with NaN frequency to skip the alive/timeout checks.
       cam_messages += [("HUD_OBJECTS", float('nan'))]
+    if self.lead_spoof:
+      cam_messages += list(LEAD_SPOOF_CAM_MSGS)
     parsers = {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, CanBus(CP).pt),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, CanBus(CP).camera),

@@ -41,23 +41,33 @@ BO_ 640 BOSCH_A_S00_F0: 8 CAM
  SG_ RANGE : 23|12@0+ (0.05712,-3.0) [-3.0|231.7965] "m" XXX
  SG_ AZIMUTH_RAW : 39|11@0+ (1,0) [0|2047] "" XXX
  SG_ RANGE_SIGMA_RAW : 7|7@0+ (1,0) [0|127] "" XXX
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
 
 BO_ 641 BOSCH_A_S00_F1: 8 CAM
  SG_ FRAME_IDX : 28|4@0+ (1,0) [0|15] "" XXX
  SG_ OBJECT_EXISTENCE_PROBABILITY_RAW : 46|7@0+ (1,0) [0|127] "" XXX
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
 
 BO_ 642 BOSCH_A_S00_F2: 8 CAM
  SG_ FRAME_IDX : 11|4@0+ (1,0) [0|15] "" XXX
  SG_ LIFECYCLE_RAW : 7|12@0+ (1,0) [0|4095] "" XXX
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
 
 BO_ 643 BOSCH_A_S00_F3: 8 CAM
  SG_ FRAME_IDX : 12|4@0+ (1,0) [0|15] "" XXX
  SG_ TRACK_ID : 55|8@0+ (1,0) [0|255] "" XXX
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
 
 BO_ 712 BOSCH_A_S00_AUX: 8 CAM
  SG_ FRAME_IDX : 12|4@0+ (1,0) [0|15] "" XXX
  SG_ REL_VELOCITY_RAW : 7|11@0+ (1,0) [0|2047] "" XXX
  SG_ RANGE_RATIO_RAW : 55|10@0+ (1,0) [0|1023] "" XXX
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
 
 CM_ "The Bosch-A camera emits a 16-slot forward-object bank (slot 0 = nearest object, msgs 0x280-0x283 + aux 0x2C8) that the radar fuses for its low-speed TJA lead gate. Only slot 0 is modeled here; layout/scaling from opendbc PR mvl-boston/opendbc#669.";
 CM_ SG_ 640 STATUS "0xF = empty slot (no object)";
