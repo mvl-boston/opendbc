@@ -498,6 +498,22 @@ class TestHondaNidecPcmSafety(HondaPcmEnableBase, TestHondaNidecSafetyBase):
   def test_nidec_brake_fwd_without_stock_longitudinal(self):
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1FA))
 
+  def test_fwd_hook_does_not_block_scm_on_nidec(self):
+    # only radarless / CAN FD block forwarded SCM_BUTTONS while OP streams replacements
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
+
+  def test_nidec_tx_includes_acc_hud(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
+
+  def test_brake_violation_blocks_when_longitudinal_still_allowed(self):
+    self.safety.set_controls_allowed(True)
+    self._driver_gas_off()
+    self.assertTrue(self._tx(self._send_brake_msg(50)))
+    self.assertTrue(self.safety.get_longitudinal_allowed())
+    self.assertFalse(self._tx(self._send_brake_msg(self.MAX_BRAKE + 1)))
+
   # Nidec doesn't disengage on falling edge of cruise. See comment in safety_honda.h
   def test_disable_control_allowed_from_cruise(self):
     pass
@@ -676,6 +692,10 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
     self.safety.set_controls_allowed(1)
     self.assertFalse(self._tx(common.make_msg(0, 0x1A6, 8)))
 
+  def test_rlx_bridge_tx_includes_acc_hud(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
+
   def test_nidec_alt_tx_includes_scm(self):
     pass
 
@@ -833,6 +853,12 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
     trailing_byte_four = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x3E\x80\x00\x01\x00\x00\x00")
     self.assertFalse(self._tx(trailing_byte_four))
 
+  def test_bosch_0x201_len8_not_gas_interceptor(self):
+    # Bosch reuses 0x201 with an 8-byte payload; only the 6-byte interceptor packet updates gas state
+    msg = libsafety_py.make_CANPacket(0x201, self.PT_BUS, b"\xff\xff\xff\xff\x00\x00\x00\x00")
+    self._rx(msg)
+    self.assertFalse(self.safety.get_gas_pressed_prev())
+
   def test_gas_safety_check(self):
     for controls_allowed in [True, False]:
       for gas in np.arange(self.NO_GAS, self.MAX_GAS + 2000, 100):
@@ -988,19 +1014,27 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
       self.assertTrue(self._rx(self._abs_msg(fl, fr, rl, rr)))
       self.assertTrue(self.safety.get_vehicle_moving(), (fl, fr, rl, rr))
 
-  def test_abs_sensor_checksum_in_dedup_key(self):
-    # movement re-sample must use the low checksum nibble, not only the rolling counter
+  def _abs_sensor_packet(self, counter: int, fl: int, fr: int, rl: int, rr: int, checksum_nibble: int | None = None):
+    template = self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, {
+      "ABS_SENSOR_FL": fl,
+      "ABS_SENSOR_FR": fr,
+      "ABS_SENSOR_RL": rl,
+      "ABS_SENSOR_RR": rr,
+      "COUNTER": counter,
+    })
+    dat = bytearray(bytes(template[0].data)[:8])
+    if checksum_nibble is not None:
+      dat[7] = (dat[7] & 0xF0) | (checksum_nibble & 0xF)
+    return libsafety_py.make_CANPacket(0x20E, self.PT_BUS, bytes(dat))
+
+  def test_abs_sensor_same_counter_different_checksum(self):
+    # the dedup key folds counter and checksum; reusing only one half must not suppress a new movement sample
     self.safety.init_tests()
-    self._abs_counter = 0
-    self.assertTrue(self._rx(self._abs_msg(0, 0, 0, 0)))
+    self.assertTrue(self._rx(self._abs_sensor_packet(0, 0, 0, 0, 0)))
     self.assertFalse(self.safety.get_vehicle_moving())
-    msg_move = self._abs_msg(4, 4, 4, 4)
-    self.assertTrue(self._rx(msg_move))
+    self.assertTrue(self._rx(self._abs_sensor_packet(1, 1, 0, 0, 0)))
     self.assertTrue(self.safety.get_vehicle_moving())
-    # duplicate counter/checksum: wheel payload change is ignored
-    dat = bytes(msg_move[0].data)
-    alt = libsafety_py.make_CANPacket(0x20E, self.PT_BUS, dat[:3] + bytes([dat[3] ^ 1]) + dat[4:])
-    self.assertTrue(self._rx(alt))
+    self.assertTrue(self._rx(self._abs_sensor_packet(2, 0, 0, 0, 0)))
     self.assertTrue(self.safety.get_vehicle_moving())
 
   def test_vehicle_moving(self):
