@@ -399,7 +399,10 @@ def honda_checksum(address: int, sig, d: bytearray) -> int:
 
 
 def _set_honda_trailer(dat: bytearray, addr: int, counter: int) -> None:
-  dat[-1] = (counter & 0x3) << 4
+  # Last byte holds COUNTER (bits 4-5) and CHECKSUM (bits 0-3). Bits 6-7 belong to other signals on
+  # some messages (AUX 0x2C8 RANGE_RATIO_RAW spans into them), so preserve the captured template bits
+  # there instead of clearing the whole byte.
+  dat[-1] = (dat[-1] & 0xC0) | ((counter & 0x3) << 4)
   dat[-1] |= honda_checksum(addr, None, dat) & 0xF
 
 
