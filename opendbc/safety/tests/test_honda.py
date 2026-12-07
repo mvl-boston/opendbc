@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import functools
 import unittest
 import numpy as np
 from collections.abc import Callable
@@ -507,6 +508,10 @@ class TestHondaNidecPcmSafety(HondaPcmEnableBase, TestHondaNidecSafetyBase):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(common.make_msg(0, 0x1A6, 8)))
 
+  def test_nidec_pcm_tx_excludes_gas_interceptor_packet(self):
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(common.make_msg(0, 0x200, 6)))
+
   def test_nidec_tx_includes_acc_hud(self):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
@@ -539,6 +544,10 @@ class TestHondaNidecGasInterceptorSafety(GasInterceptorSafetyTest, HondaButtonEn
 
   def _driver_gas_off(self):
     self._rx(self._interceptor_user_gas(0))
+
+  def test_nidec_pcm_tx_excludes_gas_interceptor_packet(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(common.make_msg(0, 0x200, 6)))
 
 
 class TestHondaNidecPcmAltSafety(TestHondaNidecPcmSafety):
@@ -853,7 +862,6 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
     return self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
 
   def _rx_check_builders(self):
-    import functools
     cfg = self.safety.safety_a.setup.current_safety_config
     builders = []
     for i in range(cfg.rx_checks_len):
