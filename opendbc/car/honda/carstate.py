@@ -10,7 +10,7 @@ from opendbc.car.honda.values import CAR, DBC, STEER_THRESHOLD, HondaFlags, Crui
                                                  GearShifter, CarControllerParams
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.honda.hud_objects import HudObjectTracker
-from opendbc.car.honda.lead_spoof import LEAD_SPOOF_CAM_MSGS, LeadSpoofCamSync
+from opendbc.car.honda.lead_spoof import LEAD_SPOOF_CAM_MSGS, LeadSpoofCamSync, relax_cam_validation
 
 from opendbc.sunnypilot.car.honda.carstate_ext import CarStateExt
 
@@ -110,7 +110,7 @@ class CarState(CarStateBase, CarStateExt):
     # Experimental lead spoof: whether the camera currently reports a nearest forward object (slot 0)
     self.lead_spoof = bool(CP.flags & HondaFlags.BOSCH_LEAD_SPOOF) and not CP.openpilotLongitudinalControl
     self.camera_lead_present = False
-    self.spoof_cam_sync = LeadSpoofCamSync() if self.lead_spoof else None
+    self.spoof_cam_sync = LeadSpoofCamSync()
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -446,6 +446,9 @@ class CarState(CarStateBase, CarStateExt):
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, CanBus(CP).pt),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, CanBus(CP).camera),
     }
+    if self.lead_spoof:
+      # The slot-0 bank is read-only input for the experimental spoof; never let it fault canValid.
+      relax_cam_validation(parsers[Bus.cam])
     if CP.flags & HondaFlags.HAS_BSM:
       parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], [], CanBus(CP).radar)
     if self.CP.flags & HondaFlags.BOSCH_CANFD:
