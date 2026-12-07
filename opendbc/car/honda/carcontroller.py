@@ -140,7 +140,7 @@ NIDEC_SPEED_BANDS = (
 # released MDX_BRAKE_STEER_LIMIT_HOLD after the brake command returns to zero: the Nidec brake command
 # flickers 0 <-> on at low speed (route 0000010e: 469 clipped runs, median 2-3 ticks long, median gap
 # 0.1 s), so without the hold the wire toggled 433 <-> 233 for the whole turn.
-MDX_BRAKE_STEER_LIMIT = 233
+MDX_BRAKE_STEER_LIMIT = 239
 MDX_BRAKE_STEER_LIMIT_HOLD = int(1.0 / DT_CTRL)
 
 # the low/high nodes keep the param keys the two-band scheme persisted, so learned state survives
@@ -650,11 +650,6 @@ class CarController(CarControllerBase):
     # low-speed turns in route 0000010e. Held for MDX_BRAKE_STEER_LIMIT_HOLD after the brake command
     # returns to zero, so the flickering low-speed brake command does not toggle the wire 433 <-> 233
     # (the buzz-then-let-go felt in hard low-speed turns); the rate limiter slews the release.
-    if self.CP.carFingerprint == CAR.ACURA_MDX_3G:
-      if self.apply_brake_last > 0:
-        self.brake_steer_limit_frames = MDX_BRAKE_STEER_LIMIT_HOLD
-      elif self.brake_steer_limit_frames > 0:
-        self.brake_steer_limit_frames -= 1
     brake_steer_limit = float(MDX_BRAKE_STEER_LIMIT / self.params.STEER_MAX) if self.brake_steer_limit_frames > 0 else 1.0
     # the bound in force on the wire: the brake clip or the learned dead band (plus its probe band), whichever
     # is lower; steer_maxed below reports against it
