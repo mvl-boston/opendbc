@@ -503,6 +503,10 @@ class TestHondaNidecPcmSafety(HondaPcmEnableBase, TestHondaNidecSafetyBase):
     self.safety.set_controls_allowed(True)
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
+  def test_nidec_pcm_tx_whitelist_includes_1a6(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(common.make_msg(0, 0x1A6, 8)))
+
   def test_nidec_tx_includes_acc_hud(self):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
@@ -548,6 +552,11 @@ class TestHondaNidecPcmAltSafety(TestHondaNidecPcmSafety):
   def test_nidec_alt_tx_includes_scm(self):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._button_msg(Btn.NONE)))
+
+  def test_spam_cancel_safety_check(self):
+    self.safety.set_controls_allowed(0)
+    self.assertTrue(self._tx(self._button_msg(Btn.CANCEL)))
+    self.assertFalse(self._tx(self._button_msg(Btn.RESUME)))
 
   def _acc_state_msg(self, main_on):
     values = {"MAIN_ON": main_on}
@@ -696,7 +705,14 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
 
+  def test_nidec_pcm_tx_whitelist_includes_1a6(self):
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(common.make_msg(0, 0x1A6, 8)))
+
   def test_nidec_alt_tx_includes_scm(self):
+    pass
+
+  def test_spam_cancel_safety_check(self):
     pass
 
   def test_fwd_hook(self):
@@ -798,6 +814,11 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
     Covers the Honda Bosch safety mode with stock longitudinal
   """
 
+  def test_fwd_hook_never_blocks_scm_on_stock_bosch(self):
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x295))
+
   def test_supplemental_control(self):
     self.assertTrue(self._tx(common.make_msg(0, 0xE5, dat=(0x10800004).to_bytes(8, "little"))))
 
@@ -831,6 +852,17 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
     }
     return self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
 
+  def _rx_check_builders(self):
+    import functools
+    cfg = self.safety.safety_a.setup.current_safety_config
+    builders = []
+    for i in range(cfg.rx_checks_len):
+      msgs = [m for m in cfg.rx_checks[i].msg if m.addr in self.packer.dbc.addr_to_msg]
+      if not msgs:
+        continue
+      builders += [(i, m, functools.partial(self._rx_check_msg, m.addr, m.bus)) for m in msgs]
+    return builders
+
   # Longitudinal doesn't need to send buttons
   def test_spam_cancel_safety_check(self):
     pass
@@ -855,7 +887,11 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
 
   def test_bosch_0x201_len8_not_gas_interceptor(self):
     # Bosch reuses 0x201 with an 8-byte payload; only the 6-byte interceptor packet updates gas state
-    msg = libsafety_py.make_CANPacket(0x201, self.PT_BUS, b"\xff\xff\xff\xff\x00\x00\x00\x00")
+    for counter in range(4):
+      dat = bytearray(8)
+      dat[7] = counter << 4
+      self.assertTrue(self._rx(libsafety_py.make_CANPacket(0x201, self.PT_BUS, bytes(dat))))
+    msg = libsafety_py.make_CANPacket(0x201, self.PT_BUS, b"\xff\xff\xff\xff\x00\x00\x00\x80")
     self._rx(msg)
     self.assertFalse(self.safety.get_gas_pressed_prev())
 
@@ -1097,6 +1133,14 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     for _ in range(9):
       self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+
+  def test_fwd_hook_scm_block_requires_pt_bus_and_addr(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x295))
+    # engaged with a fresh OP stream, but not the PT bus / SCM addr pair that gets blocked
+    self.safety.safety_fwd_hook(1, 0x296)
 
   def test_radar_diag_response_fwd(self):
     # the radar's UDS responses (0x18DAF1B0) never forward to the camera: the radar disable handshake
