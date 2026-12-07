@@ -914,11 +914,13 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
   # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
   def _speed_msg(self, speed):
     self._abs_tick = getattr(self, '_abs_tick', 0) + speed
+    self._abs_counter = (getattr(self, '_abs_counter', 0) + 1) % 4
     values = {
       "ABS_SENSOR_FL": (self._abs_tick // 4) % 256,
       "ABS_SENSOR_FR": (self._abs_tick // 4) % 256,
       "ABS_SENSOR_RL": (self._abs_tick // 4) % 256,
       "ABS_SENSOR_RR": ((self._abs_tick // 4) + (self._abs_tick % 4)) % 256,
+      "COUNTER": self._abs_counter,
     }
     return self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)
 
