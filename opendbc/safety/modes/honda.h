@@ -383,7 +383,10 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // This avoids unintended engagements while still allowing resume spam
   // On CAN FD, buttons are also sent to the camera (bus 2) to take over SCM_BUTTONS while engaged,
   // so the same check applies there.
-  const bool is_buttons_bus = (msg->bus == bus_buttons) || (safety_setup.honda_bosch_canfd && (msg->bus == 2U));
+  bool is_buttons_bus = (msg->bus == bus_buttons);
+  if (safety_setup.honda_bosch_canfd && (msg->bus == 2U)) {
+    is_buttons_bus = true;
+  }
   if (((msg->addr == 0x1A6U) || (msg->addr == 0x296U)) && !safety.controls_allowed && is_buttons_bus) {
     if (((msg->data[0] >> 5) & 0x7U) != 2U) {
       tx = false;
@@ -699,21 +702,20 @@ static safety_config honda_bosch_init(uint16_t param) {
       SET_RX_CHECKS(honda_bosch_pt0_rx_checks, ret);
     }
   } else {
+    bool use_bosch_long_rx = false;
 #ifdef ALLOW_DEBUG
-    if (safety_setup.honda_bosch_long) {
+    use_bosch_long_rx = safety_setup.honda_bosch_long;
+#endif
+    if (use_bosch_long_rx) {
       if (safety_setup.honda_alt_brake_msg) {
         SET_RX_CHECKS(honda_bosch_pt1_long_alt_brake_rx_checks, ret);
       } else {
         SET_RX_CHECKS(honda_bosch_pt1_long_rx_checks, ret);
       }
-    } else
-#endif
-    {
-      if (safety_setup.honda_alt_brake_msg) {
-        SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
-      } else {
-        SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
-      }
+    } else if (safety_setup.honda_alt_brake_msg) {
+      SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
+    } else {
+      SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
     }
   }
 
