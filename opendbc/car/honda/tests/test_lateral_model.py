@@ -760,10 +760,10 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     self.assertAlmostEqual(mdx.reported_torque(0.9, 0.9, 0.7, mdx.wire_limit), 0.538)
     self.assertEqual(mdx.reported_torque(1.0, 1.0, 0.7, mdx.wire_limit), 1.0)
     self.assertEqual(mdx.reported_torque(-1.0, -1.0, -0.7, mdx.wire_limit), -1.0)
-    # ... and so is the brake-steer clip while it is the bound in force (233/433)
-    brake_limit = 233 / 433
-    self.assertEqual(mdx.reported_torque(1.0, 1.0, brake_limit, brake_limit), 1.0)
-    self.assertAlmostEqual(mdx.reported_torque(1.0, 1.0, brake_limit, mdx.wire_limit), mdx.effective_wire(brake_limit))
+    # ... and so is a reduced wire_limit while it is the bound in force
+    clip_limit = 0.54
+    self.assertEqual(mdx.reported_torque(1.0, 1.0, clip_limit, clip_limit), 1.0)
+    self.assertAlmostEqual(mdx.reported_torque(1.0, 1.0, clip_limit, mdx.wire_limit), mdx.effective_wire(clip_limit))
 
   def test_limit_keeps_the_loop_gain_through_a_reduced_slope(self):
     # a request that steps up through the knee: the effective torque the wire delivers follows the request at
