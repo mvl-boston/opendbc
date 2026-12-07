@@ -903,9 +903,11 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
     for counter in range(4):
       dat = bytearray(8)
       dat[7] = counter << 4
-      self.assertTrue(self._rx(libsafety_py.make_CANPacket(0x201, self.PT_BUS, bytes(dat))))
+      msg = libsafety_py.make_CANPacket(0x201, self.PT_BUS, bytes(dat))
+      self.assertEqual(counter & 0x3, self.safety.safety_test_get_counter(msg))
+      self.safety.safety_test_rx_hook(msg)
     msg = libsafety_py.make_CANPacket(0x201, self.PT_BUS, b"\xff\xff\xff\xff\x00\x00\x00\x80")
-    self._rx(msg)
+    self.safety.safety_test_rx_hook(msg)
     self.assertFalse(self.safety.get_gas_pressed_prev())
 
   def test_gas_safety_check(self):
@@ -1180,6 +1182,9 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.safety.set_controls_allowed(0)
     self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=2)))
     self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=2)))
+    self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=0)))
+    self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=0)))
+
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
   """
