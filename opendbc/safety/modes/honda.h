@@ -29,7 +29,7 @@
   {.msg = {{0x1BE, (pt_bus), 3, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* BRAKE_MODULE */  \
 
 #define HONDA_GAS_INTERCEPTOR_ADDR_CHECK \
-  {.msg = {{0x201, 0, 6, 50U, .max_counter = 15U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
+  {.msg = {{0x201, 0, 6, 50U, .max_counter = 15U, .ignore_checksum = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
 
 #define HONDA_N_COMMON_TX_MSGS \
   {0xE4,  0, 5, .check_relay = true},   \
@@ -76,7 +76,7 @@ static uint32_t honda_compute_checksum(const CANPacket_t *msg) {
 
 static uint8_t honda_get_counter(const CANPacket_t *msg) {
   uint8_t cnt = 0U;
-  if (msg->addr == 0x201U) {
+  if ((msg->addr == 0x201U) && (GET_LEN(msg) == 6U)) {
     // Signal: PEDAL_COUNTER
     cnt = msg->data[4] & 0x0FU;
   } else {
@@ -192,8 +192,7 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   }
 
   // length check because bosch hardware also uses this id (0x201 w/ len = 8)
-  if (msg->addr == 0x201U) {
-    (void)honda_get_counter(msg);  // PEDAL_COUNTER lives in byte 4; RX checks ignore counters on this addr
+  if ((msg->addr == 0x201U) && (GET_LEN(msg) == 6U)) {
     // panda interceptor threshold needs to be equivalent to openpilot threshold to avoid controls mismatches
     // If thresholds are mismatched then it is possible for panda to see the gas fall and rise while openpilot is in the pre-enabled state
     // Threshold calculated from DBC gains: round(((83.3 / 0.253984064) + (83.3 / 0.126992032)) / 2) = 492

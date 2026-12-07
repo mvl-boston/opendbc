@@ -8,6 +8,7 @@ See the LICENSE.md file in the root directory for more details.
 import unittest
 
 from opendbc.safety.tests.common import CANPackerSafety, CarSafetyTest
+from opendbc.safety.tests.libsafety import libsafety_py
 
 
 class GasInterceptorSafetyTest(CarSafetyTest):
@@ -89,3 +90,38 @@ class GasInterceptorSafetyTest(CarSafetyTest):
     for controls_allowed in (True, False):
       self.safety.set_controls_allowed(controls_allowed)
       self.assertEqual(controls_allowed, self._tx(msg))
+
+  def _gas_sensor_rx_check_builders(self, builders):
+    """GAS_SENSOR uses PEDAL_COUNTER (byte 4), not the DBC COUNTER signal the generic rx tests auto-step."""
+    out = []
+    for i, m, build in builders:
+      if m.addr != 0x201:
+        out.append((i, m, build))
+        continue
+      pedal_cnt = [-1]
+
+      def pedal_build(values=None, _build=build, _m=m):
+        vals = dict(values or {})
+        if "PEDAL_COUNTER" not in vals:
+          pedal_cnt[0] = (pedal_cnt[0] + 1) % (_m.max_counter + 1)
+          vals["PEDAL_COUNTER"] = pedal_cnt[0]
+        return _build(vals)
+
+      out.append((i, m, pedal_build))
+    return out
+
+  def _rx_check_builders(self):
+    return self._gas_sensor_rx_check_builders(super()._rx_check_builders())
+
+  def test_gas_sensor_pedal_counter_byte(self):
+    # honda_get_counter reads the low nibble of byte 4; the last byte's counter nibble must not be used.
+    gas_sensor_idx = next(i for i, m, _ in self._rx_check_builders() if m.addr == 0x201)
+    self._reset_safety_hooks()
+    for pedal_cnt in range(16):
+      dat = bytearray(b"\x00" * 6)
+      dat[4] = pedal_cnt & 0xF
+      dat[5] = 0xF0  # high nibble would be 3 in the generic last-byte counter path
+      msg = libsafety_py.make_CANPacket(0x201, 0, bytes(dat))
+      self.assertTrue(self._rx(msg), pedal_cnt)
+      if pedal_cnt > 0:
+        self.assertEqual(0, self.safety.safety_a.state.rx_status[gas_sensor_idx].wrong_counters, pedal_cnt)
