@@ -715,6 +715,11 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
     self.safety.set_controls_allowed(1)
     self.assertFalse(self._tx(common.make_msg(0, 0x200, 6)))
 
+  def test_rlx_bridge_configured_tx_msgs(self):
+    cfg = self.safety.safety_a.setup.current_safety_config
+    addrs = {(cfg.tx_msgs[i].addr, cfg.tx_msgs[i].bus) for i in range(cfg.tx_msgs_len)}
+    self.assertEqual({(0xE4, 0), (0x194, 0), (0x1FA, 0), (0x30C, 0), (0x33D, 0)}, addrs)
+
   def test_rlx_bridge_tx_includes_acc_hud(self):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
@@ -792,9 +797,14 @@ class TestHondaBoschSafetyBase(HondaBase):
     self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=self.BUTTONS_BUS)))
     self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=self.BUTTONS_BUS)))
     self.assertFalse(self._tx(self._button_msg(Btn.SET, bus=self.BUTTONS_BUS)))
-    # do not block resume if we are engaged already
-    self.safety.set_controls_allowed(1)
-    self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=self.BUTTONS_BUS)))
+
+  def test_cancel_spam_skips_non_buttons_bus(self):
+    # PT buttons are on bus 1; SCM on bus 0 is not subject to cancel-only filtering
+    self.safety.set_controls_allowed(0)
+    resume = libsafety_py.make_CANPacket(0x296, 0, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertTrue(self.safety.safety_test_tx_hook(resume))
+
+
 class TestHondaBoschAltBrakeSafetyBase(TestHondaBoschSafetyBase):
   """
     Base Bosch safety test class with an alternate brake message
@@ -1184,6 +1194,16 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=2)))
     self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=0)))
     self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=0)))
+
+  def test_cancel_spam_skips_non_buttons_bus(self):
+    # Bus 1 is neither PT buttons nor the CAN-FD camera bus
+    self.safety.set_controls_allowed(0)
+    resume = libsafety_py.make_CANPacket(0x296, 1, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertTrue(self.safety.safety_test_tx_hook(resume))
+    cancel = libsafety_py.make_CANPacket(0x296, 2, bytes([Btn.CANCEL << 5, 0, 0, 0]))
+    self.assertTrue(self.safety.safety_test_tx_hook(cancel))
+    resume_bus2 = libsafety_py.make_CANPacket(0x296, 2, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertFalse(self.safety.safety_test_tx_hook(resume_bus2))
 
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):

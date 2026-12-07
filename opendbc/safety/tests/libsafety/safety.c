@@ -407,6 +407,16 @@ void safety_test_rx_hook(const CANPacket_t *msg) {
   }
 }
 
+bool safety_test_tx_hook(CANPacket_t *msg) {
+  const safety_hooks *hooks = safety_setup.current_hooks;
+  if ((hooks == NULL) || (hooks->tx == NULL)) {
+    return false;
+  }
+  bool ret = false;
+  SAFETY_RUN(ret = hooks->tx(msg));
+  return ret;
+}
+
 // a deeper frame of junk on the stack the next call at this depth reuses
 void dirty_stack(void){
   volatile uint8_t junk[4096];
