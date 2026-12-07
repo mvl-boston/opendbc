@@ -378,23 +378,6 @@ def _set_be(dat: bytearray, start: int, length: int, value: int) -> None:
     bp = bp + 15 if bp % 8 == 0 else bp - 1
 
 
-def create_lead_spoof(CAN, frame_idx: int, lifecycle: int):
-  msgs = []
-  for addr in LEAD_SPOOF_MSGS:
-    dat = bytearray(_LEAD_SPOOF_TEMPLATES[addr])
-    _set_be(dat, _LEAD_SPOOF_FRAME_IDX_BIT[addr], 4, frame_idx & 0xF)
-    if addr == 0x280:
-      _set_be(dat, 15, 4, 7)                            # STATUS: valid object (not 0xF)
-      _set_be(dat, 23, 12, _LEAD_SPOOF_RANGE_RAW)       # RANGE_RAW
-      _set_be(dat, 39, 11, _LEAD_SPOOF_AZIMUTH_CENTER)  # AZIMUTH_RAW: straight ahead
-    elif addr == 0x282:
-      _set_be(dat, 7, 12, lifecycle & 0xFFF)            # LIFECYCLE_RAW (+2 per sweep)
-    elif addr == 0x2C8:
-      _set_be(dat, 7, 11, _LEAD_SPOOF_VREL_CENTER)      # REL_VELOCITY_RAW: 0 m/s
-    msgs.append((addr, bytes(dat), CAN.radar))
-  return msgs
-
-
 def honda_checksum(address: int, sig, d: bytearray) -> int:
   s = 0
   extended = address > 0x7FF
@@ -413,3 +396,26 @@ def honda_checksum(address: int, sig, d: bytearray) -> int:
   if extended:
     s += 10 if high_extended else 3
   return s & 0xF
+
+
+def _set_honda_trailer(dat: bytearray, addr: int, counter: int) -> None:
+  dat[-1] = (counter & 0x3) << 4
+  dat[-1] |= honda_checksum(addr, None, dat) & 0xF
+
+
+def create_lead_spoof(CAN, frame_idx: int, lifecycle: int, counter: int):
+  msgs = []
+  for addr in LEAD_SPOOF_MSGS:
+    dat = bytearray(_LEAD_SPOOF_TEMPLATES[addr])
+    _set_be(dat, _LEAD_SPOOF_FRAME_IDX_BIT[addr], 4, frame_idx & 0xF)
+    if addr == 0x280:
+      _set_be(dat, 15, 4, 7)                            # STATUS: valid object (not 0xF)
+      _set_be(dat, 23, 12, _LEAD_SPOOF_RANGE_RAW)       # RANGE_RAW
+      _set_be(dat, 39, 11, _LEAD_SPOOF_AZIMUTH_CENTER)  # AZIMUTH_RAW: straight ahead
+    elif addr == 0x282:
+      _set_be(dat, 7, 12, lifecycle & 0xFFF)            # LIFECYCLE_RAW (+2 per sweep)
+    elif addr == 0x2C8:
+      _set_be(dat, 7, 11, _LEAD_SPOOF_VREL_CENTER)      # REL_VELOCITY_RAW: 0 m/s
+    _set_honda_trailer(dat, addr, counter)
+    msgs.append((addr, bytes(dat), CAN.radar))
+  return msgs
