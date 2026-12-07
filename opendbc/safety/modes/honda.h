@@ -126,7 +126,7 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     honda_abs_prev_rr = msg->data[3];
     honda_abs_prev_counter_checksum = msg->data[7];
   } else if (msg->addr == 0x158U) {
-    safety.vehicle_moving = msg->data[0] | msg->data[1];
+    safety.vehicle_moving = (msg->data[0] | msg->data[1]) != 0U;
   } else {
     // no change to safety.vehicle_moving
   }
@@ -292,11 +292,13 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     // value the bus saw by at least HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP (factory release is 32/frame
     // on the carcontroller wire; one-shot grace covers the first skew frame).
     const int HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP = 32;
-    bool brake_ramping_down = (safety.honda_brake <= (honda_nidec_brake_tx_prev - HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP));
-    bool brake_violation = longitudinal_brake_checks((int)safety.honda_brake, HONDA_NIDEC_LONG_LIMITS) && !brake_ramping_down;
+    const int brake = (int)safety.honda_brake;
+    const int max_brake = (int)HONDA_NIDEC_LONG_LIMITS.max_brake;
+    bool brake_ramping_down = (brake <= (honda_nidec_brake_tx_prev - HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP));
+    bool brake_violation = longitudinal_brake_checks(brake, HONDA_NIDEC_LONG_LIMITS) && !brake_ramping_down;
     bool long_allowed_now = get_longitudinal_allowed();
     // grace only waives the longitudinal-disallowed part; the magnitude bound always holds
-    bool brake_over_max = safety.honda_brake > HONDA_NIDEC_LONG_LIMITS.max_brake;
+    bool brake_over_max = brake > max_brake;
     if (brake_violation) {
       if (honda_nidec_brake_release_grace && !long_allowed_now && !brake_over_max) {
         honda_nidec_brake_release_grace = false;
@@ -317,10 +319,10 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     }
 
     if (tx) {
-      honda_nidec_brake_tx_prev = safety.honda_brake;
+      honda_nidec_brake_tx_prev = brake;
       if (long_allowed_now) {
         honda_nidec_brake_release_grace = true;
-      } else if (safety.honda_brake == 0) {
+      } else if (brake == 0) {
         honda_nidec_brake_release_grace = false;
       } else {
         // keep grace armed through a ramp step until longitudinal is allowed or brake hits 0
