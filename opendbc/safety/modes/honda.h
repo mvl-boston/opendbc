@@ -383,10 +383,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // This avoids unintended engagements while still allowing resume spam
   // On CAN FD, buttons are also sent to the camera (bus 2) to take over SCM_BUTTONS while engaged,
   // so the same check applies there.
-  bool is_buttons_bus = (msg->bus == bus_buttons);
-  if (safety_setup.honda_bosch_canfd && (msg->bus == 2U)) {
-    is_buttons_bus = true;
-  }
+  const bool is_buttons_bus = (msg->bus == bus_buttons) || (safety_setup.honda_bosch_canfd && (msg->bus == 2U));
   if (((msg->addr == 0x1A6U) || (msg->addr == 0x296U)) && !safety.controls_allowed && is_buttons_bus) {
     if (((msg->data[0] >> 5) & 0x7U) != 2U) {
       tx = false;
@@ -659,19 +656,6 @@ static safety_config honda_bosch_init(uint16_t param) {
     HONDA_ALT_BRAKE_ADDR_CHECK(1)
   };
 
-#ifdef ALLOW_DEBUG
-  static RxCheck honda_bosch_pt1_long_rx_checks[] = {
-    HONDA_COMMON_RX_CHECKS(1)
-    HONDA_BOSCH_ENGINE_DATA_ADDR_CHECK(1)
-  };
-
-  static RxCheck honda_bosch_pt1_long_alt_brake_rx_checks[] = {
-    HONDA_COMMON_RX_CHECKS(1)
-    HONDA_ALT_BRAKE_ADDR_CHECK(1)
-    HONDA_BOSCH_ENGINE_DATA_ADDR_CHECK(1)
-  };
-#endif
-
   safety_setup.honda_hw = HONDA_BOSCH;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
@@ -701,24 +685,10 @@ static safety_config honda_bosch_init(uint16_t param) {
     } else {
       SET_RX_CHECKS(honda_bosch_pt0_rx_checks, ret);
     }
+  } else if (safety_setup.honda_alt_brake_msg) {
+    SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
   } else {
-#ifdef ALLOW_DEBUG
-    if (safety_setup.honda_bosch_long) {
-      if (safety_setup.honda_alt_brake_msg) {
-        SET_RX_CHECKS(honda_bosch_pt1_long_alt_brake_rx_checks, ret);
-      } else {
-        SET_RX_CHECKS(honda_bosch_pt1_long_rx_checks, ret);
-      }
-    } else {
-#endif
-    if (safety_setup.honda_alt_brake_msg) {
-      SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
-    } else {
-      SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
-    }
-#ifdef ALLOW_DEBUG
-    }
-#endif
+    SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
   }
 
   if (safety_setup.honda_bosch_radarless) {
