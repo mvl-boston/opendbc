@@ -135,14 +135,6 @@ NIDEC_SPEED_BANDS = (
   ("high", 16.0),
 )
 
-# MDX 3G: steer torque bound (CAN counts) while any brake is commanded. The EPS faults above it, so the
-# bound applies instantly on the same tick the brake command goes non-zero, however small. It is only
-# released MDX_BRAKE_STEER_LIMIT_HOLD after the brake command returns to zero: the Nidec brake command
-# flickers 0 <-> on at low speed (route 0000010e: 469 clipped runs, median 2-3 ticks long, median gap
-# 0.1 s), so without the hold the wire toggled 433 <-> 233 for the whole turn.
-MDX_BRAKE_STEER_LIMIT = 239
-MDX_BRAKE_STEER_LIMIT_HOLD = int(1.0 / DT_CTRL)
-
 # the low/high nodes keep the param keys the two-band scheme persisted, so learned state survives
 NIDEC_GAS_FACTOR_KEYS: dict[str, str] = {band: f"HondaGasFactor{band}Params" for band, _ in NIDEC_GAS_BANDS}
 NIDEC_GAS_FACTOR_KEYS["low"] = "HondaGasFactorLowParams"
