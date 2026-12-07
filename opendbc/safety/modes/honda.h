@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_HONDA_H
+#define SAFETY_MODES_HONDA_H
 
 #include "opendbc/safety/declarations.h"
 
@@ -47,20 +48,12 @@ enum {
   HONDA_BTN_RESUME = 4,
 };
 
-static int honda_brake = 0;
 // last Nidec BRAKE_COMMAND brake value that was passed to the bus (not the last one requested)
 static int honda_nidec_brake_tx_prev = 0;
 // one-shot: after a brake frame passes while longitudinal is allowed, the next violating 0x1FA may
 // pass once at any brake value while longitudinal is no longer allowed (gas-override skew, cancel,
 // brake/steer disengage before carcontroller catches up).
 static bool honda_nidec_brake_release_grace = false;
-static bool honda_brake_switch_prev = false;
-static bool honda_alt_brake_msg = false;
-static bool honda_fwd_brake = false;
-static bool honda_bosch_long = false;
-static bool honda_bosch_radarless = false;
-static bool honda_bosch_canfd = false;
-static bool honda_nidec_hybrid = false;
 static bool honda_stock_longitudinal = false;
 static bool honda_no_engine_data_msg = false;
 static unsigned int honda_abs_prev_fl = 0U;
@@ -71,11 +64,9 @@ static unsigned int honda_abs_prev_counter_checksum = 0xFFU;
 // counts down on each stock SCM_BUTTONS rx, topped up on each OP SCM_BUTTONS tx to the camera:
 // the stock buttons are only blocked from forwarding while OP's replacement stream is actually flowing
 static int honda_op_buttons_fresh = 0;
-typedef enum {HONDA_NIDEC, HONDA_BOSCH} HondaHw;
-static HondaHw honda_hw = HONDA_NIDEC;
 
 static unsigned int honda_get_pt_bus(void) {
-  return ((honda_hw == HONDA_BOSCH) && !honda_bosch_radarless && !honda_bosch_canfd) ? 1U : 0U;
+  return ((safety_setup.honda_hw == HONDA_BOSCH) && !safety_setup.honda_bosch_radarless && !safety_setup.honda_bosch_canfd) ? 1U : 0U;
 }
 
 static uint32_t honda_get_checksum(const CANPacket_t *msg) {
@@ -121,13 +112,13 @@ static int HONDA_GET_INTERCEPTOR(const CANPacket_t *msg) {
 }
 
 static void honda_rx_hook(const CANPacket_t *msg) {
-  const bool pcm_cruise = ((honda_hw == HONDA_BOSCH) && !honda_bosch_long) || ((honda_hw == HONDA_NIDEC) && !enable_gas_interceptor);
+  const bool pcm_cruise = ((safety_setup.honda_hw == HONDA_BOSCH) && !safety_setup.honda_bosch_long) || ((safety_setup.honda_hw == HONDA_NIDEC) && !safety_setup.enable_gas_interceptor);
   unsigned int pt_bus = honda_get_pt_bus();
 
   // sample speed - 0x158 used for all supported Hondas except Integra (use 0x20E abs_sensor message)
   if (honda_no_engine_data_msg && (msg->addr == 0x20EU)) {
     if (msg->data[7] != honda_abs_prev_counter_checksum) {  // occasionally car sends repeated abs_sensor messages, need to ignore
-      vehicle_moving = ((msg->data[0] != honda_abs_prev_fl) || (msg->data[1] != honda_abs_prev_fr) || (msg->data[2] != honda_abs_prev_rl) || (msg->data[3] != honda_abs_prev_rr));
+      safety.vehicle_moving = ((msg->data[0] != honda_abs_prev_fl) || (msg->data[1] != honda_abs_prev_fr) || (msg->data[2] != honda_abs_prev_rl) || (msg->data[3] != honda_abs_prev_rr));
     }
     honda_abs_prev_fl = msg->data[0];
     honda_abs_prev_fr = msg->data[1];
@@ -135,17 +126,17 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     honda_abs_prev_rr = msg->data[3];
     honda_abs_prev_counter_checksum = msg->data[7];
   } else if (msg->addr == 0x158U) {
-    vehicle_moving = msg->data[0] | msg->data[1];
+    safety.vehicle_moving = msg->data[0] | msg->data[1];
   } else {
-    // no change to vehicle_moving
+    // no change to safety.vehicle_moving
   }
 
   // check ACC main state
   // 0x326 for all Bosch and some Nidec, 0x1A6 for some Nidec
   if ((msg->addr == 0x326U) || (msg->addr == 0x1A6U)) {
-    acc_main_on = GET_BIT(msg, ((msg->addr == 0x326U) ? 28U : 47U));
-    if (!acc_main_on) {
-      controls_allowed = false;
+    safety.acc_main_on = GET_BIT(msg, ((msg->addr == 0x326U) ? 28U : 47U));
+    if (!safety.acc_main_on) {
+      exit_controls();
     }
   }
 
@@ -153,16 +144,16 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   if (pcm_cruise && (msg->addr == 0x17CU)) {
     const bool cruise_engaged = GET_BIT(msg, 38U);
     // engage on rising edge
-    if (cruise_engaged && !cruise_engaged_prev) {
-      controls_allowed = true;
+    if (cruise_engaged && !safety.cruise_engaged_prev) {
+      enter_controls();
     }
 
     // Since some Nidec cars can brake down to 0 after the PCM disengages,
     // we don't disengage when the PCM does.
-    if (!cruise_engaged && (honda_hw != HONDA_NIDEC)) {
-      controls_allowed = false;
+    if (!cruise_engaged && (safety_setup.honda_hw != HONDA_NIDEC)) {
+      exit_controls();
     }
-    cruise_engaged_prev = cruise_engaged;
+    safety.cruise_engaged_prev = cruise_engaged;
   }
 
   // state machine to enter and exit controls for button enabling
@@ -177,24 +168,24 @@ static void honda_rx_hook(const CANPacket_t *msg) {
 
     int cruise_setting = (msg->data[(msg->addr == 0x296U) ? 0U : 5U] & 0x0CU) >> 2U;
     if (cruise_setting == 1) {
-      mads_button_press = MADS_BUTTON_PRESSED;
+      safety.mads_button_press = MADS_BUTTON_PRESSED;
     } else if (cruise_setting == 0) {
-      mads_button_press = MADS_BUTTON_NOT_PRESSED;
+      safety.mads_button_press = MADS_BUTTON_NOT_PRESSED;
     } else {
     }
 
     // enter controls on the falling edge of set or resume
-    bool set = (button != HONDA_BTN_SET) && (cruise_button_prev == HONDA_BTN_SET);
-    bool res = (button != HONDA_BTN_RESUME) && (cruise_button_prev == HONDA_BTN_RESUME);
-    if (acc_main_on && !pcm_cruise && (set || res)) {
-      controls_allowed = true;
+    bool set = (button != HONDA_BTN_SET) && (safety.cruise_button_prev == HONDA_BTN_SET);
+    bool res = (button != HONDA_BTN_RESUME) && (safety.cruise_button_prev == HONDA_BTN_RESUME);
+    if (safety.acc_main_on && !pcm_cruise && (set || res)) {
+      enter_controls();
     }
 
     // exit controls once main or cancel are pressed
     if ((button == HONDA_BTN_MAIN) || (button == HONDA_BTN_CANCEL)) {
-      controls_allowed = false;
+      exit_controls();
     }
-    cruise_button_prev = button;
+    safety.cruise_button_prev = button;
   }
 
   // user brake signal on 0x17C reports applied brake from computer brake on accord
@@ -203,16 +194,16 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   // in these cases, this is used instead.
   // most hondas: 0x17C
   // accord, crv: 0x1BE
-  if (honda_alt_brake_msg) {
+  if (safety_setup.honda_alt_brake_msg) {
     if (msg->addr == 0x1BEU) {
-      brake_pressed = GET_BIT(msg, 4U);
+      safety.brake_pressed = GET_BIT(msg, 4U);
     }
   } else {
     if (msg->addr == 0x17CU) {
       // also if brake switch is 1 for two CAN frames, as brake pressed is delayed
       const bool brake_switch = GET_BIT(msg, 32U);
-      brake_pressed = (GET_BIT(msg, 53U)) || (brake_switch && honda_brake_switch_prev);
-      honda_brake_switch_prev = brake_switch;
+      safety.brake_pressed = (GET_BIT(msg, 53U)) || (brake_switch && safety.honda_brake_switch_prev);
+      safety.honda_brake_switch_prev = brake_switch;
     }
   }
 
@@ -224,37 +215,26 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     const int honda_gas_interceptor_thrsld = 492;
 
     int gas_interceptor = HONDA_GET_INTERCEPTOR(msg);
-    gas_pressed = gas_interceptor > honda_gas_interceptor_thrsld;
+    safety.gas_pressed = gas_interceptor > honda_gas_interceptor_thrsld;
 
-    gas_interceptor_prev = gas_interceptor;
+    safety.gas_interceptor_prev = gas_interceptor;
   }
 
-  if (!enable_gas_interceptor) {
+  if (!safety_setup.enable_gas_interceptor) {
     if (msg->addr == 0x17CU) {
-      gas_pressed = msg->data[0] != 0U;
+      safety.gas_pressed = msg->data[0] != 0U;
     }
   }
 
-  // disable stock Honda AEB in alternative experience
-  if (!(alternative_experience & ALT_EXP_DISABLE_STOCK_AEB)) {
-    if (msg_matches(msg, 0x1FAU, 2U)) {
-      bool honda_stock_aeb = GET_BIT(msg, 29U);
-      int honda_stock_brake = (msg->data[0] << 2) | (msg->data[1] >> 6);
+  if (msg_matches(msg, 0x1FAU, 2U)) {
+    bool honda_stock_aeb = GET_BIT(msg, 29U);
+    uint32_t honda_stock_brake = GET_BYTES_BE(msg, 0, 2) >> 6;
 
-      if (honda_nidec_hybrid) {
-        honda_stock_brake = (msg->data[6] << 2) | (msg->data[7] >> 6);
-      }
-
-      // Forward AEB when stock braking is higher than openpilot braking
-      // only stop forwarding when AEB event is over
-      if (!honda_stock_aeb) {
-        honda_fwd_brake = false;
-      } else if (honda_stock_brake >= honda_brake) {
-        honda_fwd_brake = true;
-      } else {
-        // Leave Honda forward brake as is
-      }
+    if (safety_setup.honda_nidec_hybrid) {
+      honda_stock_brake = (msg->data[6] << 2) | (msg->data[7] >> 6);
     }
+
+    safety.honda_fwd_brake = honda_stock_aeb && (safety.honda_fwd_brake || (honda_stock_brake >= safety.honda_brake));
   }
 }
 
@@ -263,7 +243,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     .max_accel = 200,   // accel is used for brakes
     .min_accel = -350,
 
-    .max_gas = 2200,
+    .max_gas = 2000,
     .inactive_gas = -30000,
   };
 
@@ -277,31 +257,31 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   bool tx = true;
 
   unsigned int bus_pt = honda_get_pt_bus();
-  unsigned int bus_buttons = (honda_bosch_radarless) ? 2U : bus_pt;  // the camera controls ACC on radarless Bosch cars
+  unsigned int bus_buttons = (safety_setup.honda_bosch_radarless) ? 2U : bus_pt;  // the camera controls ACC on radarless Bosch cars
 
   // ACC_HUD: safety check (nidec w/o pedal)
   if (msg_matches(msg, 0x30CU, bus_pt)) {
-    int pcm_speed = (msg->data[0] << 8) | msg->data[1];
-    int pcm_gas = msg->data[2];
+    uint32_t pcm_speed = GET_BYTES_BE(msg, 0, 2);
+    int pcm_gas = (int)msg->data[2];
 
-    bool violation = false;
-    violation |= longitudinal_speed_checks(pcm_speed, HONDA_NIDEC_LONG_LIMITS);
-    violation |= longitudinal_gas_checks(pcm_gas, HONDA_NIDEC_LONG_LIMITS);
+    const bool speed_violation = longitudinal_speed_checks((int)pcm_speed, HONDA_NIDEC_LONG_LIMITS);
+    const bool gas_violation = longitudinal_gas_checks(pcm_gas, HONDA_NIDEC_LONG_LIMITS);
+    bool violation = speed_violation || gas_violation;
     // While the driver is on the gas, longitudinal_allowed is false and the checks above only pass an
     // all-zero ACC_HUD. The carcontroller mirrors the driver's own pedal onto PCM_GAS through the
     // override; blocking those frames starves the PCM of ACC_HUD and it drops ACC_STATUS
     // ("Cruise Is Off" takeover on every override), so let them through while the pedal is pressed.
-    if (violation && !gas_pressed) {
+    if (violation && !safety.gas_pressed) {
       tx = false;
     }
   }
 
   // BRAKE: safety check (nidec)
   if (msg_matches(msg, 0x1FAU, bus_pt)) {
-    honda_brake = (msg->data[0] << 2) + ((msg->data[1] >> 6) & 0x3U);
+    safety.honda_brake = (msg->data[0] << 2) + ((msg->data[1] >> 6) & 0x3U);
 
-    if (honda_nidec_hybrid) {
-      honda_brake = (msg->data[6] << 2) + ((msg->data[7] >> 6) & 0x3U);
+    if (safety_setup.honda_nidec_hybrid) {
+      safety.honda_brake = (msg->data[6] << 2) + ((msg->data[7] >> 6) & 0x3U);
     }
 
     // Brake release ramp: the brake module expects the factory 32 counts/frame ramp down to 0, and a
@@ -312,11 +292,11 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     // value the bus saw by at least HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP (factory release is 32/frame
     // on the carcontroller wire; one-shot grace covers the first skew frame).
     const int HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP = 32;
-    bool brake_ramping_down = (honda_brake <= (honda_nidec_brake_tx_prev - HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP));
-    bool brake_violation = longitudinal_brake_checks(honda_brake, HONDA_NIDEC_LONG_LIMITS) && !brake_ramping_down;
+    bool brake_ramping_down = (safety.honda_brake <= (honda_nidec_brake_tx_prev - HONDA_NIDEC_BRAKE_RELEASE_MIN_STEP));
+    bool brake_violation = longitudinal_brake_checks((int)safety.honda_brake, HONDA_NIDEC_LONG_LIMITS) && !brake_ramping_down;
     bool long_allowed_now = get_longitudinal_allowed();
     // grace only waives the longitudinal-disallowed part; the magnitude bound always holds
-    bool brake_over_max = honda_brake > HONDA_NIDEC_LONG_LIMITS.max_brake;
+    bool brake_over_max = safety.honda_brake > HONDA_NIDEC_LONG_LIMITS.max_brake;
     if (brake_violation) {
       if (honda_nidec_brake_release_grace && !long_allowed_now && !brake_over_max) {
         honda_nidec_brake_release_grace = false;
@@ -324,7 +304,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
         tx = false;
       }
     }
-    if (honda_fwd_brake) {
+    if (safety.honda_fwd_brake) {
       tx = false;
     }
 
@@ -337,10 +317,10 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     }
 
     if (tx) {
-      honda_nidec_brake_tx_prev = honda_brake;
+      honda_nidec_brake_tx_prev = safety.honda_brake;
       if (long_allowed_now) {
         honda_nidec_brake_release_grace = true;
-      } else if (honda_brake == 0) {
+      } else if (safety.honda_brake == 0) {
         honda_nidec_brake_release_grace = false;
       } else {
         // keep grace armed through a ramp step until longitudinal is allowed or brake hits 0
@@ -388,7 +368,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
 
   // STEER: safety check
   if ((msg->addr == 0xE4U) || (msg->addr == 0x194U)) {
-    if (!(controls_allowed || controls_allowed_lateral)) {
+    if (!(safety.controls_allowed || safety.controls_allowed_lateral)) {
       bool steer_applied = msg->data[0] | msg->data[1];
       if (steer_applied) {
         tx = false;
@@ -408,8 +388,8 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // This avoids unintended engagements while still allowing resume spam
   // On CAN FD, buttons are also sent to the camera (bus 2) to take over SCM_BUTTONS while engaged,
   // so the same check applies there.
-  const bool is_buttons_bus = (msg->bus == bus_buttons) || (honda_bosch_canfd && (msg->bus == 2U));
-  if (((msg->addr == 0x1A6U) || (msg->addr == 0x296U)) && !controls_allowed && is_buttons_bus) {
+  const bool is_buttons_bus = (msg->bus == bus_buttons) || (safety_setup.honda_bosch_canfd && (msg->bus == 2U));
+  if (((msg->addr == 0x1A6U) || (msg->addr == 0x296U)) && !safety.controls_allowed && is_buttons_bus) {
     if (((msg->data[0] >> 5) & 0x7U) != 2U) {
       tx = false;
     }
@@ -433,7 +413,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x18DAB0F1U) {
     const uint32_t first_bytes = GET_BYTES_LE(msg, 0, 4);
     bool allowed = (first_bytes == 0x00803E02U);
-    if (honda_bosch_canfd) {
+    if (safety_setup.honda_bosch_canfd) {
       allowed = allowed || (first_bytes == 0x00031002U);  // 02 10 03: extended diagnostic session
       allowed = allowed || (first_bytes == 0x03832803U);  // 03 28 83 03: CommunicationControl disable rx/tx
     }
@@ -487,16 +467,16 @@ static safety_config honda_nidec_init(uint16_t param) {
   const uint16_t HONDA_PARAM_GAS_INTERCEPTOR = 2;
   const uint16_t HONDA_PARAM_STOCK_LONGITUDINAL = 4;
 
-  honda_hw = HONDA_NIDEC;
-  honda_brake = 0;
+  safety_setup.honda_hw = HONDA_NIDEC;
+  safety_setup.honda_alt_brake_msg = false;
+  safety_setup.honda_bosch_long = false;
+  safety_setup.honda_bosch_radarless = false;
+  safety_setup.honda_bosch_canfd = false;
+  safety.honda_brake = 0;
+  safety.honda_brake_switch_prev = false;
+  safety.honda_fwd_brake = false;
   honda_nidec_brake_tx_prev = 0;
   honda_nidec_brake_release_grace = false;
-  honda_brake_switch_prev = false;
-  honda_fwd_brake = false;
-  honda_alt_brake_msg = false;
-  honda_bosch_long = false;
-  honda_bosch_radarless = false;
-  honda_bosch_canfd = false;
   honda_no_engine_data_msg = false;
   honda_op_buttons_fresh = 0;
 
@@ -505,9 +485,9 @@ static safety_config honda_nidec_init(uint16_t param) {
   bool enable_nidec_alt = GET_FLAG(param, HONDA_PARAM_NIDEC_ALT);
   const bool rlx_steer_bridge = GET_FLAG(param, HONDA_PARAM_RLX_STEER_BRIDGE);
 
-  honda_nidec_hybrid = GET_FLAG(current_safety_param_sp, HONDA_PARAM_SP_NIDEC_HYBRID);
-  enable_gas_interceptor = GET_FLAG(current_safety_param_sp, HONDA_PARAM_GAS_INTERCEPTOR);
-  honda_stock_longitudinal = GET_FLAG(current_safety_param_sp, HONDA_PARAM_STOCK_LONGITUDINAL);
+  safety_setup.honda_nidec_hybrid = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_SP_NIDEC_HYBRID);
+  safety_setup.enable_gas_interceptor = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_GAS_INTERCEPTOR);
+  honda_stock_longitudinal = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_STOCK_LONGITUDINAL);
 
   if (rlx_steer_bridge) {
     // RLX uses the alternate SCM messages, plus the bridged LKAS_HUD on the powertrain bus
@@ -538,7 +518,7 @@ static safety_config honda_nidec_init(uint16_t param) {
 
   if (honda_stock_longitudinal) {
     SET_TX_MSGS(HONDA_N_STOCK_LONGITUDINAL_TX_MSGS, ret);
-  } else if (enable_gas_interceptor) {
+  } else if (safety_setup.enable_gas_interceptor) {
     SET_TX_MSGS(HONDA_N_INTERCEPTOR_TX_MSGS, ret);
   } else if (rlx_steer_bridge) {
     SET_TX_MSGS(HONDA_N_RLX_BRIDGE_TX_MSGS, ret);
@@ -546,7 +526,7 @@ static safety_config honda_nidec_init(uint16_t param) {
     SET_TX_MSGS(HONDA_N_TX_MSGS, ret);
   }
 
-  if (enable_gas_interceptor) {
+  if (safety_setup.enable_gas_interceptor) {
     if (enable_nidec_alt) {
       static RxCheck honda_nidec_alt_interceptor_rx_checks[] = {
         HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(0)
@@ -680,60 +660,57 @@ static safety_config honda_bosch_init(uint16_t param) {
     HONDA_ALT_BRAKE_ADDR_CHECK(1)
   };
 
-  honda_hw = HONDA_BOSCH;
+  safety_setup.honda_hw = HONDA_BOSCH;
+  safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
+  safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
+  safety_setup.honda_alt_brake_msg = GET_FLAG(param, HONDA_PARAM_ALT_BRAKE);
+#ifdef ALLOW_DEBUG
+  const uint16_t HONDA_PARAM_BOSCH_LONG = 2;
+  safety_setup.honda_bosch_long = GET_FLAG(param, HONDA_PARAM_BOSCH_LONG);
+#endif
   honda_nidec_brake_tx_prev = 0;
   honda_nidec_brake_release_grace = false;
-  honda_brake_switch_prev = false;
+  safety.honda_brake_switch_prev = false;
   honda_op_buttons_fresh = 0;
-  honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
-  honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
   honda_no_engine_data_msg = GET_FLAG(param, HONDA_PARAM_NO_ENGINE_DATA_MSG);
   honda_abs_prev_fl = 0U;
   honda_abs_prev_fr = 0U;
   honda_abs_prev_rl = 0U;
   honda_abs_prev_rr = 0U;
   honda_abs_prev_counter_checksum = 0xFFU;
-  // Checking for alternate brake override from safety parameter
-  honda_alt_brake_msg = GET_FLAG(param, HONDA_PARAM_ALT_BRAKE);
   honda_stock_longitudinal = false;
 
-  // radar disabled so allow gas/brakes
-#ifdef ALLOW_DEBUG
-  const uint16_t HONDA_PARAM_BOSCH_LONG = 2;
-  honda_bosch_long = GET_FLAG(param, HONDA_PARAM_BOSCH_LONG);
-#endif
-
   safety_config ret;
-  if (honda_no_engine_data_msg && honda_bosch_radarless) {
+  if (honda_no_engine_data_msg && safety_setup.honda_bosch_radarless) {
     SET_RX_CHECKS(honda_bosch_radarless_no_engine_data_rx_checks, ret);
-  } else if (honda_bosch_radarless || honda_bosch_canfd) {
-    if (honda_alt_brake_msg) {
+  } else if (safety_setup.honda_bosch_radarless || safety_setup.honda_bosch_canfd) {
+    if (safety_setup.honda_alt_brake_msg) {
       SET_RX_CHECKS(honda_bosch_pt0_alt_brake_rx_checks, ret);
     } else {
       SET_RX_CHECKS(honda_bosch_pt0_rx_checks, ret);
     }
   } else {
-   if (honda_alt_brake_msg) {
+   if (safety_setup.honda_alt_brake_msg) {
      SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
    } else {
      SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
    }
   }
 
-  if (honda_bosch_radarless) {
-    if (honda_bosch_long) {
+  if (safety_setup.honda_bosch_radarless) {
+    if (safety_setup.honda_bosch_long) {
       SET_TX_MSGS(HONDA_RADARLESS_LONG_TX_MSGS, ret);
     } else {
       SET_TX_MSGS(HONDA_RADARLESS_TX_MSGS, ret);
     }
-  } else if (honda_bosch_canfd) {
-    if (honda_bosch_long) {
+  } else if (safety_setup.honda_bosch_canfd) {
+    if (safety_setup.honda_bosch_long) {
       SET_TX_MSGS(HONDA_CANFD_LONG_TX_MSGS, ret);
     } else {
       SET_TX_MSGS(HONDA_CANFD_TX_MSGS, ret);
     }
   } else {
-    if (honda_bosch_long) {
+    if (safety_setup.honda_bosch_long) {
       SET_TX_MSGS(HONDA_BOSCH_LONG_TX_MSGS, ret);
     } else {
       SET_TX_MSGS(HONDA_BOSCH_TX_MSGS, ret);
@@ -748,13 +725,13 @@ static bool honda_nidec_fwd_hook(int bus_num, int addr) {
   if (bus_num == 2) {
     // forwarded if stock AEB is active
     bool is_brake_msg = addr == 0x1FA;
-    block_msg = is_brake_msg && !honda_fwd_brake && !honda_stock_longitudinal;
+    block_msg = is_brake_msg && !safety.honda_fwd_brake && !honda_stock_longitudinal;
   }
 
   return block_msg;
 }
 
-const safety_hooks honda_nidec_hooks = {
+static const safety_hooks honda_nidec_hooks = {
   .init = honda_nidec_init,
   .rx = honda_rx_hook,
   .tx = honda_tx_hook,
@@ -771,23 +748,23 @@ static bool honda_bosch_fwd_hook(int bus_num, int addr) {
   // auto-disable stock LKAS and block the driver's LKAS button (the touch-steering-wheel timer would
   // otherwise force a disengagement). Only block the stock buttons while OP's replacement stream is
   // actually flowing (honda_op_buttons_fresh): the camera needs SCM_BUTTONS content beyond the buttons
-  // (it raises an adaptive high beam error when the message goes missing), so a bare controls_allowed
+  // (it raises an adaptive high beam error when the message goes missing), so a bare safety.controls_allowed
   // gate would starve it whenever the panda allows controls but OP refuses to engage.
-  if ((honda_bosch_radarless || honda_bosch_canfd) && controls_allowed && (honda_op_buttons_fresh > 0) &&
+  if ((safety_setup.honda_bosch_radarless || safety_setup.honda_bosch_canfd) && safety.controls_allowed && (honda_op_buttons_fresh > 0) &&
       (bus_num == 0) && (addr == 0x296)) {
     block_msg = true;
   }
 
   // CAN FD: the radar disable handshake happens after the relay is open, so block the radar's UDS
   // responses from forwarding to the camera (the camera doesn't need them)
-  if (honda_bosch_canfd && (bus_num == 0) && (addr == 0x18DAF1B0)) {
+  if (safety_setup.honda_bosch_canfd && (bus_num == 0) && (addr == 0x18DAF1B0)) {
     block_msg = true;
   }
 
   return block_msg;
 }
 
-const safety_hooks honda_bosch_hooks = {
+static const safety_hooks honda_bosch_hooks = {
   .init = honda_bosch_init,
   .rx = honda_rx_hook,
   .tx = honda_tx_hook,
@@ -796,3 +773,5 @@ const safety_hooks honda_bosch_hooks = {
   .get_checksum = honda_get_checksum,
   .compute_checksum = honda_compute_checksum,
 };
+
+#endif  // SAFETY_MODES_HONDA_H
