@@ -846,6 +846,12 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
   def test_supplemental_control(self):
     self.assertTrue(self._tx(common.make_msg(0, 0xE5, dat=(0x10800004).to_bytes(8, "little"))))
 
+  def test_steering_control_blocked_on_pt_bus_without_bypass(self):
+    # the direct-to-EPS copy on the powertrain bus is only allowlisted with HondaSafetyFlags.BOSCH_PT_STEER_BYPASS
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self.packer.make_can_msg_safety("STEERING_CONTROL", 0, {"STEER_TORQUE": 0})))
+    self.assertFalse(self._tx(self.packer.make_can_msg_safety("STEERING_CONTROL", 1, {"STEER_TORQUE": 0})))
+
 
 class TestHondaBoschAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschAltBrakeSafetyBase):
   """
