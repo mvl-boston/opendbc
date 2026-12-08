@@ -8,7 +8,8 @@ from opendbc.car.honda.radar_steer_bypass import (RadarSteerBypass, COUNTER_MOD,
                                                   FEEDBACK_SETTLE_TICKS, FEEDBACK_WINDOW_TICKS, MIN_WRAP_INTERVAL_TICKS)
 
 STEERING_CONTROL = 0xE4
-BYPASS_CARS = (CAR.ACURA_RDX_3G_MMR, CAR.ACURA_MDX_4G, CAR.HONDA_ODYSSEY_5G_MMR, CAR.ACURA_TLX_2G)
+# ACURA_MDX_4G is not in the slowsteer branch tree (only MDX_4G_MMR); these three match BOSCH_ALT_RADAR + bypass flag here
+BYPASS_CARS = (CAR.ACURA_RDX_3G_MMR, CAR.HONDA_ODYSSEY_5G_MMR, CAR.ACURA_TLX_2G)
 
 
 class RadarSim:
@@ -237,8 +238,7 @@ class TestCarController(unittest.TestCase):
     fingerprint = {bus: {} for bus in range(7)}
     CarInterface = interfaces[car]
     CP = CarInterface.get_params(car, fingerprint, [], alpha_long=alpha_long, is_release=False, docs=False)
-    CP_SP = CarInterface.get_params_sp(CP, car, fingerprint, [], alpha_long=alpha_long, is_release_sp=False, docs=False)
-    return CarInterface(CP, CP_SP)
+    return CarInterface(CP)
 
   def test_flag_limited_to_the_four_cars(self):
     flagged = {c for c in CAR if c.config.flags & HondaFlags.BOSCH_PT_STEER_BYPASS}
@@ -255,11 +255,7 @@ class TestCarController(unittest.TestCase):
       with self.subTest(car=car):
         CI = self._interface(car, alpha_long=False)
         radar = CANPacker(DBC[car][Bus.pt])
-        CC = structs.CarControl()
-        CC.enabled = True
-        CC.latActive = True
-        CC = CC.as_reader()
-        CC_SP = structs.CarControlSP()
+        CC = structs.CarControl(enabled=True, latActive=True)
         radar_counter = 2
         now_nanos = 0
         bus0_counters, bus1_counters = [], []
@@ -267,7 +263,7 @@ class TestCarController(unittest.TestCase):
           # the radar's STEERING_CONTROL on the powertrain bus (bus 1), one per tick
           radar_frame = radar.make_can_msg("STEERING_CONTROL", 1, {"COUNTER": radar_counter})
           CI.update([(now_nanos, [CanData(radar_frame[0], radar_frame[1], 1)])])
-          _, can_sends = CI.apply(CC, CC_SP, now_nanos)
+          _, can_sends = CI.apply(CC, now_nanos)
           steer = [m for m in can_sends if m[0] == STEERING_CONTROL]
           self.assertEqual([m[2] for m in steer], [1, 0])  # direct-to-EPS frame first, then the one for the radar
           bus1_counters.append(steer_counter(steer[0][1]))
@@ -282,13 +278,11 @@ class TestCarController(unittest.TestCase):
           self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
 
   def test_no_bypass_with_openpilot_longitudinal(self):
-    CI = self._interface(CAR.ACURA_MDX_4G, alpha_long=True)
+    CI = self._interface(CAR.ACURA_RDX_3G_MMR, alpha_long=True)
     self.assertIsNone(CI.CC.pt_steer_bypass)
-    CC = structs.CarControl()
-    CC.enabled = True
-    CC.latActive = True
+    CC = structs.CarControl(enabled=True, latActive=True)
     CI.update([])
-    _, can_sends = CI.apply(CC.as_reader(), structs.CarControlSP(), 0)
+    _, can_sends = CI.apply(CC, 0)
     self.assertEqual(len([m for m in can_sends if m[0] == STEERING_CONTROL]), 1)
 
 
