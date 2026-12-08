@@ -2874,7 +2874,7 @@
     ],
     "package": "All"
   },
-  "Lexus IS 2022-24": {
+  "Lexus IS 2022-25": {
     "platform": "LEXUS_IS_TSS2",
     "make": "Lexus",
     "brand": "toyota",
@@ -2882,7 +2882,8 @@
     "year": [
       "2022",
       "2023",
-      "2024"
+      "2024",
+      "2025"
     ],
     "package": "All"
   },
