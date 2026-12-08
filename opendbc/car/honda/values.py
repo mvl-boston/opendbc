@@ -39,6 +39,8 @@ class CarControllerParams:
   STEER_DELTA_UP = 3  # min/max in 0.33s for all Honda
   STEER_DELTA_DOWN = 3
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
+  # Radar blanks torque below ~70 kph; only race its bus-1 copy in this band (stock ACC + BOSCH_PT_STEER_BYPASS).
+  PT_STEER_BYPASS_MAX_VEGO = 70. * CV.KPH_TO_MS
 
   def __init__(self, CP):
     if CP.carFingerprint in (CAR.ACURA_TLX_1G, CAR.HONDA_ACCORD_9G):

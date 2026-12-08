@@ -289,6 +289,8 @@ class CarInterface(CarInterfaceBase):
     # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
     if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
+      # Bypass sends torque past the radar's ~70 kph blank; EPS still steers from ~3.5 mph with stock ACC.
+      ret.minSteerSpeed = 3.5 * CV.MPH_TO_MS
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not

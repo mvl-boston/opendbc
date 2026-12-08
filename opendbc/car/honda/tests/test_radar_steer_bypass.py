@@ -3,7 +3,8 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, CanData, structs
 from opendbc.car.car_helpers import interfaces
-from opendbc.car.honda.values import CAR, DBC, HondaFlags, HondaSafetyFlags
+from opendbc.car.honda.values import CAR, DBC, HondaFlags, HondaSafetyFlags, CarControllerParams
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda.radar_steer_bypass import (RadarSteerBypass, COUNTER_MOD, PERIOD_MS, TX_LATENCY_MS, RADAR_STALE_TICKS,
                                                   FEEDBACK_SETTLE_TICKS, FEEDBACK_WINDOW_TICKS, MIN_WRAP_INTERVAL_TICKS)
 
@@ -280,6 +281,15 @@ class TestCarController(unittest.TestCase):
         # the bus-0 stream towards the radar keeps its own continuous counter, undisturbed by the pinned one
         for prev, cur in zip(bus0_counters[:-1], bus0_counters[1:], strict=True):
           self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
+
+  def test_pt_bypass_max_speed_is_70_kph(self):
+    self.assertAlmostEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 70. * CV.KPH_TO_MS)
+
+  def test_min_steerspeed_with_stock_acc_on_bypass_cars(self):
+    for car in BYPASS_CARS:
+      CP = self._interface(car, alpha_long=False).CP
+      self.assertFalse(CP.openpilotLongitudinalControl)
+      self.assertAlmostEqual(CP.minSteerSpeed, 3.5 * CV.MPH_TO_MS)
 
   def test_no_bypass_with_openpilot_longitudinal(self):
     CI = self._interface(CAR.ACURA_MDX_4G, alpha_long=True)
