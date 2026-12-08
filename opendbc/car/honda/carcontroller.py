@@ -496,7 +496,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     }
 
   def update(self, CC, CC_SP, CS, now_nanos):
-    MadsCarController.update(self, self.CP, CC, CC_SP)
+    MadsCarController.update_mads(self, self.CP, CC, CC_SP)
     gas_pedal_force = 0.0
     actuators = CC.actuators
     hud_control = CC.hudControl
@@ -1244,7 +1244,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                 self.windfactor = max(self.windfactor, self.windfactor_before_brake)
               else:
                 self.windfactor_before_brake = self.windfactor
-            can_sends.extend(GasInterceptorCarController.update(self, CC, CS, gas * self.gasfactor, brake, wind_brake, self.packer, self.frame))
+            can_sends.extend(GasInterceptorCarController.update_gas_interceptor(self, CC, CS, gas * self.gasfactor, brake, wind_brake, self.packer, self.frame))
             self.gasint_nolearn_ticks = max(0, self.gasint_nolearn_ticks - 1)
 
           # during a driver-gas override the wire now carries the pedal mirror set above, so
@@ -1284,9 +1284,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # the non-long safety config doesn't allowlist it.
     speed_control = 0 if self.CP.flags & HondaFlags.BOSCH else self.launch_active
     if (self.CP.flags & HondaFlags.BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
-        can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
-                                                 hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
-                                                 self.CP.openpilotLongitudinalControl))
+      can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
+                                               hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
+                                               self.CP.openpilotLongitudinalControl))
 
     # Send dashboard UI commands.
     if self.frame % 10 == 0:
@@ -1404,7 +1404,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                                                      CS.scm_ambient_light, self.CP, bus=self.CAN.camera))
 
     # Intelligent Cruise Button Management
-    can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CC_SP, CS, self.packer, self.frame,
+    can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame,
                                                                        self.last_button_frame, self.CAN))
 
     new_actuators = actuators.as_builder()
