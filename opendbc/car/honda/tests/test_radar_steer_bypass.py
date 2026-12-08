@@ -76,6 +76,7 @@ class TestCounterPrediction(unittest.TestCase):
     sim = RadarSim(first_frame_ms=7.0)
     sent = run(bypass, sim, 20)
     self.assertEqual(bypass.offset, 1)
+    assert bypass.last_radar_counter is not None
     self.assertEqual(sent[-1], (bypass.last_radar_counter + 1) % COUNTER_MOD)
     # the stream we hand the EPS is continuous
     for prev, cur in zip(sent[1:-1], sent[2:], strict=True):
@@ -91,6 +92,7 @@ class TestCounterPrediction(unittest.TestCase):
     self.assertEqual(bypass.offset, 2)
     # the slipped frame lands within the next ms, before ours: we lead the one after it
     self.assertLess(sim.next_frame_lead_ms(), TX_LATENCY_MS)
+    assert bypass.last_radar_counter is not None
     self.assertEqual(counter, (bypass.last_radar_counter + 2) % COUNTER_MOD)
     # which is the counter the radar puts on the frame after the slipped one
     self.assertEqual(counter, (sim.counter + 1) % COUNTER_MOD)
@@ -104,6 +106,7 @@ class TestCounterPrediction(unittest.TestCase):
     self.assertEqual(bypass.lead_ms, PERIOD_MS)
     self.assertEqual(bypass.offset, 1)
     self.assertGreater(sim.next_frame_lead_ms(), TX_LATENCY_MS)
+    assert bypass.last_radar_counter is not None
     self.assertEqual(counter, (bypass.last_radar_counter + 1) % COUNTER_MOD)
     self.assertEqual(counter, sim.counter)
 
@@ -122,6 +125,7 @@ class TestCounterPrediction(unittest.TestCase):
     sim = RadarSim(first_frame_ms=7.0)
     run(bypass, sim, 5)
     last = bypass.last_sent_counter
+    assert last is not None
     for i in range(1, RADAR_STALE_TICKS + 5):
       bypass.update([], True, True, True)
       counter = bypass.next_counter()
@@ -135,13 +139,15 @@ class TestCounterPrediction(unittest.TestCase):
     run_until_poll_count(bypass, sim, 2)  # anchors lead at a full period
     run(bypass, sim, 50)
     lead_before = bypass.lead_ms
-    self.assertIsNotNone(lead_before)
+    assert lead_before is not None
     sim.dropped = 1
     run(bypass, sim, 1)
     self.assertEqual(bypass.lead_ms, 0.0)  # provisionally read as a wrap
     run(bypass, sim, 1)
     # the next frame skipped a counter: the frame was lost, the phase model is restored
-    self.assertAlmostEqual(bypass.lead_ms, lead_before + 2 * bypass.drift_ms_per_tick, places=6)
+    lead_after = bypass.lead_ms
+    assert lead_after is not None
+    self.assertAlmostEqual(lead_after, lead_before + 2 * bypass.drift_ms_per_tick, places=6)
     self.assertEqual(bypass.offset, 1)
 
 
@@ -282,8 +288,11 @@ class TestCarController(unittest.TestCase):
         for prev, cur in zip(bus0_counters[:-1], bus0_counters[1:], strict=True):
           self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
 
-  def test_pt_bypass_max_speed_is_70_kph(self):
-    self.assertAlmostEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 70. * CV.KPH_TO_MS)
+  def test_pt_bypass_max_speed_overlaps_the_radar_cutoff(self):
+    # the radar starts passing torque somewhere above ~70 kph: keep racing it a little past that, so there is
+    # no band where neither path steers
+    self.assertEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 21.0)
+    self.assertGreater(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 70. * CV.KPH_TO_MS)
 
   def test_min_steerspeed_with_stock_acc_on_bypass_cars(self):
     for car in BYPASS_CARS:
