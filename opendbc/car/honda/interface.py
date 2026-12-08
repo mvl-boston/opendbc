@@ -230,6 +230,9 @@ class CarInterface(CarInterfaceBase):
           # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
           ret.minSteerSpeed = 70. * CV.KPH_TO_MS
 
+    elif candidate == CAR.ACURA_MDX_4G:
+      ret.steerActuatorDelay = 0.3
+
     elif candidate in (CAR.HONDA_ACCORD_9G, CAR.ACURA_TLX_1G): # source mlocoteta
       ret.steerActuatorDelay = 0.3
       ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 239], [0, 239]]
@@ -276,6 +279,8 @@ class CarInterface(CarInterfaceBase):
     # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
     if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
+      # Bypass sends torque past the radar's ~70 kph blank; EPS still steers from ~3.5 mph with stock ACC.
+      ret.minSteerSpeed = 3.5 * CV.MPH_TO_MS
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not

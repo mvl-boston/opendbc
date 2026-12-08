@@ -3,13 +3,13 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, CanData, structs
 from opendbc.car.car_helpers import interfaces
-from opendbc.car.honda.values import CAR, DBC, HondaFlags, HondaSafetyFlags
+from opendbc.car.honda.values import CAR, DBC, HondaFlags, HondaSafetyFlags, CarControllerParams
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda.radar_steer_bypass import (RadarSteerBypass, COUNTER_MOD, PERIOD_MS, TX_LATENCY_MS, RADAR_STALE_TICKS,
                                                   FEEDBACK_SETTLE_TICKS, FEEDBACK_WINDOW_TICKS, MIN_WRAP_INTERVAL_TICKS)
 
 STEERING_CONTROL = 0xE4
-# ACURA_MDX_4G is not in the slowsteer branch tree (only MDX_4G_MMR); these three match BOSCH_ALT_RADAR + bypass flag here
-BYPASS_CARS = (CAR.ACURA_RDX_3G_MMR, CAR.HONDA_ODYSSEY_5G_MMR, CAR.ACURA_TLX_2G)
+BYPASS_CARS = (CAR.ACURA_RDX_3G_MMR, CAR.ACURA_MDX_4G, CAR.HONDA_ODYSSEY_5G_MMR, CAR.ACURA_TLX_2G)
 
 
 class RadarSim:
@@ -277,8 +277,17 @@ class TestCarController(unittest.TestCase):
         for prev, cur in zip(bus0_counters[:-1], bus0_counters[1:], strict=True):
           self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
 
+  def test_pt_bypass_max_speed_is_70_kph(self):
+    self.assertAlmostEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 70. * CV.KPH_TO_MS)
+
+  def test_min_steerspeed_with_stock_acc_on_bypass_cars(self):
+    for car in BYPASS_CARS:
+      CP = self._interface(car, alpha_long=False).CP
+      self.assertFalse(CP.openpilotLongitudinalControl)
+      self.assertAlmostEqual(CP.minSteerSpeed, 3.5 * CV.MPH_TO_MS)
+
   def test_no_bypass_with_openpilot_longitudinal(self):
-    CI = self._interface(CAR.ACURA_RDX_3G_MMR, alpha_long=True)
+    CI = self._interface(CAR.ACURA_MDX_4G, alpha_long=True)
     self.assertIsNone(CI.CC.pt_steer_bypass)
     CC = structs.CarControl(enabled=True, latActive=True)
     CI.update([])

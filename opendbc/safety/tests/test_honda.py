@@ -462,7 +462,7 @@ class TestHondaBoschAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschAltBrakeSaf
 class TestHondaBoschPtSteerBypassSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
   """
     Covers the Honda Bosch safety mode with stock longitudinal where STEERING_CONTROL is additionally sent
-    directly on the powertrain bus, racing the radar's own copy (RDX 3G MMR, Odyssey 5G MMR, TLX 2G on slowsteer)
+    directly on the powertrain bus, racing the radar's own copy (RDX 3G MMR, MDX 4G, Odyssey 5G MMR, TLX 2G)
   """
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_PT_STEER_BYPASS
 
