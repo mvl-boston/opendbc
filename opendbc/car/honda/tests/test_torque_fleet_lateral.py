@@ -1,5 +1,6 @@
 import unittest
 
+from opendbc.car import gen_empty_fingerprint
 from opendbc.car.honda.values import CAR
 from opendbc.car.interfaces import get_torque_params
 
