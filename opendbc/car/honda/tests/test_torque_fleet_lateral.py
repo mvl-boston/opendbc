@@ -43,7 +43,7 @@ class TestHondaTorqueFleetLateral(unittest.TestCase):
   def test_torque_data_covers_fleet(self):
     params = get_torque_params()
     for car in TORQUE_LATERAL_FLEET:
-      self.assertIn(car, params, msg=f"missing torque_data seed for {car}")
+      self.assertTrue(car in params, msg=f"missing torque_data seed for {car}")
 
 @unittest.skipIf(CarInterface is None, "requires openpilot checkout (see .github/workflows/tests.yml)")
 class TestHondaTorqueFleetInterface(unittest.TestCase):
