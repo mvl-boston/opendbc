@@ -468,21 +468,6 @@ class CarController(CarControllerBase):
     self.lat_model = HondaLateralModel(CP.lateralTuning.torque.latAccelFactor if CP.lateralTuning.which() == 'torque' else 0.0,
                                        Params().get)
 
-    self.latFactors = {
-      "05": 1.0 if (Params().get("HondaLatAccelFactor05Params") is None) else Params().get("HondaLatAccelFactor05Params"),
-      "10": 1.0 if (Params().get("HondaLatAccelFactor10Params") is None) else Params().get("HondaLatAccelFactor10Params"),
-      "15": 1.0 if (Params().get("HondaLatAccelFactor15Params") is None) else Params().get("HondaLatAccelFactor15Params"),
-      "20": 1.0 if (Params().get("HondaLatAccelFactor20Params") is None) else Params().get("HondaLatAccelFactor20Params"),
-      "25": 1.0 if (Params().get("HondaLatAccelFactor25Params") is None) else Params().get("HondaLatAccelFactor25Params"),
-      "30": 1.0 if (Params().get("HondaLatAccelFactor30Params") is None) else Params().get("HondaLatAccelFactor30Params"),
-      "35": 1.0 if (Params().get("HondaLatAccelFactor35Params") is None) else Params().get("HondaLatAccelFactor35Params"),
-      "40": 1.0 if (Params().get("HondaLatAccelFactor40Params") is None) else Params().get("HondaLatAccelFactor40Params"),
-      "45": 1.0 if (Params().get("HondaLatAccelFactor45Params") is None) else Params().get("HondaLatAccelFactor45Params"),
-      "50": 1.0 if (Params().get("HondaLatAccelFactor50Params") is None) else Params().get("HondaLatAccelFactor50Params"),
-      "55": 1.0 if (Params().get("HondaLatAccelFactor55Params") is None) else Params().get("HondaLatAccelFactor55Params"),
-      "60": 1.0 if (Params().get("HondaLatAccelFactor60Params") is None) else Params().get("HondaLatAccelFactor60Params")
-    }
-
   def nidec_wind_brake(self, v_ego):
     return float(np.interp(v_ego, [0.0, 2.3, 35.0], [0.001, 0.002, 0.15]) * self.windfactor)
 
@@ -653,14 +638,6 @@ class CarController(CarControllerBase):
     # steer torque is converted back to CAN reference (positive when steering right)
     apply_torque = int(np.interp(-limited_torque * self.params.STEER_MAX,
                                  self.params.STEER_LOOKUP_BP, self.params.STEER_LOOKUP_V))
-
-    speed_val = np.clip(round(CS.out.vEgo * CV.MS_TO_MPH / 5.0) * 5, 5, 60)
-    currentLatSpeed = f"{speed_val:02d}"
-    if currentLatSpeed in self.latFactors and not CS.out.steeringPressed and CS.steer_control_active:
-      if abs(limited_torque) > 0.9 and self.latFactors[currentLatSpeed] > abs(CS.out.steeringAngleDeg):
-        self.latFactors[currentLatSpeed] /= 1.001
-      if abs(limited_torque) < 0.9 and self.latFactors[currentLatSpeed] < abs(CS.out.steeringAngleDeg):
-        self.latFactors[currentLatSpeed] *= 1.001
 
     # Send CAN commands
     can_sends = []
@@ -1507,22 +1484,6 @@ class CarController(CarControllerBase):
 
     if self.frame % 6000 == 3000:
       self.param_writer.put_many(self.lat_model.learned_values())
-
-    if self.frame % 12000 == 30 and self.CP.carFingerprint not in HONDA_BOSCH:
-      self.param_writer.put_many({
-        "HondaLatAccelFactor05Params": self.latFactors["05"],
-        "HondaLatAccelFactor10Params": self.latFactors["10"],
-        "HondaLatAccelFactor15Params": self.latFactors["15"],
-        "HondaLatAccelFactor20Params": self.latFactors["20"],
-        "HondaLatAccelFactor25Params": self.latFactors["25"],
-        "HondaLatAccelFactor30Params": self.latFactors["30"],
-        "HondaLatAccelFactor35Params": self.latFactors["35"],
-        "HondaLatAccelFactor40Params": self.latFactors["40"],
-        "HondaLatAccelFactor45Params": self.latFactors["45"],
-        "HondaLatAccelFactor50Params": self.latFactors["50"],
-        "HondaLatAccelFactor55Params": self.latFactors["55"],
-        "HondaLatAccelFactor60Params": self.latFactors["60"],
-      })
 
     self.frame += 1
     return new_actuators, can_sends

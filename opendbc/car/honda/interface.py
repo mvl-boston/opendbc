@@ -21,6 +21,13 @@ class CarInterface(CarInterfaceBase):
   DRIVABLE_GEARS = (structs.CarState.GearShifter.sport,)
 
   @staticmethod
+  def _torque_lateral(ret: structs.CarParams, candidate: str, steer_actuator_delay: float | None = None):
+    """Fleet torque lateral: seeds from torque_data; HondaLateralModel learns on top."""
+    if steer_actuator_delay is not None:
+      ret.steerActuatorDelay = steer_actuator_delay
+    CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+
+  @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed):
     if CP.flags & HondaFlags.BOSCH:
       return CarControllerParams.BOSCH_ACCEL_MIN, CarControllerParams.BOSCH_ACCEL_MAX
@@ -109,20 +116,16 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
 
     elif candidate in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA):
-      ret.steerActuatorDelay = 0.15
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
 
     elif candidate == CAR.HONDA_PRELUDE_6G:
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
+      CarInterface._torque_lateral(ret, candidate)
 
     elif candidate == CAR.HONDA_ACCORD:
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]]
 
     elif candidate == CAR.HONDA_ACCORD_11G:
-      ret.steerActuatorDelay = 0.3
-      ret.lateralTuning.pid.kf = 0.000035
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
 
     elif candidate == CAR.ACURA_ILX:
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
@@ -140,8 +143,7 @@ class CarInterface(CarInterfaceBase):
       ret.wheelSpeedFactor = 1.025
 
     elif candidate == CAR.HONDA_CRV_6G:
-      ret.steerActuatorDelay = 0.15
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
 
     elif candidate == CAR.HONDA_FIT:
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2], [0.05]]
@@ -160,11 +162,11 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
 
     elif candidate == CAR.ACURA_RDX_3G:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2], [0.06]]
+      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.ACURA_RDX_3G_MMR:
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
@@ -177,20 +179,15 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.28], [0.08]]
 
     elif candidate in (CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G):
-      # ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.38], [0.11]] replace w Marco tune below
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
+      CarInterface._torque_lateral(ret, candidate)
       if candidate == CAR.HONDA_PILOT_4G:
-          CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
+        CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.ACURA_MDX_4G_MMR:
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate)
 
     elif candidate == CAR.ACURA_TLX_2G_MMR:
-      ret.steerActuatorDelay = 0.15
-      # try Marco tune below
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
 
     elif candidate == CAR.HONDA_RIDGELINE:
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.38], [0.11]]
@@ -202,8 +199,7 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]] # TODO: can probably use some tuning
 
     elif candidate == CAR.HONDA_ODYSSEY_5G_MMR:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2], [0.06]]
-      ret.steerActuatorDelay = 0.15
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
@@ -220,16 +216,7 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.4,0.3], [0,0]]
 
     elif candidate == CAR.ACURA_MDX_3G:
-      # lagd runs the planner and the torque controller at steerActuatorDelay + 0.2 until it has 5 valid 60 s blocks
-      # above 15 m/s, which this car's town drives never give it (routes 00000181 / 00000182: 20% calibrated the whole
-      # drive, lateralDelay 0.55 in force). Its one estimated block reads 0.73 s; the desired-to-actual lateral accel
-      # cross-correlation on routes 00000177 / 00000181 reads 0.64-0.67 s on the well-correlated blocks, and the steer
-      # plant fits 0.15-0.25 s of dead time plus a 0.8-1.0 s first order. 0.5 puts the delay in force at 0.70 s.
-      # Both exits the driver reported as overshoot (181 @ 21:15:33 ET, 182 @ 08:27:27 ET) are the loop ringing at a
-      # ~4 s period against a saturated, under-compensated plant: the car 0.7 s behind a planner reversal of
-      # ~3 m/s^2 in under 2 s, the request pinned the other way for 2-2.5 s, the car swinging past and back
-      ret.steerActuatorDelay = 0.5
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
 
     elif candidate == CAR.ACURA_RLX_HYBRID:
       # STEERING_CONTROL is bridged to the EPS on the steer bus by a pre-flashed red panda.
@@ -243,27 +230,19 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
 
     elif candidate == CAR.ACURA_ADX:
-      ret.steerActuatorDelay = 0.15
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
 
     elif candidate == CAR.HONDA_FIT_4G:
-      ret.steerActuatorDelay = 0.15
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
 
     elif candidate == CAR.ACURA_MDX_4G:
-      ret.steerActuatorDelay = 0.3
-      ret.lateralTuning.pid.kf = 0.000035
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
 
     elif candidate in (CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
-      ret.steerActuatorDelay = 0.3
-      ret.lateralTuning.pid.kf = 0.000035
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
 
     else:
-      ret.steerActuatorDelay = 0.15
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
 
     # These cars use alternate user brake msg (0x1BE)
     if 0x1BE in fingerprint[CAN.pt] and ret.flags & HondaFlags.BOSCH:
