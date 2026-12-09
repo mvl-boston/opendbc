@@ -47,15 +47,8 @@ class TestHondaTorqueFleetLateral(unittest.TestCase):
 
 @unittest.skipIf(CarInterface is None, "requires openpilot checkout (see .github/workflows/tests.yml)")
 class TestHondaTorqueFleetInterface(unittest.TestCase):
-  @classmethod
-  def setUpClass(cls):
-    from opendbc.car.fingerprints import FW_VERSIONS, _FINGERPRINTS
-    cls.fw = FW_VERSIONS
-    cls.fingerprints = _FINGERPRINTS
-
   def _params(self, candidate):
-    fingerprint = self.fingerprints[candidate][0]
-    return CarInterface.get_params(candidate, fingerprint, self.fw.get(candidate, []), False, False, False)
+    return CarInterface.get_params(candidate, gen_empty_fingerprint(), [], False, False, False)
 
   def test_fleet_uses_torque_lateral(self):
     for car in TORQUE_LATERAL_FLEET:
