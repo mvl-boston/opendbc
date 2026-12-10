@@ -29,7 +29,8 @@ class TestSteermaxCarController(unittest.TestCase):
   def test_steermax_ceiling_uses_lookup_v(self):
     ctrl = self._make_controller()
     expected = ctrl.params.STEER_LOOKUP_V[-1]
-    # Long-active steermax sets the ramp target before STEER_DELTA rate limiting.
+    # Avoid stage-3 frame timer firing in this isolated call (frame >> last_time_frame).
+    ctrl.last_time_frame = ctrl.frame
     apply_torque, limited = ctrl._steermax_apply_torque(True)
     self.assertAlmostEqual(ctrl.new_torque_percent, 0.98, places=2)
     self.assertEqual(apply_torque, -round(limited * expected))
