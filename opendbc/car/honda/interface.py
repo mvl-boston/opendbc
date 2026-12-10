@@ -289,6 +289,10 @@ class CarInterface(CarInterfaceBase):
     # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
     if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
+      # The TLX 2G EPS only accepts our powertrain-bus frame when it carries the radar's own counter
+      # (offset 0); the other BOSCH_ALT_RADAR cars take radar+1 (the panda default).
+      if candidate == CAR.ACURA_TLX_2G:
+        ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_SAME_COUNTER.value
       # Bypass sends torque past the radar's ~70 kph blank; EPS still steers from ~3.5 mph with stock ACC.
       ret.minSteerSpeed = 3.5 * CV.MPH_TO_MS
 
