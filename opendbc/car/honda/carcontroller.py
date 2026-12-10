@@ -432,6 +432,73 @@ class CarController(CarControllerBase):
       "60": 1.0 if (Params().get("HondaLatAccelFactor60Params") is None) else Params().get("HondaLatAccelFactor60Params")
     }
 
+    # Steermax conceptual test harness: ramp steer command toward CarControllerParams steer ceiling.
+    self.steer_stage = 0
+    self.new_torque_percent = 0.0
+    self.last_time_frame = 0
+    self.test_on = True
+    self.steerstatus_counter = 10
+
+  def _steermax_long_accel(self, CS) -> float:
+    if CS.steer_control_active:
+      self.steerstatus_counter = 10
+    else:
+      self.steerstatus_counter -= 1
+    if CS.out.steerFaultTemporary or self.steerstatus_counter <= 0:
+      self.test_on = False
+    if not self.test_on:
+      return -0.5
+
+    targetspeed = 2.2352  # 5 mph within ~3 s
+    if self.CP.carFingerprint in (CAR.HONDA_NBOX_2G,):
+      targetspeed = 5 + 1
+    if self.CP.carFingerprint in (CAR.HONDA_CITY_7G, CAR.HONDA_FIT_4G, CAR.HONDA_CRV_5G):
+      targetspeed = 6.4 + 1
+    if self.CP.carFingerprint not in HONDA_BOSCH:
+      targetspeed = 5.0
+    if targetspeed < self.CP.minEnableSpeed + 1:
+      targetspeed = self.CP.minEnableSpeed + 1
+    return (targetspeed - CS.out.vEgo) / (3.0 if targetspeed > CS.out.vEgo else 1.0)
+
+  def _steermax_apply_torque(self, long_active: bool) -> tuple[int, float]:
+    # Platform steer ceiling from steermaxnew CarControllerParams (STEER_LOOKUP_V[-1]).
+    prior_max_torque = self.params.STEER_LOOKUP_V[-1]
+    if not long_active:
+      return 0, 0.0
+
+    self.steer_stage = 3
+    if self.new_torque_percent < 0.98:
+      self.new_torque_percent = 0.98
+
+    if self.steer_stage == 0:
+      self.last_time_frame = self.frame
+      self.steer_stage = 1
+
+    if self.steer_stage == 1:
+      self.new_torque_percent = 0.3
+      if self.frame > self.last_time_frame + 1000:
+        self.last_time_frame = self.frame
+        self.steer_stage = 2
+
+    if self.steer_stage == 2:
+      self.new_torque_percent = 0.6
+      if self.frame > self.last_time_frame + 1000:
+        self.steer_stage = 3
+
+    if self.steer_stage == 3:
+      if self.frame > self.last_time_frame + 1000:
+        self.last_time_frame = self.frame
+        if self.new_torque_percent < 0.9:
+          self.new_torque_percent += 0.1
+        else:
+          self.new_torque_percent += 0.01
+
+    limited = rate_limit(self.new_torque_percent, self.last_torque, -self.params.STEER_DELTA_DOWN * DT_CTRL,
+                         self.params.STEER_DELTA_UP * DT_CTRL)
+    self.last_torque = self.new_torque_percent
+    apply_torque = -round(limited * prior_max_torque)
+    return int(apply_torque), limited
+
   def update(self, CC, CS, now_nanos):
     gas_pedal_force = 0.0
     actuators = CC.actuators
@@ -455,21 +522,24 @@ class CarController(CarControllerBase):
     wind_brake = np.interp(CS.out.vEgo, [0.0, 2.3, 35.0], [0.001, 0.002, 0.15]) * self.windfactor # not in m/s2 units
 
     prior_windfactor = self.windfactor
+    long_accel_cmd = actuators.accel
+    if CC.longActive:
+      long_accel_cmd = self._steermax_long_accel(CS)
     if CC.longActive:
       if self.CP.carFingerprint in HONDA_BOSCH:
-        accel = actuators.accel
+        accel = long_accel_cmd
         adjust_accel = accel + hill_brake
         brake = 0.0
         gas, brake = compute_gas_brake(adjust_accel, CS.out.vEgo, self.CP.carFingerprint)
       else:
         if (actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping)) and \
-           (CS.out.vEgo > 1e-5 or actuators.accel > 1e-5) \
+           (CS.out.vEgo > 1e-5 or long_accel_cmd > 1e-5) \
            and (not CS.out.stockAeb) and (not CS.out.gasPressed):
           old_i = self.nidec_pid.i
-          self.nidec_pid_factor = self.nidec_pid.update(error = actuators.accel - CS.out.aEgo, speed = CS.out.vEgo)
-          if actuators.accel >= 1e-5 and CS.out.vEgo < 1.0: # don't drop PID at launch lurch
+          self.nidec_pid_factor = self.nidec_pid.update(error=long_accel_cmd - CS.out.aEgo, speed=CS.out.vEgo)
+          if long_accel_cmd >= 1e-5 and CS.out.vEgo < 1.0: # don't drop PID at launch lurch
              self.nidec_pid_factor = self.nidec_pid.i = max(old_i, self.nidec_pid.i)
-          self.accel = actuators.accel + self.nidec_pid_factor
+          self.accel = long_accel_cmd + self.nidec_pid_factor
           adjust_accel = self.accel + hill_brake
 
           # copy wind tuning from Bosch code
@@ -501,7 +571,7 @@ class CarController(CarControllerBase):
             self.windfactor_before_gasmax = self.windfactor
 
         else:
-          self.accel = actuators.accel + self.nidec_pid_factor
+          self.accel = long_accel_cmd + self.nidec_pid_factor
           adjust_accel = self.accel + hill_brake
 
         if (CS.out.brakePressed or CS.out.gasPressed or CS.out.vEgo < 1e-5) and (self.nidec_pid.i <= 0.01):
@@ -539,14 +609,17 @@ class CarController(CarControllerBase):
       if self.CP.carFingerprint not in HONDA_BOSCH:
         self.nidec_pid.reset()
 
-    # *** rate limit steer ***
-    limited_torque = rate_limit(actuators.torque, self.last_torque, -self.params.STEER_DELTA_DOWN * DT_CTRL,
-                                self.params.STEER_DELTA_UP * DT_CTRL)
-    if (self.CP.carFingerprint == CAR.ACURA_MDX_3G) and \
-        (self.apply_brake_last > 0 or self.new_accel < 1e-5): # lower steer limits while braking
-      brake_limit = float(233.0 / self.params.STEER_MAX)
-      limited_torque = float(np.clip(limited_torque, -brake_limit, brake_limit))
-    self.last_torque = limited_torque if CS.steer_control_active else 0.0
+    # *** steer: planner path when not in alpha long; steermax ramp when long active ***
+    if CC.longActive:
+      apply_torque, limited_torque = self._steermax_apply_torque(True)
+    else:
+      limited_torque = rate_limit(actuators.torque, self.last_torque, -self.params.STEER_DELTA_DOWN * DT_CTRL,
+                                  self.params.STEER_DELTA_UP * DT_CTRL)
+      if (self.CP.carFingerprint == CAR.ACURA_MDX_3G) and \
+          (self.apply_brake_last > 0 or self.new_accel < 1e-5): # lower steer limits while braking
+        brake_limit = float(233.0 / self.params.STEER_MAX)
+        limited_torque = float(np.clip(limited_torque, -brake_limit, brake_limit))
+      self.last_torque = limited_torque if CS.steer_control_active else 0.0
 
     # *** apply brake hysteresis ***
     pre_limit_brake, self.braking, self.brake_steady = actuator_hysteresis(brake, self.braking, self.brake_steady,
@@ -560,9 +633,10 @@ class CarController(CarControllerBase):
 
     # **** process the car messages ****
 
-    # steer torque is converted back to CAN reference (positive when steering right)
-    apply_torque = int(np.interp(-limited_torque * self.params.STEER_MAX,
-                                 self.params.STEER_LOOKUP_BP, self.params.STEER_LOOKUP_V))
+    if not CC.longActive:
+      # steer torque is converted back to CAN reference (positive when steering right)
+      apply_torque = int(np.interp(-limited_torque * self.params.STEER_MAX,
+                                   self.params.STEER_LOOKUP_BP, self.params.STEER_LOOKUP_V))
 
     speed_val = np.clip(round(CS.out.vEgo * CV.MS_TO_MPH / 5.0) * 5, 5, 60)
     currentLatSpeed = f"{speed_val:02d}"
