@@ -257,6 +257,13 @@ class TestCarController(unittest.TestCase):
       self.assertFalse(self._interface(car, True).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
     self.assertFalse(self._interface(CAR.HONDA_ACCORD, False).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
 
+  def test_same_counter_flag_only_on_tlx(self):
+    # the TLX EPS wants our bus-1 frame stamped with the radar's own counter (offset 0); the others take radar+1
+    for car in BYPASS_CARS:
+      param = self._interface(car, False).CP.safetyConfigs[-1].safetyParam
+      same_counter = bool(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_SAME_COUNTER)
+      self.assertEqual(same_counter, car == CAR.ACURA_TLX_2G, car)
+
   def test_steering_control_sent_on_both_buses_tracking_the_radar(self):
     for car in BYPASS_CARS:
       with self.subTest(car=car):

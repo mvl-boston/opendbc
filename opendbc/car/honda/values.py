@@ -88,6 +88,10 @@ class HondaSafetyFlags(IntFlag):
   NO_ENGINE_DATA_MSG = 128
   # Bosch stock ACC: STEERING_CONTROL is also sent directly on the powertrain bus (see radar_steer_bypass.py)
   BOSCH_PT_STEER_BYPASS = 256
+  # ACURA_TLX_2G only: its EPS acts on our powertrain-bus frame when it carries the radar's own counter
+  # (offset 0) rather than radar+1. The panda PT steer bypass stamps radar+1 by default for the other
+  # BOSCH_ALT_RADAR cars; this flag tells it to stamp the radar counter unchanged for the TLX.
+  BOSCH_PT_STEER_BYPASS_SAME_COUNTER = 512
 
 
 class HondaFlags(IntFlag):
