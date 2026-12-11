@@ -69,7 +69,8 @@ class CarControllerParams:
                                CAR.HONDA_CRV_HYBRID, CAR.HONDA_CRV_5G, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
                                CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
                                CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
-                               CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.HONDA_PRELUDE_6G, CAR.ACURA_TLX_2G_MMR):
+                               CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.HONDA_PRELUDE_6G, CAR.ACURA_TLX_2G,
+                               CAR.ACURA_TLX_2G_MMR):
       self.STEER_MAX = 4096
     else:
       # Odyssey MMR uses up to 2560 for LKA; higher RDM commands are nonlinear and also apply brake drag.
@@ -88,10 +89,9 @@ class HondaSafetyFlags(IntFlag):
   NO_ENGINE_DATA_MSG = 128
   # Bosch stock ACC: STEERING_CONTROL is also sent directly on the powertrain bus (see radar_steer_bypass.py)
   BOSCH_PT_STEER_BYPASS = 256
-  # ACURA_TLX_2G only: its EPS acts on our powertrain-bus frame when it carries the radar's own counter
-  # (offset 0) rather than radar+1. The panda PT steer bypass stamps radar+1 by default for the other
-  # BOSCH_ALT_RADAR cars; this flag tells it to stamp the radar counter unchanged for the TLX.
-  BOSCH_PT_STEER_BYPASS_SAME_COUNTER = 512
+  # ACURA_TLX_2G only: transmit our bus-1 STEERING_CONTROL immediately on radar RX (0 µs delay) with
+  # counter radar+1. The other BOSCH_ALT_RADAR cars keep the default 5 ms post-radar delay (Odyssey-validated).
+  BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX = 512
 
 
 class HondaFlags(IntFlag):
