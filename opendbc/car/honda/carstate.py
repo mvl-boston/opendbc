@@ -321,7 +321,7 @@ class CarState(CarStateBase, CarStateExt):
         self.car_gas = cp.vl["GAS_PEDAL"]["CAR_GAS"]
       else:
         self.car_gas_available = False
-    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
+    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD) or self.CP.carFingerprint == CAR.ACURA_RLX:
       self.lkas_hud = cp_cam.vl["LKAS_HUD"]
     if self.CP.flags & HondaFlags.BOSCH_CANFD:
       # The radar emits low-rate "tick reference" messages that keep running even while the radar's
