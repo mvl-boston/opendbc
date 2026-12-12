@@ -60,7 +60,7 @@ class CarControllerParams:
       self.STEER_MAX = 12789
     elif CP.carFingerprint == CAR.ACURA_ADX:
       self.STEER_MAX = 5000
-    elif CP.carFingerprint in (CAR.ACURA_RLX_HYBRID, CAR.HONDA_ODYSSEY_TWN):
+    elif CP.carFingerprint in (CAR.ACURA_RLX_PRE_MMR, CAR.HONDA_ODYSSEY_TWN):
       self.STEER_MAX = 32767
     elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_ACCORD,
                                CAR.HONDA_CRV_HYBRID, CAR.HONDA_CRV_5G, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
@@ -501,7 +501,7 @@ class CAR(Platforms):
     radar_dbc_dict('acura_mdx_3g_can_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
   )
-  ACURA_RLX_HYBRID = HondaNidecPlatformConfig(
+  ACURA_RLX_PRE_MMR = HondaNidecPlatformConfig(
     # 2017 RLX Sport Hybrid. Don't add to cardocs: the EPS is on a separate steer bus; a
     # pre-flashed red panda bridges steer messages onto the powertrain bus this code sees
     [],
@@ -538,7 +538,7 @@ STEER_THRESHOLD = {
   CAR.HONDA_ACCORD_9G: 30,
   CAR.ACURA_MDX_3G: 400,
   CAR.ACURA_TLX_1G: 200,
-  CAR.ACURA_RLX_HYBRID: 2400,
+  CAR.ACURA_RLX_PRE_MMR: 2400,
 }
 
 
@@ -585,10 +585,10 @@ FW_QUERY_CONFIG = FwQueryConfig(
   # This is or'd with (ALL_ECUS - ESSENTIAL_ECUS) from fw_versions.py
   non_essential_ecus={
     Ecu.eps: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_MDX_4G, CAR.HONDA_CRV_SA, CAR.ACURA_MDX_3G,
-              CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_HYBRID,
+              CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
     Ecu.vsa: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_CIVIC, CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_E,
-              CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G, CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_HYBRID,
+              CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G, CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
   },
   extra_ecus=[

@@ -234,7 +234,7 @@ class CarInterface(CarInterfaceBase):
         CAR.HONDA_ACCORD_9G,
         CAR.ACURA_MDX_3G,
         CAR.ACURA_TLX_1G,
-        CAR.ACURA_RLX_HYBRID,
+        CAR.ACURA_RLX_PRE_MMR,
       ):
       # lateral tuning for these lives in _get_params_sp; keep the default PID union here so it is
       # not swapped to torque by the generic branch below
@@ -277,7 +277,7 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NO_ENGINE_DATA_MSG.value
     if candidate in HONDA_BOSCH_CANFD:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_CANFD.value
-    if candidate == CAR.ACURA_RLX_HYBRID:
+    if candidate == CAR.ACURA_RLX_PRE_MMR:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
@@ -375,7 +375,7 @@ class CarInterface(CarInterfaceBase):
       stock_cp.lateralTuning.pid.kiBP, stock_cp.lateralTuning.pid.kpBP = [[0.,20], [0.,20]]
       stock_cp.lateralTuning.pid.kpV, stock_cp.lateralTuning.pid.kiV = [[0.4,0.3], [0,0]]
 
-    elif candidate == CAR.ACURA_RLX_HYBRID:
+    elif candidate == CAR.ACURA_RLX_PRE_MMR:
       # STEERING_CONTROL is bridged to the EPS on the steer bus by a pre-flashed red panda.
       stock_cp.autoResumeSng = True
       stock_cp.minEnableSpeed = -1
