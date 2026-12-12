@@ -147,6 +147,16 @@
     ],
     "package": "All"
   },
+  "Acura RLX Hybrid 2018": {
+    "platform": "ACURA_RLX",
+    "make": "Acura",
+    "brand": "honda",
+    "model": "RLX Hybrid",
+    "year": [
+      "2018"
+    ],
+    "package": "Honda Sensing"
+  },
   "Acura TLX 2015-17": {
     "platform": "ACURA_TLX_1G",
     "make": "Acura",
