@@ -37,6 +37,7 @@ non_tested_cars = [
   HONDA.HONDA_CLARITY,
   HONDA.ACURA_TLX_1G,
   HONDA.ACURA_RLX_PRE_MMR,  # requires pre-flashed steer-bus bridge panda
+  HONDA.ACURA_RLX,  # awaiting testroute
 
   # These had their DSUs unplugged, need new routes
   # TOYOTA.LEXUS_ES  # hybrid
