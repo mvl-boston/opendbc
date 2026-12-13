@@ -127,6 +127,28 @@ class TestLanePathSlew(unittest.TestCase):
     o2 = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets[0]
     assert o2 == o1
 
+  def test_lc_starting_flat_center_keeps_stripes_shifted(self):
+    # Model center not moving with LC intent: slew target stays one stripe ahead of raw center.
+    fitter = lane_path.LanePathFitter()
+    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
+    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0)
+    width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
+    shift = int(round(lane_path.GAIN_RADARLESS[0] * width_m))
+    for _ in range(8):
+      out = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets[0]
+    assert out >= shift - math.ceil(lane_path.SLEW_MAX_STEP)
+
+  def test_lc_starting_center_with_intent_slews_to_model(self):
+    fitter = lane_path.LanePathFitter()
+    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
+    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0)
+    y = 0.0
+    for _ in range(80):
+      y -= 0.08
+      out = fitter.update(model_lane_change(y, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets
+    target = dash_offsets(y)
+    assert out == target
+
 
 class TestLaneWidth(unittest.TestCase):
   def test_typical_lane_maps_to_scaled_width(self):
