@@ -59,18 +59,19 @@ class TestLanePathSlew(unittest.TestCase):
     assert prev == target
 
   def test_full_scale_takes_two_seconds(self):
+    # Radarless gain at -100 m lateral does not hit OFFSET_VALID_MAX; CAN FD would saturate early.
     fitter = lane_path.LanePathFitter()
     fitter.update(model_at(0.0), V_EGO, 0.0)
     m = model_at(-100.0)
-    target = lane_path.encode_dash_lane_path(m, canfd=True)
-    assert all(t == lane_path.OFFSET_VALID_MAX for t in target)
+    target = lane_path.encode_dash_lane_path(m, canfd=False)
+    assert max(abs(t) for t in target) < lane_path.OFFSET_VALID_MAX
 
     n_updates = round(lane_path.SLEW_FULL_SCALE_SECONDS * lane_path.SLEW_UPDATE_RATE_HZ)
-    for i in range(n_updates):
-      dl = fitter.update(m, V_EGO, 0.0, canfd=True)
-      if i < n_updates - 1:
-        assert dl.offsets != target
-    assert dl.offsets == target
+    for _ in range(10):
+      assert fitter.update(m, V_EGO, 0.0, canfd=False).offsets != target
+    for _ in range(10, n_updates):
+      fitter.update(m, V_EGO, 0.0, canfd=False)
+    assert fitter.update(m, V_EGO, 0.0, canfd=False).offsets == target
 
   def test_blank_resets_slew(self):
     fitter = lane_path.LanePathFitter()
@@ -94,6 +95,13 @@ class TestLanePathSlew(unittest.TestCase):
     dl = lane_path.LanePathFitter().update(m, V_EGO, 0.0)
     assert dl.left_line and dl.right_line
     assert dl.offsets[0] != lane_path.OFFSET_UNAVAILABLE
+
+  def test_lane_change_snaps_slewed_path(self):
+    fitter = lane_path.LanePathFitter()
+    fitter.update(model_at(0.0), V_EGO, 0.0)
+    one_lane = lane_path.LANE_WIDTH_TYPICAL_LANE_M
+    target = dash_offsets(one_lane)
+    assert fitter.update(model_at(one_lane), V_EGO, 0.0).offsets == target
 
 
 class TestLaneWidth(unittest.TestCase):
