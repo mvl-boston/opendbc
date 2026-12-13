@@ -39,20 +39,20 @@ class _HudDashCalib:
   gain_a: float
   gain_b: float
   gain_c: float
-  lat_scale: float          # HUD LAT_DIST / model yRel for leads
-  long_scale: float         # HUD LONG_DIST / model x (factory ~= 1)
+  lat_scale: float          # HUD LAT_DIST / (yRel - lane center) at lead distance
+  long_scale: float         # HUD LONG_DIST / model x
   lane_width_default: int   # LKAS_HUD_2 LANE_WIDTH at reference lane span
   lane_width_display_scale: float
   dash_half_offset: float   # m, half lane width at reference mapping
 
 
 # Radarless: factory LKAS on buses 0/2 vs modelV2 on dashcam route ad9840558640c31d|00000074--7197376a05
-# (10.8k mux pairs bus0==bus2; PATH_OFFSET gain and HUD lead LAT vs leadsV3[0]).
+# (10.8k mux pairs bus0==bus2; PATH_OFFSET gain; HUD lead LAT vs lane-center offset at d).
 _RADARLESS = _HudDashCalib(
   gain_a=6.90,
   gain_b=-0.0136,
   gain_c=0.000338,
-  lat_scale=0.33,
+  lat_scale=0.21,
   long_scale=1.0,
   lane_width_default=32,
   lane_width_display_scale=1.0,
@@ -101,11 +101,32 @@ def curve_boost(d: float) -> float:
 
 
 def hud_lat_scale(canfd: bool, d: float | None = None) -> float:
-  c = dash_calib(canfd)
-  scale = c.lat_scale
-  if canfd and d is not None:
-    scale *= curve_boost(d)
-  return scale
+  """Scale from meters lateral offset from lane center to HUD LAT_DIST."""
+  return dash_calib(canfd).lat_scale
+
+
+def lane_center_lateral_at(model, d: float) -> float | None:
+  """Dash lane-center lateral (+left, m) at look-ahead d; same source as drawn LANE_PATH."""
+  lat = dash_center_lateral(model)
+  if lat is None:
+    return None
+  d = min(max(float(d), D_NEAR), D_MAX)
+  return float(np.interp(d, LOOKAHEAD, lat))
+
+
+def lead_lateral_offset_m(y_rel: float, d_rel: float, model) -> float:
+  """Lead lateral vs the lane center we draw at the lead's distance (m, +left)."""
+  y0 = lane_center_lateral_at(model, d_rel)
+  return y_rel - (y0 if y0 is not None else 0.0)
+
+
+def hud_lead_lateral_m(y_rel: float, d_rel: float, model, canfd: bool = False) -> float:
+  """Factory HUD encodes lane-relative lateral, not absolute ego yRel."""
+  return hud_lat_scale(canfd, d_rel) * lead_lateral_offset_m(y_rel, d_rel, model)
+
+
+def hud_lead_longitudinal_m(x_rel: float, canfd: bool = False) -> float:
+  return hud_long_scale(canfd) * x_rel
 
 
 def hud_long_scale(canfd: bool) -> float:
