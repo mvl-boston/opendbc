@@ -1339,6 +1339,13 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           if self.CP.carFingerprint == CAR.HONDA_INSIGHT:
             self.insight_braking = update_insight_braking(self.insight_braking, gas_pedal_force, bool(CC.longActive))
             insight_braking = self.insight_braking
+            if CC.longActive and stopping:
+              # STANDSTILL suppresses gas even while rolling. Resume from the actual zero demand.
+              self.bosch_last_gas = 0.0
+              # Hold only at confirmed standstill, without latching the moving brake hysteresis.
+              if (CS.out.canValid and CS.out.standstill and not CS.out.gasPressed and not CS.out.brakePressed
+                  and not CS.out.stockAeb and not CS.out.brakeHoldActive and not CS.out.parkingBrake):
+                insight_braking = True
             coast_msg = self.insight_coast_log.update(self.frame, CC.longActive, insight_braking, gas_pedal_force, CS.out.vEgo,
                                                       governing_set_speed(CS.out.cruiseState.speed, hud_control.setSpeed),
                                                       self.insight_coast_parts)
