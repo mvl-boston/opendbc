@@ -99,9 +99,9 @@ class TestLanePathSlew(unittest.TestCase):
   def test_lane_change_snaps_slewed_path(self):
     fitter = lane_path.LanePathFitter()
     fitter.update(model_at(0.0), V_EGO, 0.0)
-    one_lane = lane_path.LANE_WIDTH_TYPICAL_LANE_M
-    target = dash_offsets(one_lane)
-    assert fitter.update(model_at(one_lane), V_EGO, 0.0).offsets == target
+    snap_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
+    target = dash_offsets(snap_m)
+    assert fitter.update(model_at(snap_m), V_EGO, 0.0).offsets == target
 
 
 class TestLaneWidth(unittest.TestCase):
