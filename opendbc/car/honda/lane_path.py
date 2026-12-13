@@ -61,12 +61,13 @@ LANE_WIDTH_MEASURE_X = 0.0  # ego-lane separation is flat enough near the bumper
 LANE_WIDTH_TYPICAL_MIN_M = 3.0
 LANE_WIDTH_TYPICAL_MAX_M = 3.7
 WIDTH_SLEW_FULL_SCALE_SECONDS = 5.0
-
 DASH_HALF_OFFSET = 1.65          # m, nominal half lane width (width mapping + single-side fallback)
 LANE_IDX_LEFT, LANE_IDX_RIGHT = 1, 2
 EDGE_IDX_LEFT, EDGE_IDX_RIGHT = 0, 1
 # Honda dash lane-width scalar (not PATH_OFFSET gain units): 32 at a typical US lane until calibrated.
 LANE_WIDTH_TYPICAL_LANE_M = 2.0 * DASH_HALF_OFFSET
+# Minimum lateral move (m) at the near offset before a lane-change snap is considered.
+LANE_CHANGE_SNAP_MIN_LAT_M = 0.75 * LANE_WIDTH_TYPICAL_LANE_M
 DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
 DASH_PATH_LEAD_FULL_DIST = 70.0  # m lead distance for full draw length
 DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / low speed)
@@ -265,7 +266,35 @@ class LanePathFitter:
     self._displayed = None  # slewed float copy of the 40 raw offsets currently on the dash
     self._displayed_lane_width: float | None = None
 
-  def _slew(self, offsets):
+  @staticmethod
+  def _lane_change_raw_shift(canfd: bool) -> np.ndarray:
+    """PATH_OFFSET delta (per look-ahead) for shifting the displayed path one typical lane laterally."""
+    gain = GAIN_CANFD if canfd else GAIN_RADARLESS
+    return np.asarray(gain, dtype=float) * LANE_WIDTH_TYPICAL_LANE_M
+
+  def _maybe_snap_lane_change(self, target: np.ndarray, canfd: bool) -> None:
+    """If the near point fits an adjacent lane better than the slewed path, shift all points one lane."""
+    if self._displayed is None:
+      return
+    lane_shift = self._lane_change_raw_shift(canfd)
+    t0 = float(target[0])
+    d0 = float(self._displayed[0])
+    stay = abs(t0 - d0)
+    gain0 = abs(lane_shift[0]) / LANE_WIDTH_TYPICAL_LANE_M
+    if stay / gain0 < LANE_CHANGE_SNAP_MIN_LAT_M:
+      return
+    best_dist = stay
+    best_shift = None
+    for sign in (1.0, -1.0):
+      shift = sign * lane_shift
+      dist = abs(t0 - (d0 + shift[0]))
+      if dist < best_dist:
+        best_dist = dist
+        best_shift = shift
+    if best_shift is not None:
+      self._displayed = self._displayed + best_shift
+
+  def _slew(self, offsets, canfd: bool = False):
     """Rate-limit the displayed offsets toward the new fit (SLEW_MAX_STEP per update) so the dash
     lane can't jump when the model's prediction jumps. An all-sentinel fit (path short of D_MAX)
     draws nothing, so pass it through and reset; likewise start at the fit when nothing was drawn
@@ -278,6 +307,7 @@ class LanePathFitter:
     if self._displayed is None:
       self._displayed = target
     else:
+      self._maybe_snap_lane_change(target, canfd)
       self._displayed = self._displayed + np.clip(target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
     return [int(v) for v in np.round(self._displayed)]
 
@@ -312,7 +342,7 @@ class LanePathFitter:
     if width_m is None:
       width_m = edge_width_from_model(model)
     target_width = encode_lane_width(width_m)
-    offsets = self._slew(encode_dash_lane_path(model, canfd))
+    offsets = self._slew(encode_dash_lane_path(model, canfd), canfd)
     if offsets[0] == OFFSET_UNAVAILABLE:
       self._displayed = None
       self._displayed_lane_width = None
