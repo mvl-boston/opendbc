@@ -278,7 +278,7 @@ class HudObjectAuthor:
     self._extra_smooth = {slot: LeadSmoother() for slot in EXTRA_LEAD_SLOTS}
     self._extra_emit = dict.fromkeys(EXTRA_LEAD_SLOTS, 0)   # emitted OBJECT_ID per extra slot
 
-  def _update_extras(self, extra_leads, lead, in_use, now):
+  def _update_extras(self, extra_leads, lead, in_use, now, model, canfd: bool):
     """Per-tick state update for the extra leads; returns {slot: track-dict-or-None}. Extras must
     stay distinct from the primary lead and from each other, and their OBJECT_IDs must not collide
     with the primary's or one another's."""
@@ -300,11 +300,13 @@ class HudObjectAuthor:
           emit = emit % MAX_OBJECT_ID + 1
         self._extra_emit[slot] = emit
       in_use.add(emit)
-      lat_scale = lane_path.hud_lat_scale(True, ex.dRel)
-      d_rel, y_rel = self._extra_smooth[slot].update(ex.dRel, lat_scale * ex.yRel, ex.vRel, emit, now)
+      d_phys, y_phys = self._extra_smooth[slot].update(ex.dRel, ex.yRel, ex.vRel, emit, now)
+      d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
+      y_rel = lane_path.hud_lead_lateral_m(y_phys, d_phys, model, canfd)
       rendered.append((ex.dRel, ex.yRel))
+      off_m = lane_path.lead_lateral_offset_m(y_phys, d_phys, model)
       out[slot] = {"d_rel": d_rel, "y_rel": y_rel, "object_id": emit, "is_lead_car": 0,
-                   "car_type": CAR_TYPE_CAR, "rotation": lead_rotation(y_rel / lat_scale)}
+                   "car_type": CAR_TYPE_CAR, "rotation": lead_rotation(off_m)}
     return out
 
   def _gate_lead(self, lead: ModelLead, now: float) -> ModelLead:
@@ -344,7 +346,7 @@ class HudObjectAuthor:
     self._prev_op_id = op_id
     return self._lead_id
 
-  def create(self, packer, bus, lead, tracks, mux: int, now: float, extra_leads=None, canfd: bool = False):
+  def create(self, packer, bus, lead, tracks, mux: int, now: float, extra_leads=None, canfd: bool = False, model=None):
     """`lead` = carControlSP.leadOne; `tracks` = the camera's HudObject snapshot (may be None); `mux` = the shared
     LANE_PATH/HUD_OBJECTS multiplexor for this frame. Returns one packed HUD_OBJECTS frame for the slot the mux lands
     on (OP's lead in slot 0, else a forwarded camera adjacent car — including in slot 0 when OP has no lead — else
@@ -364,21 +366,21 @@ class HudObjectAuthor:
     if lead.status:
       in_use.add(lead_id)
 
-    # CAN FD only: scale the lateral by the lane-gain correction at the lead's distance so the marker
-    # tracks the lane rendering (LAT_SCALE was tuned against the radarless, flatter lane gain law)
-    lat_scale = lane_path.hud_lat_scale(canfd, lead.dRel)
-    long_scale = lane_path.hud_long_scale(canfd)
-    d_rel, y_rel = self._smoother.update(long_scale * lead.dRel, lat_scale * lead.yRel, lead.vRel, lead_id, now)
+    # Smooth in model space; map to HUD with lane-relative lateral (factory vs leadsV3 on route 74).
+    d_phys, y_phys = self._smoother.update(lead.dRel, lead.yRel, lead.vRel, lead_id, now)
+    d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
+    y_rel = lane_path.hud_lead_lateral_m(y_phys, d_phys, model, canfd)
+    off_m = lane_path.lead_lateral_offset_m(y_phys, d_phys, model)
 
     # extra distinct leadsV3 entries only render where the camera provides no cars to forward
-    extras = self._update_extras(extra_leads, lead, in_use, now) if tracks is None else {}
+    extras = self._update_extras(extra_leads, lead, in_use, now, model, canfd) if tracks is None else {}
 
     slot = (mux - 1) % 16
     if slot == 0 and lead.status:
       track = {"d_rel": d_rel, "y_rel": y_rel, "object_id": lead_id, "is_lead_car": 1,
                "car_type": stock_lead.car_type if stock_lead is not None else CAR_TYPE_CAR,
                # disengaged -> no camera rotation; calculate one from the lead's lateral
-               "rotation": stock_lead.rotation if stock_lead is not None else lead_rotation(y_rel / lat_scale)}
+               "rotation": stock_lead.rotation if stock_lead is not None else lead_rotation(off_m)}
     elif slot in extras:
       track = extras[slot]
     # forward slots 1-9 and slot 0 when not a lead
