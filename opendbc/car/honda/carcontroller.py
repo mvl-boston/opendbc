@@ -242,6 +242,9 @@ def band_weights(bands, v_ego):
 
 GAS_LEARNER_DEFAULTS = {"HondaGasFactorParams": 1.0, "HondaGasAlphaParams": 0.0, "HondaWindFactorParams": 1.0}
 INSIGHT_GAS_LEARNERS = "HondaInsightGasOffsetLearners"
+# Insight-only wind learner: slower per-tick step (was 1000) and a tight clip (was 0.1..3.0, shared with other Bosch cars)
+INSIGHT_WIND_LEARN_SPEED = 3000
+INSIGHT_WIND_BOUNDS = (0.5, 1.5)
 
 
 def load_gas_learners(params, offset):
@@ -1296,6 +1299,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             if gas_error != 0.0 and (not CS.out.brakePressed) and (CS.out.vEgo > 0.0):
               if self.CP.carFingerprint in (CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR): # Faster reaction
                 wind_learn_speed = 100
+              elif self.CP.carFingerprint == CAR.HONDA_INSIGHT:
+                wind_learn_speed = INSIGHT_WIND_LEARN_SPEED
               else:
                 wind_learn_speed = 1000
               wind_adjust = 1 + wind_brake_ms2 / wind_learn_speed
@@ -1303,7 +1308,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
               # The set-speed guard must not escape these guards: gas_error and
               # wind_adjust are undefined while disengaged, stopped, or overridden.
               if not set_speed_governed:
-                self.windfactor = np.clip(self.windfactor * (wind_adjust if (gas_error > 0) else 1.0/wind_adjust), 0.1, 3.0)
+                wind_lo, wind_hi = INSIGHT_WIND_BOUNDS if self.CP.carFingerprint == CAR.HONDA_INSIGHT else (0.1, 3.0)
+                self.windfactor = np.clip(self.windfactor * (wind_adjust if (gas_error > 0) else 1.0/wind_adjust), wind_lo, wind_hi)
             if gas_pedal_force <= 0.0: # don't reduce windfactor while braking, allow increases
               self.windfactor = max(self.windfactor, self.windfactor_before_brake)
             else:
