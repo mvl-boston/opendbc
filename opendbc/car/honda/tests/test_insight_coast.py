@@ -2,8 +2,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from opendbc.car.honda.insight_coast import InsightCoastEstimator, SETTLE_TICKS, WIND_BOUNDS, WIND_LEARN_SPEED
-from opendbc.car.honda.nidec_long_helpers import InsightCoastLog
+from opendbc.car.honda.insight_coast import (MARGIN_STEP, MAX_COAST_MARGIN, MAX_SPEED_DEFICIT, SETTLE_TICKS,
+                                            WIND_BOUNDS, WIND_LEARN_SPEED, InsightCoastEstimator)
+from opendbc.car.honda.nidec_long_helpers import InsightCoastLog, update_insight_braking
 
 
 def tick(model, i, measured=-0.7, offset=-0.014, coasting=True):
@@ -56,7 +57,7 @@ def test_zero_force_is_inactive_gas():
   assert "reason=gas" in log.update(2, True, False, 0.001, 14., 20., (0., 0., 0., 0.))
 
 
-def test_coast_state_is_independent_of_saved_wind_and_acc_commands(tmp_path, monkeypatch):
+def test_saved_wind_cannot_seed_coast_and_commands_outside_transition_match(tmp_path, monkeypatch):
   params = pytest.importorskip("openpilot.common.params")
   from opendbc.car import structs
   from opendbc.car.honda.interface import CarInterface
@@ -88,3 +89,121 @@ def test_coast_state_is_independent_of_saved_wind_and_acc_commands(tmp_path, mon
       settled = pair[1].CC.insight_coast.samples
       assert settled > 0
   assert pair[0].CC.insight_coast.samples == 0 and pair[1].CC.insight_coast.samples == settled
+
+
+def allowance(model, i, **changes):
+  data = dict(valid=True, speed=15., steer=0., pitch=-.014, offset=-.014, drag=.1, force=-.14, target=-.45)
+  return model.entry_margin(2 * i, **(data | changes))
+
+
+def test_margin_only_changes_entry():
+  model = InsightCoastEstimator()
+  assert allowance(model, 0) == pytest.approx(MARGIN_STEP)
+  for i in range(1, 30):
+    margin = allowance(model, i)
+  assert margin == MAX_COAST_MARGIN
+  assert update_insight_braking(False, -.14, True)
+  assert not update_insight_braking(False, -.14, True, coast_margin=margin)
+  assert update_insight_braking(False, -.161, True, coast_margin=margin)
+  assert not update_insight_braking(True, -1., False, coast_margin=margin)
+  for force in (-1., -.14, -.04, -.02, -.019, 0., .1):
+    assert update_insight_braking(True, force, True, coast_margin=margin) == update_insight_braking(True, force, True)
+
+
+@pytest.mark.parametrize('bad', [dict(valid=False), dict(speed=5.), dict(steer=-15.), dict(offset=.031),
+                                 dict(pitch=float('inf')), dict(offset=float('nan')), dict(drag=-1.)])
+def test_invalid_sample_clears_margin_and_reacquires_gradually(bad):
+  model = InsightCoastEstimator()
+  for i in range(20):
+    allowance(model, i)
+  assert allowance(model, 20, **bad) == 0.
+  assert allowance(model, 21) == MARGIN_STEP
+  assert allowance(model, 23) == MARGIN_STEP
+
+
+def test_coast_fit_supplies_only_resistance_missing_from_propulsion_model():
+  model = InsightCoastEstimator()
+  target = -.59
+  force = target + .45
+  for i in range(30):
+    margin = allowance(model, i, force=force, target=target)
+  assert margin == pytest.approx(.451144 - .45)
+  # The same uncorrected pitch would predict less resistance than the propulsion model.
+  assert allowance(model, 30, force=force, target=target, offset=0.) == 0.
+  model.factor = 1.5
+  for i in range(31, 60):
+    margin = allowance(model, i, force=force, target=target)
+  assert margin == pytest.approx(.42658 + .24564 * 1.5 * .1 - .45)
+  assert allowance(model, 60, force=force, target=target, speed=6.) == pytest.approx(margin / 2)
+  assert allowance(model, 61, force=force, target=target, steer=12.5) == pytest.approx(margin / 2)
+
+
+def test_speed_feedback_ends_extra_coasting_without_a_timer():
+  model = InsightCoastEstimator()
+  for i in range(100):
+    # The measured speed is falling as requested. There is no time limit.
+    margin = allowance(model, i, speed=16. - i * .009)
+    tick(model, i, measured=-.45)
+  assert margin > 0. and model.speed_deficit == pytest.approx(0., abs=1e-10)
+  # Speed has stopped falling. Hand the decision back to the normal latch.
+  for i in range(100, 112):
+    margin = allowance(model, i, speed=16. - 99 * .009)
+    tick(model, i, measured=0.)
+  assert model.speed_deficit >= MAX_SPEED_DEFICIT and margin == 0.
+  assert update_insight_braking(False, -.14, True, coast_margin=margin)
+  tick(model, 112, coasting=False)
+  assert allowance(model, 113) == MARGIN_STEP and model.speed_deficit == 0.
+
+
+@pytest.mark.parametrize("signed", [False, True])
+def test_pitch_changes_packed_brake_request_and_keeps_inactive_gas(tmp_path, monkeypatch, signed):
+  pytest.importorskip("openpilot.common.params")
+  from opendbc.can import CANParser
+  from opendbc.car import Bus, structs
+  from opendbc.car.honda.interface import CarInterface
+  from opendbc.car.honda.tests.test_insight_atm import INSIGHT, eps, startup
+  from opendbc.car.honda.values import DBC
+
+  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
+  controllers = [CarInterface(*startup([eps()], alpha=True, InsightGasOffsetDriveEnabled=int(signed))) for _ in range(2)]
+  parsers = [CANParser(DBC[INSIGHT][Bus.pt], [("ACC_CONTROL", 0)], 1) for _ in controllers]
+  for ci in controllers:
+    ci.CC.param_writer.put_many = Mock()
+    ci.CC.gasalpha = .4
+    ci.CC.insight_gas_offset_panda_ready = ci.CC.insight_gas_offset_panda_authority = signed
+
+  def step(target, calibrated=True):
+    results = []
+    for ci, parser, corrected in zip(controllers, parsers, (False, calibrated), strict=True):
+      control = structs.CarControl.new_message(enabled=True, longActive=True, orientationNED=[0., -.014, 0.])
+      control.insightPitchValid, control.insightPitchOffset = corrected, -.014
+      control.actuators.longControlState = "pid"
+      control.actuators.accel = target
+      for _ in range(2):
+        now = (ci.CC.frame + 1) * 10_000_000
+        state, _ = ci.update([(now, [])])
+        state.canValid, state.vEgo, state.aEgo, state.standstill = True, 13.4, target, False
+        state.gasPressed = state.brakePressed = state.stockAeb = state.brakeHoldActive = state.parkingBrake = False
+        ci.CS.lowspeed_source = 48.
+        _, frames = ci.apply(control.as_reader(), structs.CarControlSP(), now)
+        acc = [m for m in frames if m[0] == 0x1df and m[2] == 1]
+        if acc:
+          parser.update([(now, acc)])
+          results.append(dict(parser.vl["ACC_CONTROL"]))
+    assert len(results) == 2
+    assert all(msg["BRAKE_REQUEST"] == msg["BRAKE_LIGHTS"] for msg in results)
+    assert results[0]["GAS_COMMAND"] == results[1]["GAS_COMMAND"]
+    assert results[0]["ACCEL_COMMAND"] == results[1]["ACCEL_COMMAND"] == pytest.approx(target, abs=.005)
+    return results
+
+  for _ in range(25):
+    step(0.)
+  original, adjusted = step(-.45)
+  assert original["BRAKE_REQUEST"] and not adjusted["BRAKE_REQUEST"]
+  assert original["GAS_COMMAND"] == adjusted["GAS_COMMAND"] == -30000
+  assert all(frame["BRAKE_REQUEST"] for frame in step(-.45, calibrated=False))
+  for _ in range(25):
+    step(0.)
+  assert all(frame["BRAKE_REQUEST"] for frame in step(-1.5))
+  assert all(frame["BRAKE_REQUEST"] for frame in step(-.45))
+  assert not any(frame["BRAKE_REQUEST"] for frame in step(0.))

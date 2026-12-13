@@ -353,7 +353,7 @@ struct CarControl {
   leftBlinker @15: Bool;
   rightBlinker @16: Bool;
 
-  # Optional calibration for Insight coast estimates. Leaves orientationNED and commands unchanged.
+  # Separate longitudinal calibration for the Insight coast handoff. orientationNED stays in the shared car frame.
   insightPitchOffset @19 :Float32;  # radians, reported pitch minus grade angle
   insightPitchValid @20 :Bool;      # false on older logs and without a usable estimate
   orientationNED @13 :List(Float32);

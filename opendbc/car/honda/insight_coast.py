@@ -1,7 +1,7 @@
-"""Independent Insight coast model. Its output never enters ACC command generation."""
+"""Estimate Insight road load and adjust the coast-to-brake transition."""
 import math
 
-from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
 
 # Starting resistance from 147 pedal-off, cruise-off Insight events. One
 # weight per event, soft-L1 loss (0.04 m/s²) on a + hill + bias + scale * drag.
@@ -12,6 +12,11 @@ COAST_DRAG_SCALE = 0.24564
 WIND_LEARN_SPEED = 3000
 WIND_BOUNDS = (0.5, 1.5)
 SETTLE_TICKS = 25  # ACC runs at 50 Hz. Ignore the initial pedal handoff.
+MAX_COAST_MARGIN = 0.04  # m/s², one third of the 0.12 m/s² brake entry threshold
+MARGIN_STEP = 0.002  # m/s² per 50 Hz tick
+MAX_SPEED_DEFICIT = 0.10  # m/s of accumulated missing deceleration while coasting
+MIN_COAST_SPEED = 5.0  # m/s
+MAX_COAST_STEER = 15.0  # degrees
 
 
 class InsightCoastEstimator:
@@ -27,6 +32,46 @@ class InsightCoastEstimator:
     self._ticks = 0
     self._errors = 0.0
     self._count = 0
+    self._control_frame: int | None = None
+    self._margin = 0.
+    self._next_speed = 0.
+    self.speed_deficit = 0.
+
+  def predict(self, pitch: float, offset: float, drag: float) -> float:
+    hill = ACCELERATION_DUE_TO_GRAVITY * math.sin(pitch - offset)
+    return -hill - COAST_BIAS - COAST_DRAG_SCALE * self.factor * drag
+
+  def entry_margin(self, frame: int, *, valid: bool, speed: float, steer: float, pitch: float, offset: float,
+                   drag: float, force: float, target: float) -> float:
+    """Extra coast allowance at brake entry. Never modifies gas, the acceleration target or brake release."""
+    if (not valid or not all(math.isfinite(x) for x in (speed, steer, pitch, offset, drag, force, target))
+        or abs(offset) > 0.03 or drag < 0. or speed <= MIN_COAST_SPEED or abs(steer) >= MAX_COAST_STEER):
+      self._control_frame = None
+      self._margin = self.speed_deficit = 0.
+      return 0.
+
+    # Compare measured speed change with the previous tick's request only
+    # during an actual uninterrupted coast. Never bank excess deceleration.
+    if self._control_frame != frame - 2:
+      self._margin = 0.
+      self.speed_deficit = 0.
+    elif self._last_frame == frame - 2:
+      self.speed_deficit = max(0., self.speed_deficit + speed - self._next_speed)
+    else:
+      self.speed_deficit = 0.
+    self._control_frame = frame
+    self._next_speed = speed + target * (2 * DT_CTRL)
+
+    # The existing force already includes hill, wind and gas alpha. Only
+    # credit additional resistance predicted by the independent coast fit.
+    extra = -self.predict(pitch, offset, drag) - (force - target)
+    desired = max(0., min(extra, MAX_COAST_MARGIN))
+    self._margin += max(-MARGIN_STEP, min(desired - self._margin, MARGIN_STEP))
+    if self.speed_deficit >= MAX_SPEED_DEFICIT:
+      return 0.
+
+    # Fade in over 5–7 m/s and out over 10–15 degrees of steering.
+    return self._margin * min(1., (speed - MIN_COAST_SPEED) / 2., (MAX_COAST_STEER - abs(steer)) / 5.)
 
   def finish_event(self) -> str:
     summary = f" settled_samples={self._count}"
@@ -45,8 +90,7 @@ class InsightCoastEstimator:
 
     self._ticks = self._ticks + 1 if self._last_frame == frame - 2 else 0
     self._last_frame = frame
-    hill = ACCELERATION_DUE_TO_GRAVITY * math.sin(pitch - offset)
-    prediction = -hill - COAST_BIAS - COAST_DRAG_SCALE * self.factor * drag
+    prediction = self.predict(pitch, offset, drag)
 
     # Predict before observing. More deceleration than predicted means more
     # resistance. Both directions are allowed, unlike the propulsion ratchet.

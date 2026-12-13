@@ -50,13 +50,13 @@ INSIGHT_BRAKE_FORCE_ON = -0.12
 INSIGHT_BRAKE_FORCE_RELEASE = -0.02
 
 
-def update_insight_braking(braking: bool, gas_pedal_force: float, long_active: bool) -> bool:
-  """Brake request state: on below INSIGHT_BRAKE_FORCE_ON, off above INSIGHT_BRAKE_FORCE_RELEASE, held in between."""
+def update_insight_braking(braking: bool, gas_pedal_force: float, long_active: bool, *, coast_margin: float = 0.) -> bool:
+  """A calibrated coast margin only affects entry. A latched brake always uses the original release threshold."""
   if not long_active:
     return False
   if braking:
     return gas_pedal_force <= INSIGHT_BRAKE_FORCE_RELEASE
-  return gas_pedal_force < INSIGHT_BRAKE_FORCE_ON
+  return gas_pedal_force < INSIGHT_BRAKE_FORCE_ON - coast_margin
 
 
 def governing_set_speed(cruise_speed: float, hud_set_speed: float) -> float:
