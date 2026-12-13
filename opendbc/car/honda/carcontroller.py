@@ -12,6 +12,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.can import CANPacker
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
 from opendbc.car.honda import hondacan
+from opendbc.car.honda.insight_coast import InsightCoastEstimator
 from opendbc.car.honda.angle_profiles import angle_profile
 from opendbc.car.honda.honda_meps_angle_mode import ENGAGE_FADE_S, AngleModeSender, angle_mode
 from opendbc.car.honda.meps.protocol import V3_DRIVE, V3_STANDBY
@@ -359,6 +360,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.braking = False
     self.insight_braking = False  # Insight brake request hysteresis state
     self.insight_coast_log = InsightCoastLog()  # logged only
+    self.insight_coast = InsightCoastEstimator() if CP.carFingerprint == CAR.HONDA_INSIGHT else None
     self.insight_coast_parts = (0.0, 0.0, 0.0, 0.0)
     self.brake_steady = 0.
     self.brake_last = 0.
@@ -1333,12 +1335,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           if self.CP.carFingerprint == CAR.HONDA_INSIGHT:
             self.insight_braking = update_insight_braking(self.insight_braking, gas_pedal_force, bool(CC.longActive))
             insight_braking = self.insight_braking
-            coast_msg = self.insight_coast_log.update(self.frame, CC.longActive, insight_braking, gas_pedal_force, CS.out.vEgo,
-                                                      governing_set_speed(CS.out.cruiseState.speed, hud_control.setSpeed),
-                                                      self.insight_coast_parts)
-            if coast_msg is not None:
-              carlog.info(coast_msg)
-          if acc_available and (not self.insight_gas_offset or self.insight_gas_offset_panda_ready):
+          send_acc = acc_available and (not self.insight_gas_offset or self.insight_gas_offset_panda_ready)
+          if send_acc:
             # lowspeed_source is the Insight's last ENGINE_DATA.XMISSION_SPEED, also checked by Panda.
             use_offset = (self.insight_gas_offset and self.insight_gas_offset_panda_authority and actuators.longControlState == LongCtrlState.pid
                           and CS.out.canValid and CS.lowspeed_source > 0 and not CS.out.standstill
@@ -1347,6 +1345,26 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
                                                           self.stopping_counter, self.CP, gas_pedal_force, insight_gas_offset=use_offset,
                                                           braking=insight_braking))
+
+          # Observe the command only after packing. No estimate feeds a CAN
+          # signal, the brake latch, or the existing saved gas profiles.
+          if self.insight_coast is not None:
+            observing = (send_acc and CC.longActive and actuators.longControlState == LongCtrlState.pid
+                         and CS.out.canValid and not (CS.out.gasPressed or CS.out.brakePressed or CS.out.stockAeb
+                                                     or CS.out.standstill or CS.out.brakeHoldActive or CS.out.parkingBrake))
+            coast_msg = self.insight_coast_log.update(self.frame, observing, insight_braking, gas_pedal_force, CS.out.vEgo,
+                                                      governing_set_speed(CS.out.cruiseState.speed, hud_control.setSpeed),
+                                                      self.insight_coast_parts)
+            valid = (self.insight_coast_log.coasting and CC.insightPitchValid and len(CC.orientationNED) == 3
+                     and CS.out.vEgo > 5.0 and abs(CS.out.steeringAngleDeg) < 15.0)
+            prediction = self.insight_coast.update(self.frame, coasting=valid, pitch=self.pitch, offset=CC.insightPitchOffset,
+                                                   drag=wind_brake_ms2, measured=CS.out.aEgo)
+            if coast_msg is not None:
+              if prediction is not None:
+                coast_msg += f" predicted_accel={prediction:.4f} pitch_bias={CC.insightPitchOffset:.5f}"
+              if not self.insight_coast_log.coasting:
+                coast_msg += self.insight_coast.finish_event()
+              carlog.info(f"{coast_msg} coast_factor={self.insight_coast.factor:.5f} coast_samples={self.insight_coast.samples}")
         elif not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL):
           apply_brake = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
           if (apply_brake > 0) and (actuators.longControlState == LongCtrlState.pid) and (CS.out.vEgo > 1e-5) and (not CS.out.stockAeb):

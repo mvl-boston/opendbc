@@ -353,6 +353,9 @@ struct CarControl {
   leftBlinker @15: Bool;
   rightBlinker @16: Bool;
 
+  # Optional calibration for Insight coast estimates. Leaves orientationNED and commands unchanged.
+  insightPitchOffset @19 :Float32;  # radians, reported pitch minus grade angle
+  insightPitchValid @20 :Bool;      # false on older logs and without a usable estimate
   orientationNED @13 :List(Float32);
   angularVelocity @14 :List(Float32);
   currentCurvature @17 :Float32;  # From vehicle model
