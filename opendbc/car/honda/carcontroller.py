@@ -1174,7 +1174,10 @@ class CarController(CarControllerBase):
             targetaccel = max(targetaccel, self.last_applied_brake - 0.002)
           self.last_applied_brake = targetaccel
           self.accel = float(np.clip(targetaccel, self.params.BOSCH_ACCEL_MIN, self.params.BOSCH_ACCEL_MAX))
-          gas_pedal_force = targetaccel + wind_brake_ms2 * self.windfactor + hill_brake + self.gasalpha
+          if self.CP.carFingerprint not in HONDA_BOSCH_RADARLESS:
+            gas_pedal_force = targetaccel + wind_brake_ms2 * self.windfactor + hill_brake + self.gasalpha
+          else:
+            gas_pedal_force = targetaccel + hill_brake
 
           # live-learn gas pedal adjustments when openpilot is controlling gas
           if (actuators.longControlState == LongCtrlState.pid) and (not CS.out.gasPressed):
