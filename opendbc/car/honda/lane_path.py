@@ -105,24 +105,25 @@ def hud_lat_scale(canfd: bool, d: float | None = None) -> float:
   return dash_calib(canfd).lat_scale
 
 
-def lane_center_lateral_at(model, d: float) -> float | None:
-  """Dash lane-center lateral (+left, m) at look-ahead d; same source as drawn LANE_PATH."""
-  lat = dash_center_lateral(model)
+def lane_center_lateral_at(model, d: float, center_lat=None) -> float | None:
+  """Dash lane-center lateral (+left, m) at look-ahead d; same source as drawn LANE_PATH.
+  `center_lat` = this model's dash_center_lateral(), for callers that already have it."""
+  lat = center_lat if center_lat is not None else dash_center_lateral(model)
   if lat is None:
     return None
   d = min(max(float(d), D_NEAR), D_MAX)
   return float(np.interp(d, LOOKAHEAD, lat))
 
 
-def lead_lateral_offset_m(y_rel: float, d_rel: float, model) -> float:
+def lead_lateral_offset_m(y_rel: float, d_rel: float, model, center_lat=None) -> float:
   """Lead lateral vs the lane center we draw at the lead's distance (m, +left)."""
-  y0 = lane_center_lateral_at(model, d_rel)
+  y0 = lane_center_lateral_at(model, d_rel, center_lat)
   return y_rel - (y0 if y0 is not None else 0.0)
 
 
-def hud_lead_lateral_m(y_rel: float, d_rel: float, model, canfd: bool = False) -> float:
+def hud_lead_lateral_m(y_rel: float, d_rel: float, model, canfd: bool = False, center_lat=None) -> float:
   """HUD LAT_DIST: scaled lane-relative offset (m). Dash draws this on the slewed LANE_PATH, not ego-y."""
-  return hud_lat_scale(canfd, d_rel) * lead_lateral_offset_m(y_rel, d_rel, model)
+  return hud_lat_scale(canfd, d_rel) * lead_lateral_offset_m(y_rel, d_rel, model, center_lat)
 
 
 def hud_lead_longitudinal_m(x_rel: float, canfd: bool = False) -> float:
@@ -312,23 +313,49 @@ def side_lateral_at(model, side: str, d: float) -> float | None:
   return None
 
 
+def _poly_xy(poly) -> tuple[np.ndarray, np.ndarray] | None:
+  x = np.asarray(poly.x, dtype=float)
+  if x.size < 2:
+    return None
+  return x, np.asarray(poly.y, dtype=float)
+
+
+def _side_lateral(model, side: str) -> np.ndarray | None:
+  """side_lateral_at() for every LOOKAHEAD point at once. This runs in card's 100 Hz loop, and each
+  capnp list -> numpy conversion costs far more than the interpolation, so convert each polyline once."""
+  lane_i = LANE_IDX_LEFT if side == "left" else LANE_IDX_RIGHT
+  edge_i = EDGE_IDX_LEFT if side == "left" else EDGE_IDX_RIGHT
+  lane = _poly_xy(model.laneLines[lane_i]) if float(model.laneLineProbs[lane_i]) > 0.0 else None
+  if lane is not None:
+    in_range = LOOKAHEAD <= float(lane[0].max())
+    if in_range.all():
+      return np.interp(LOOKAHEAD, *lane)
+  edges = model.roadEdges
+  edge = _poly_xy(edges[edge_i]) if len(edges) > edge_i else None
+  if edge is None:
+    return None
+  out = np.interp(LOOKAHEAD, *edge)
+  if lane is not None:
+    out[in_range] = np.interp(LOOKAHEAD[in_range], *lane)
+  return out
+
+
 def dash_center_lateral(model) -> np.ndarray | None:
   """Centerline lateral (m) at each LOOKAHEAD point; None when the model cannot cover the full path."""
   if not _dash_model_ok(model):
     return None
-  lat = []
-  for d in LOOKAHEAD:
-    yl = side_lateral_at(model, "left", float(d))
-    yr = side_lateral_at(model, "right", float(d))
-    if yl is None or yr is None:
-      return None
-    lat.append((yl + yr) * 0.5)
-  return np.asarray(lat, dtype=float)
+  yl = _side_lateral(model, "left")
+  if yl is None:
+    return None
+  yr = _side_lateral(model, "right")
+  if yr is None:
+    return None
+  return (yl + yr) * 0.5
 
 
-def encode_dash_lane_path(model, canfd: bool = False) -> list[int]:
+def encode_dash_lane_path(model, canfd: bool = False, center_lat=None) -> list[int]:
   """modelV2 -> 40 raw LANE_PATH offsets (always-on dash path with road-edge fallback)."""
-  lat = dash_center_lateral(model)
+  lat = center_lat if center_lat is not None else dash_center_lateral(model)
   if lat is None:
     return [OFFSET_UNAVAILABLE] * NUM_PTS
   return _encode(lat, canfd)
@@ -420,10 +447,10 @@ class LanePathFitter:
     self._displayed = self._displayed + self._lc_raw_sign(direction) * self._lane_change_raw_shift(
       canfd, self._snap_lane_width_m())
 
-  def _lc_slew_target(self, target: np.ndarray, canfd: bool, model) -> np.ndarray:
+  def _lc_slew_target(self, target: np.ndarray, canfd: bool, model, center_lat=None) -> np.ndarray:
     """While laneChangeStarting, slew toward raw center only if it moves with intent; else one stripe ahead."""
     state, direction = model_lane_change_meta(model)
-    lat = dash_center_lateral(model)
+    lat = center_lat if center_lat is not None else dash_center_lateral(model)
     g0 = path_gain(canfd)[0]
     lat0 = float(lat[0]) if lat is not None else float(target[0]) / abs(g0)
     if state != LC_STATE_STARTING or direction not in (LC_DIR_LEFT, LC_DIR_RIGHT):
@@ -450,7 +477,7 @@ class LanePathFitter:
       self._apply_lane_width_snap(canfd, direction)
     self._lc_state_prev = state
 
-  def _slew(self, offsets, canfd: bool = False, model=None):
+  def _slew(self, offsets, canfd: bool = False, model=None, center_lat=None):
     """Rate-limit the displayed offsets toward the new fit (SLEW_MAX_STEP per update) so the dash
     lane can't jump when the model's prediction jumps. An all-sentinel fit (path short of D_MAX)
     draws nothing, so pass it through and reset; likewise start at the fit when nothing was drawn
@@ -469,7 +496,7 @@ class LanePathFitter:
         if state is not None:
           self._lc_state_prev = state
     else:
-      slew_target = self._lc_slew_target(target, canfd, model) if model is not None else target
+      slew_target = self._lc_slew_target(target, canfd, model, center_lat) if model is not None else target
       if model is not None:
         self._maybe_snap_lane_change_meta(model, canfd)
       self._displayed = self._displayed + np.clip(slew_target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
@@ -510,7 +537,8 @@ class LanePathFitter:
     if width_m is None:
       width_m = edge_width_from_model(model)
     target_width = encode_lane_width(width_m)
-    offsets = self._slew(encode_dash_lane_path(model, canfd), canfd, model)
+    center_lat = dash_center_lateral(model)
+    offsets = self._slew(encode_dash_lane_path(model, canfd, center_lat), canfd, model, center_lat)
     if offsets[0] == OFFSET_UNAVAILABLE:
       self._displayed = None
       self._displayed_lane_width = None
