@@ -66,8 +66,14 @@ LANE_IDX_LEFT, LANE_IDX_RIGHT = 1, 2
 EDGE_IDX_LEFT, EDGE_IDX_RIGHT = 0, 1
 # Honda dash lane-width scalar (not PATH_OFFSET gain units): 32 at a typical US lane until calibrated.
 LANE_WIDTH_TYPICAL_LANE_M = 2.0 * DASH_HALF_OFFSET
-# Near-offset lateral move must reach this fraction of the slewed stripe width before snap applies.
-LANE_CHANGE_SNAP_MIN_WIDTH_FRAC = 0.75
+# modelV2.meta lane-change ordinals (cereal/log.capnp LaneChangeState / LaneChangeDirection)
+LC_STATE_OFF = 0
+LC_STATE_PRE = 1
+LC_STATE_STARTING = 2
+LC_STATE_FINISHING = 3
+LC_DIR_NONE = 0
+LC_DIR_LEFT = 1
+LC_DIR_RIGHT = 2
 DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
 DASH_PATH_LEAD_FULL_DIST = 70.0  # m lead distance for full draw length
 DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / low speed)
@@ -152,6 +158,40 @@ def decode_lane_width(encoded: float) -> float:
   if encoded <= 0.0 or scale <= 0.0:
     return LANE_WIDTH_TYPICAL_LANE_M
   return encoded * LANE_WIDTH_TYPICAL_LANE_M / scale
+
+
+def _lc_meta_int(enum_val, name_map: dict[str, int]) -> int | None:
+  """Read a cereal union enum from modelV2.meta as an int, without importing cereal."""
+  if enum_val is None:
+    return None
+  try:
+    return int(enum_val)
+  except (TypeError, ValueError):
+    key = str(enum_val).split(".")[-1].rstrip(">").lower()
+    return name_map.get(key)
+
+
+_LC_STATE_NAMES = {
+  "off": LC_STATE_OFF,
+  "prelanechange": LC_STATE_PRE,
+  "lanechangestarting": LC_STATE_STARTING,
+  "lanechangefinishing": LC_STATE_FINISHING,
+}
+_LC_DIR_NAMES = {
+  "none": LC_DIR_NONE,
+  "left": LC_DIR_LEFT,
+  "right": LC_DIR_RIGHT,
+}
+
+
+def model_lane_change_meta(model) -> tuple[int | None, int | None]:
+  """(laneChangeState, laneChangeDirection) from modelV2.meta, or (None, None)."""
+  meta = getattr(model, "meta", None)
+  if meta is None:
+    return None, None
+  state = _lc_meta_int(getattr(meta, "laneChangeState", None), _LC_STATE_NAMES)
+  direction = _lc_meta_int(getattr(meta, "laneChangeDirection", None), _LC_DIR_NAMES)
+  return state, direction
 
 
 WIDTH_SLEW_MAX_STEP = (
@@ -273,6 +313,7 @@ class LanePathFitter:
   def __init__(self):
     self._displayed = None  # slewed float copy of the 40 raw offsets currently on the dash
     self._displayed_lane_width: float | None = None
+    self._lc_state_prev: int | None = None
 
   def _snap_lane_width_m(self) -> float:
     """Lateral span (m) of one displayed stripe — the slewed HUD width, not the fixed typical lane."""
@@ -286,30 +327,26 @@ class LanePathFitter:
     gain = GAIN_CANFD if canfd else GAIN_RADARLESS
     return np.asarray(gain, dtype=float) * width_m
 
-  def _maybe_snap_lane_change(self, target: np.ndarray, canfd: bool) -> None:
-    """If the near point fits an adjacent lane better than the slewed path, shift all points one lane."""
+  def _apply_lane_width_snap(self, canfd: bool, direction: int) -> None:
+    """Shift the slewed path by one displayed stripe width in the lane-change direction."""
+    if self._displayed is None or direction not in (LC_DIR_LEFT, LC_DIR_RIGHT):
+      return
+    sign = -1.0 if direction == LC_DIR_LEFT else 1.0
+    self._displayed = self._displayed + sign * self._lane_change_raw_shift(canfd, self._snap_lane_width_m())
+
+  def _maybe_snap_lane_change_meta(self, model, canfd: bool) -> None:
+    """Rising edge into laneChangeStarting: one stripe-width snap (modeld copies DesireHelper state)."""
     if self._displayed is None:
       return
-    width_m = self._snap_lane_width_m()
-    lane_shift = self._lane_change_raw_shift(canfd, width_m)
-    t0 = float(target[0])
-    d0 = float(self._displayed[0])
-    stay = abs(t0 - d0)
-    gain0 = abs(lane_shift[0]) / width_m if width_m > 0.0 else 0.0
-    if gain0 <= 0.0 or stay / gain0 < LANE_CHANGE_SNAP_MIN_WIDTH_FRAC * width_m:
+    state, direction = model_lane_change_meta(model)
+    if state is None:
       return
-    best_dist = stay
-    best_shift = None
-    for sign in (1.0, -1.0):
-      shift = sign * lane_shift
-      dist = abs(t0 - (d0 + shift[0]))
-      if dist < best_dist:
-        best_dist = dist
-        best_shift = shift
-    if best_shift is not None:
-      self._displayed = self._displayed + best_shift
+    prev = self._lc_state_prev if self._lc_state_prev is not None else LC_STATE_OFF
+    if state == LC_STATE_STARTING and prev != LC_STATE_STARTING:
+      self._apply_lane_width_snap(canfd, direction)
+    self._lc_state_prev = state
 
-  def _slew(self, offsets, canfd: bool = False):
+  def _slew(self, offsets, canfd: bool = False, model=None):
     """Rate-limit the displayed offsets toward the new fit (SLEW_MAX_STEP per update) so the dash
     lane can't jump when the model's prediction jumps. An all-sentinel fit (path short of D_MAX)
     draws nothing, so pass it through and reset; likewise start at the fit when nothing was drawn
@@ -317,12 +354,18 @@ class LanePathFitter:
     if offsets[0] == OFFSET_UNAVAILABLE:
       self._displayed = None
       self._displayed_lane_width = None
+      self._lc_state_prev = None
       return offsets
     target = np.asarray(offsets, dtype=float)
     if self._displayed is None:
       self._displayed = target
+      if model is not None:
+        state, _ = model_lane_change_meta(model)
+        if state is not None:
+          self._lc_state_prev = state
     else:
-      self._maybe_snap_lane_change(target, canfd)
+      if model is not None:
+        self._maybe_snap_lane_change_meta(model, canfd)
       self._displayed = self._displayed + np.clip(target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
     return [int(v) for v in np.round(self._displayed)]
 
@@ -345,22 +388,25 @@ class LanePathFitter:
     if not _dash_model_ok(model):
       self._displayed = None
       self._displayed_lane_width = None
+      self._lc_state_prev = None
       return blank
 
     reach = float(np.clip(max(v_ego / DASH_PATH_FULL_LEN_SPEED, lead_d / DASH_PATH_LEAD_FULL_DIST, DASH_PATH_MIN_REACH), 0.0, 1.0))
     if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
       self._displayed = None
       self._displayed_lane_width = None
+      self._lc_state_prev = None
       return blank
 
     width_m = lane_width_from_model(model)
     if width_m is None:
       width_m = edge_width_from_model(model)
     target_width = encode_lane_width(width_m)
-    offsets = self._slew(encode_dash_lane_path(model, canfd), canfd)
+    offsets = self._slew(encode_dash_lane_path(model, canfd), canfd, model)
     if offsets[0] == OFFSET_UNAVAILABLE:
       self._displayed = None
       self._displayed_lane_width = None
+      self._lc_state_prev = None
       return blank
     lane_width = self._slew_lane_width(target_width)
     return DashLane(offsets, reach, True, True, lane_width=lane_width, v_ego=v_ego)
