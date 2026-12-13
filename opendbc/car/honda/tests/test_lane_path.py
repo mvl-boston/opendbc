@@ -7,84 +7,93 @@ import numpy as np
 from opendbc.car.honda import lane_path
 
 
-def model_at(center_y):
-  """Fake modelV2 with both ego lane lines fully confident and the lane center at center_y (m, +left)."""
-  x = list(np.linspace(0.0, 110.0, 23))
+def model_at(center_y, lane_probs=(1.0, 1.0), lane_x_max=110.0, road_center_y=None):
+  """Fake modelV2: ego lane lines (+ road edges) long enough for a full dash path."""
+  x_long = list(np.linspace(0.0, 110.0, 23))
+  if lane_x_max >= 110.0:
+    x_lane = x_long
+  else:
+    x_lane = list(np.linspace(0.0, lane_x_max, max(3, int(23 * lane_x_max / 110.0))))
 
-  def line(y):
-    return SimpleNamespace(x=x, y=[y] * len(x))
-  return SimpleNamespace(laneLines=[line(center_y + 3.3), line(center_y + 1.65), line(center_y - 1.65), line(center_y - 3.3)],
-                         laneLineProbs=[0.0, 1.0, 1.0, 0.0])
+  def line(y, xs):
+    return SimpleNamespace(x=list(xs), y=[y] * len(xs))
+
+  yl = center_y + 1.65
+  yr = center_y - 1.65
+  rc = center_y if road_center_y is None else road_center_y
+  edge_yl = rc + 2.0
+  edge_yr = rc - 2.0
+  return SimpleNamespace(
+    laneLines=[line(center_y + 3.3, x_long), line(yl, x_lane), line(yr, x_lane), line(center_y - 3.3, x_long)],
+    laneLineProbs=[0.0, lane_probs[0], lane_probs[1], 0.0],
+    roadEdges=[line(edge_yl, x_long), line(edge_yr, x_long)],
+  )
 
 
 V_EGO = 30.0
 
 
+def dash_offsets(center_y, **kwargs):
+  return lane_path.encode_dash_lane_path(model_at(center_y, **kwargs))
+
+
 class TestLanePathSlew(unittest.TestCase):
   def test_first_fit_shown_unslewed(self):
-    # nothing on the dash yet: start at the fit, no ramp-in from center
     fitter = lane_path.LanePathFitter()
     dl = fitter.update(model_at(-2.0), V_EGO, 0.0)
-    assert dl.offsets == lane_path.encode_lane_path(*_lane_xy(-2.0))
+    assert dl.offsets == dash_offsets(-2.0)
 
   def test_step_is_rate_limited(self):
     fitter = lane_path.LanePathFitter()
     prev = fitter.update(model_at(0.0), V_EGO, 0.0).offsets
     assert all(o == 0 for o in prev)
 
-    target = lane_path.encode_lane_path(*_lane_xy(-2.0))
+    target = dash_offsets(-2.0)
     max_step = math.ceil(lane_path.SLEW_MAX_STEP)
     for _ in range(10):
       cur = fitter.update(model_at(-2.0), V_EGO, 0.0).offsets
       for p, c, t in zip(prev, cur, target, strict=True):
         assert abs(c - p) <= max_step
-        assert abs(t - c) <= abs(t - p)  # monotonic approach
+        assert abs(t - c) <= abs(t - p)
       prev = cur
-    assert prev == target  # |target| ~ 60 raw: converged well within 10 updates
+    assert prev == target
 
   def test_full_scale_takes_two_seconds(self):
-    # center -> full-scale (max turn) must take SLEW_FULL_SCALE_SECONDS at the 50 Hz update rate
     fitter = lane_path.LanePathFitter()
     fitter.update(model_at(0.0), V_EGO, 0.0)
-    # CAN FD gain saturates at realistic laterals; radarless gain does not at -100 m
-    target = lane_path.encode_lane_path(*_lane_xy(-100.0), canfd=True)
+    m = model_at(-100.0)
+    target = lane_path.encode_dash_lane_path(m, canfd=True)
     assert all(t == lane_path.OFFSET_VALID_MAX for t in target)
 
     n_updates = round(lane_path.SLEW_FULL_SCALE_SECONDS * lane_path.SLEW_UPDATE_RATE_HZ)
     for i in range(n_updates):
-      dl = fitter.update(model_at(-100.0), V_EGO, 0.0, canfd=True)
+      dl = fitter.update(m, V_EGO, 0.0, canfd=True)
       if i < n_updates - 1:
         assert dl.offsets != target
     assert dl.offsets == target
 
   def test_blank_resets_slew(self):
-    # once the lane blanks off the dash, the next fit is shown directly (no slew across the gap)
     fitter = lane_path.LanePathFitter()
     fitter.update(model_at(0.0), V_EGO, 0.0)
     dl = fitter.update(None, V_EGO, 0.0)
     assert dl.offsets == [lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS
     dl = fitter.update(model_at(-2.0), V_EGO, 0.0)
-    assert dl.offsets == lane_path.encode_lane_path(*_lane_xy(-2.0))
+    assert dl.offsets == dash_offsets(-2.0)
 
-  def test_short_path_passthrough_and_reset(self):
-    # a fit that doesn't reach D_MAX encodes all-sentinel: pass it through and reset the slew state
-    fitter = lane_path.LanePathFitter()
-    fitter.update(model_at(0.0), V_EGO, 0.0)
+  def test_short_lane_uses_road_edge_beyond_lane_end(self):
+    # Lane paint ends early; far look-aheads follow the road-edge center, not blank.
+    m = model_at(-1.0, lane_x_max=50.0, road_center_y=0.0)
+    dl = lane_path.LanePathFitter().update(m, V_EGO, 0.0)
+    assert dl.offsets[0] != lane_path.OFFSET_UNAVAILABLE
+    full_lane = dash_offsets(-1.0, lane_x_max=110.0, road_center_y=0.0)
+    assert dl.offsets[0] == full_lane[0]
+    assert dl.offsets[-1] != full_lane[-1]
 
-    short = model_at(-2.0)
-    for ll in short.laneLines:
-      ll.x = ll.x[:10]  # max ~50 m < D_MAX
-      ll.y = ll.y[:10]
-    dl = fitter.update(short, V_EGO, 0.0)
-    assert dl.offsets == [lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS
-
-    dl = fitter.update(model_at(-2.0), V_EGO, 0.0)
-    assert dl.offsets == lane_path.encode_lane_path(*_lane_xy(-2.0))
-
-
-def _lane_xy(center_y):
-  m = model_at(center_y)
-  return m.laneLines[1].x, [(a + b) / 2.0 for a, b in zip(m.laneLines[1].y, m.laneLines[2].y, strict=True)]
+  def test_always_shows_side_flags(self):
+    m = model_at(0.0, lane_probs=(0.0, 0.0))
+    dl = lane_path.LanePathFitter().update(m, V_EGO, 0.0)
+    assert dl.left_line and dl.right_line
+    assert dl.offsets[0] != lane_path.OFFSET_UNAVAILABLE
 
 
 class TestLaneWidth(unittest.TestCase):
@@ -99,27 +108,33 @@ class TestLaneWidth(unittest.TestCase):
     assert lane_path.encode_lane_width(wide) == lane_path.LANE_WIDTH_MAX_VALUE
 
   def test_fitter_sets_lane_width_with_both_lines(self):
-    fitter = lane_path.LanePathFitter()
-    dl = fitter.update(model_at(0.0), V_EGO, 0.0)
+    dl = lane_path.LanePathFitter().update(model_at(0.0), V_EGO, 0.0)
     assert dl.lane_width == lane_path.LANE_WIDTH_DEFAULT
+
+  def test_road_edges_when_lane_prob_zero(self):
+    m = model_at(0.0, lane_probs=(0.0, 0.0))
+    yl = lane_path._poly_y(m.roadEdges[0], 0.0)
+    yr = lane_path._poly_y(m.roadEdges[1], 0.0)
+    expected = lane_path.encode_lane_width(abs(yl - yr))
+    dl = lane_path.LanePathFitter().update(m, V_EGO, 0.0)
+    assert dl.lane_width == expected
+
 
 class TestLanePathGain(unittest.TestCase):
   def test_canfd_gain_is_higher_than_radarless(self):
-    x, y = _lane_xy(-2.0)
-    radarless = lane_path.encode_lane_path(x, y, canfd=False)
-    canfd = lane_path.encode_lane_path(x, y, canfd=True)
+    m = model_at(-2.0)
+    radarless = lane_path.encode_dash_lane_path(m, canfd=False)
+    canfd = lane_path.encode_dash_lane_path(m, canfd=True)
     assert radarless != canfd
     assert all(abs(c) >= abs(r) for c, r in zip(canfd, radarless, strict=True))
 
   def test_radarless_fitter_uses_radarless_gain(self):
-    fitter = lane_path.LanePathFitter()
-    dl = fitter.update(model_at(-2.0), V_EGO, 0.0, canfd=False)
-    assert dl.offsets == lane_path.encode_lane_path(*_lane_xy(-2.0), canfd=False)
+    dl = lane_path.LanePathFitter().update(model_at(-2.0), V_EGO, 0.0, canfd=False)
+    assert dl.offsets == dash_offsets(-2.0)
 
   def test_canfd_fitter_uses_canfd_gain(self):
-    fitter = lane_path.LanePathFitter()
-    dl = fitter.update(model_at(-2.0), V_EGO, 0.0, canfd=True)
-    assert dl.offsets == lane_path.encode_lane_path(*_lane_xy(-2.0), canfd=True)
+    dl = lane_path.LanePathFitter().update(model_at(-2.0), V_EGO, 0.0, canfd=True)
+    assert dl.offsets == lane_path.encode_dash_lane_path(model_at(-2.0), canfd=True)
 
 
 if __name__ == "__main__":
