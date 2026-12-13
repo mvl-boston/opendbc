@@ -8,7 +8,7 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
 # Treat this as an estimate for this platform, never as a brake calibration.
 COAST_BIAS = 0.42658  # m/s²
 COAST_DRAG_SCALE = 0.24564
-# Adapt the residual drag multiplier using the slower step and bounds from #8.
+# Both independent learners use Peter's slower step and bounds from #8.
 WIND_LEARN_SPEED = 3000
 WIND_BOUNDS = (0.5, 1.5)
 SETTLE_TICKS = 25  # ACC runs at 50 Hz. Ignore the initial pedal handoff.
@@ -17,6 +17,52 @@ MARGIN_STEP = 0.002  # m/s² per 50 Hz tick
 MAX_SPEED_DEFICIT = 0.10  # m/s of accumulated missing deceleration while coasting
 MIN_COAST_SPEED = 5.0  # m/s
 MAX_COAST_STEER = 15.0  # degrees
+# Limit the bias slew in steady propulsion to about 0.1 m/s³ at 50 Hz.
+PITCH_STEP = 0.0002  # radians per ACC tick
+FULL_PITCH_FORCE = 1.0  # m/s² of uncorrected pedal demand
+
+
+def bounded_wind(value: float) -> float:
+  if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+    return 1.0
+  return float(max(WIND_BOUNDS[0], min(value, WIND_BOUNDS[1])))
+
+
+class InsightPropulsion:
+  """Keep transient grade correction and positive-gas history separate from coasting."""
+  def __init__(self):
+    self._offset = 0.
+    self._last_positive: int | None = None
+    self._ticks = 0
+    self.updates = 0
+
+  def pitch_offset(self, *, active: bool, speed: float, calibrated: bool, offset: float, force: float) -> float:
+    if not active or not math.isfinite(speed) or speed <= MIN_COAST_SPEED:
+      self._offset = 0.
+      return 0.
+    # A GPS dropout removes the coast allowance immediately. Ease the grade
+    # component back to raw pitch to avoid a step in the propulsion command.
+    desired = offset if calibrated and abs(offset) <= 0.03 else 0.
+    self._offset += max(-PITCH_STEP, min(desired - self._offset, PITCH_STEP))
+    # Ease the correction to zero at the existing neutral point. With the
+    # 0.03 rad bound its effect is <30% of positive demand, so it cannot
+    # flip the sign of the force or independently suppress brake entry.
+    weight = max(0., min(1., force / FULL_PITCH_FORCE))
+    return self._offset * min(1., (speed - MIN_COAST_SPEED) / 2.) * weight
+
+  def learn(self, frame: int, *, factor: float, propelling: bool, governed: bool, drag: float, error: float) -> float:
+    # The measurement can still reflect the preceding brake or coast command.
+    # Require half a second of uninterrupted positive gas before updating.
+    if not propelling or not math.isfinite(error) or not math.isfinite(drag) or drag <= 0.:
+      self._last_positive = None
+      return factor
+    self._ticks = self._ticks + 1 if self._last_positive == frame - 2 else 0
+    self._last_positive = frame
+    if self._ticks < SETTLE_TICKS or governed or error == 0.:
+      return factor
+    self.updates += 1
+    step = 1. + drag / WIND_LEARN_SPEED
+    return bounded_wind(float(factor * (step if error > 0. else 1. / step)))
 
 
 class InsightCoastEstimator:
@@ -93,7 +139,7 @@ class InsightCoastEstimator:
     prediction = self.predict(pitch, offset, drag)
 
     # Predict before observing. More deceleration than predicted means more
-    # resistance. Both directions are allowed, unlike the propulsion ratchet.
+    # resistance. Coast measurements never update the propulsion factor.
     if self._ticks >= SETTLE_TICKS and drag > 0:
       step = 1.0 + drag / WIND_LEARN_SPEED
       if measured < prediction:
