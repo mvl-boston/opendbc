@@ -55,7 +55,12 @@ LANE_LINE_ON = 3            # LEFT_LANE / RIGHT_LANE shown value
 LANE_LENGTH_MAX_VALUE = 33  # full dash reach (have not seen/tested higher)
 LANE_WIDTH_DEFAULT = 32
 LANE_WIDTH_MAX_VALUE = 63   # LKAS_HUD_2 LANE_WIDTH is 6 bits
+LANE_WIDTH_DISPLAY_SCALE = 1.2  # on-car stripe width vs the pre-scale mapping
 LANE_WIDTH_MEASURE_X = 0.0  # ego-lane separation is flat enough near the bumper to use x=0
+# Typical US lane span (m): sets lane-width slew rate only, not a target clamp.
+LANE_WIDTH_TYPICAL_MIN_M = 3.0
+LANE_WIDTH_TYPICAL_MAX_M = 3.7
+WIDTH_SLEW_FULL_SCALE_SECONDS = 5.0
 
 DASH_HALF_OFFSET = 1.65          # m, nominal half lane width (width mapping + single-side fallback)
 LANE_IDX_LEFT, LANE_IDX_RIGHT = 1, 2
@@ -136,8 +141,14 @@ def encode_lane_width(width_m: float | None) -> int:
   """Model lane width (m) -> LKAS_HUD_2 LANE_WIDTH. Scales around LANE_WIDTH_DEFAULT at typical lane width."""
   if width_m is None or width_m <= 0.0:
     return LANE_WIDTH_DEFAULT
-  raw = round(LANE_WIDTH_DEFAULT * width_m / LANE_WIDTH_TYPICAL_LANE_M)
+  raw = round(LANE_WIDTH_DEFAULT * LANE_WIDTH_DISPLAY_SCALE * width_m / LANE_WIDTH_TYPICAL_LANE_M)
   return int(max(0, min(LANE_WIDTH_MAX_VALUE, raw)))
+
+
+WIDTH_SLEW_MAX_STEP = (
+  (encode_lane_width(LANE_WIDTH_TYPICAL_MAX_M) - encode_lane_width(LANE_WIDTH_TYPICAL_MIN_M))
+  / (WIDTH_SLEW_FULL_SCALE_SECONDS * SLEW_UPDATE_RATE_HZ)
+)
 
 
 def _poly_y(poly, d: float) -> float | None:
@@ -252,6 +263,7 @@ class LanePathFitter:
   """Builds OP's lane-center path from modelV2 for the radarless dash (always shown when model is valid)."""
   def __init__(self):
     self._displayed = None  # slewed float copy of the 40 raw offsets currently on the dash
+    self._displayed_lane_width: float | None = None
 
   def _slew(self, offsets):
     """Rate-limit the displayed offsets toward the new fit (SLEW_MAX_STEP per update) so the dash
@@ -260,6 +272,7 @@ class LanePathFitter:
     (no visible jump either way)."""
     if offsets[0] == OFFSET_UNAVAILABLE:
       self._displayed = None
+      self._displayed_lane_width = None
       return offsets
     target = np.asarray(offsets, dtype=float)
     if self._displayed is None:
@@ -267,6 +280,16 @@ class LanePathFitter:
     else:
       self._displayed = self._displayed + np.clip(target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
     return [int(v) for v in np.round(self._displayed)]
+
+  def _slew_lane_width(self, target: int) -> int:
+    """Rate-limit LKAS_HUD_2 LANE_WIDTH toward the new fit (see WIDTH_SLEW_MAX_STEP)."""
+    t = float(target)
+    if self._displayed_lane_width is None:
+      self._displayed_lane_width = t
+    else:
+      step = WIDTH_SLEW_MAX_STEP
+      self._displayed_lane_width += np.clip(t - self._displayed_lane_width, -step, step)
+    return int(round(self._displayed_lane_width))
 
   def update(self, model, v_ego, lead_d, canfd: bool = False) -> DashLane:
     """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` lead distance m (0 = none). Returns a DashLane.
@@ -276,19 +299,23 @@ class LanePathFitter:
 
     if not _dash_model_ok(model):
       self._displayed = None
+      self._displayed_lane_width = None
       return blank
 
     reach = float(np.clip(max(v_ego / DASH_PATH_FULL_LEN_SPEED, lead_d / DASH_PATH_LEAD_FULL_DIST, DASH_PATH_MIN_REACH), 0.0, 1.0))
     if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
       self._displayed = None
+      self._displayed_lane_width = None
       return blank
 
     width_m = lane_width_from_model(model)
     if width_m is None:
       width_m = edge_width_from_model(model)
-    lane_width = encode_lane_width(width_m)
+    target_width = encode_lane_width(width_m)
     offsets = self._slew(encode_dash_lane_path(model, canfd))
     if offsets[0] == OFFSET_UNAVAILABLE:
       self._displayed = None
+      self._displayed_lane_width = None
       return blank
+    lane_width = self._slew_lane_width(target_width)
     return DashLane(offsets, reach, True, True, lane_width=lane_width, v_ego=v_ego)
