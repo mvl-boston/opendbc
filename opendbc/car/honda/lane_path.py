@@ -31,37 +31,98 @@ SLEW_MAX_STEP = OFFSET_VALID_MAX / (SLEW_FULL_SCALE_SECONDS * SLEW_UPDATE_RATE_H
 D_NEAR = 2.0
 D_MAX = 100.0
 LOOKAHEAD = np.linspace(D_NEAR, D_MAX, NUM_PTS)               # look-ahead distance of each offset
-# raw units per meter of lateral (radarless dash encoding)
-GAIN_RADARLESS = 6.27 + 0.0106 * LOOKAHEAD + 0.000354 * LOOKAHEAD ** 2
-# CAN FD: fit per look-ahead index by regressing the stock radar's raw offsets against modelV2's
-# lane-center lateral over the same drive (factory ACC lanes route 3792d010590cb83a|00000107, 187
-# paired sweeps, lane-line probs >= 0.4): the stock encoding uses ~29-37 raw/m over the rendered
-# 2-55 m, ~4.6-5.1x the radarless law, which is why openpilot's lanes rendered noticeably flatter
-# than factory. Correlation with the model lateral rises 0.6 -> 0.96 with distance; the quadratic
-# below is the correlation-weighted fit of the per-index gains.
-GAIN_CANFD = 29.3 + 0.243 * LOOKAHEAD - 0.00228 * LOOKAHEAD ** 2
+
+
+@dataclass(frozen=True)
+class _HudDashCalib:
+  """Camera dash encoding vs modelV2 (meters, +left)."""
+  gain_a: float
+  gain_b: float
+  gain_c: float
+  lat_scale: float          # HUD LAT_DIST / model yRel for leads
+  long_scale: float         # HUD LONG_DIST / model x (factory ~= 1)
+  lane_width_default: int   # LKAS_HUD_2 LANE_WIDTH at reference lane span
+  lane_width_display_scale: float
+  dash_half_offset: float   # m, half lane width at reference mapping
+
+
+# Radarless: factory LKAS on buses 0/2 vs modelV2 on dashcam route ad9840558640c31d|00000074--7197376a05
+# (10.8k mux pairs bus0==bus2; PATH_OFFSET gain and HUD lead LAT vs leadsV3[0]).
+_RADARLESS = _HudDashCalib(
+  gain_a=6.90,
+  gain_b=-0.0136,
+  gain_c=0.000338,
+  lat_scale=0.33,
+  long_scale=1.0,
+  lane_width_default=32,
+  lane_width_display_scale=1.0,
+  dash_half_offset=1.65,
+)
+
+# CAN FD: stock radar LANE_PATH law + lead LAT_SCALE from pre-display stack (see a02b344 era
+# lane_path: factory ACC route 3792d010590cb83a|00000107 regression for gain; LAT_SCALE 0.35
+# with curve_boost on authored lanes).
+_CANFD = _HudDashCalib(
+  gain_a=29.3,
+  gain_b=0.243,
+  gain_c=-0.00228,
+  lat_scale=0.35,
+  long_scale=1.0,
+  lane_width_default=32,
+  lane_width_display_scale=1.0,
+  dash_half_offset=1.65,
+)
+
+
+def dash_calib(canfd: bool) -> _HudDashCalib:
+  return _CANFD if canfd else _RADARLESS
+
+
+def path_gain_at(d: float, canfd: bool = False) -> float:
+  c = dash_calib(canfd)
+  d = min(max(float(d), D_NEAR), D_MAX)
+  return c.gain_a + c.gain_b * d + c.gain_c * d * d
+
+
+def path_gain(canfd: bool = False):
+  """Per LOOKAHEAD index: raw PATH_OFFSET units per meter of lateral."""
+  c = dash_calib(canfd)
+  return c.gain_a + c.gain_b * LOOKAHEAD + c.gain_c * LOOKAHEAD ** 2
+
+
+# Shared names (arrays at LOOKAHEAD); call sites pass canfd into path_gain() / encode helpers.
+GAIN_RADARLESS = path_gain(False)
+GAIN_CANFD = path_gain(True)
+
 
 def curve_boost(d: float) -> float:
-  """CAN FD only: ratio of the stock-fit gain law to the radarless one at look-ahead distance d.
+  """CAN FD: ratio of stock radar gain to radarless camera gain at distance d (lead icon alignment)."""
+  return path_gain_at(d, True) / path_gain_at(d, False)
 
-  The HUD lead marker's LAT_SCALE was tuned on-car against lanes rendered with the radarless
-  (flatter) law; scaling the lead's lateral by this ratio at the lead's distance keeps the
-  marker on the lane now that CAN FD lanes carry the full stock curvature."""
-  d = min(max(float(d), D_NEAR), D_MAX)
-  return (29.3 + 0.243 * d - 0.00228 * d ** 2) / (6.27 + 0.0106 * d + 0.000354 * d ** 2)
+
+def hud_lat_scale(canfd: bool, d: float | None = None) -> float:
+  c = dash_calib(canfd)
+  scale = c.lat_scale
+  if canfd and d is not None:
+    scale *= curve_boost(d)
+  return scale
+
+
+def hud_long_scale(canfd: bool) -> float:
+  return dash_calib(canfd).long_scale
 
 
 LANE_LINE_ON = 3            # LEFT_LANE / RIGHT_LANE shown value
 LANE_LENGTH_MAX_VALUE = 33  # full dash reach (have not seen/tested higher)
-LANE_WIDTH_DEFAULT = 32
+LANE_WIDTH_DEFAULT = _RADARLESS.lane_width_default
 LANE_WIDTH_MAX_VALUE = 63   # LKAS_HUD_2 LANE_WIDTH is 6 bits
-LANE_WIDTH_DISPLAY_SCALE = 1.2  # on-car stripe width vs the pre-scale mapping
+LANE_WIDTH_DISPLAY_SCALE = _RADARLESS.lane_width_display_scale
 LANE_WIDTH_MEASURE_X = 0.0  # ego-lane separation is flat enough near the bumper to use x=0
 # Typical US lane span (m): sets lane-width slew rate only, not a target clamp.
 LANE_WIDTH_TYPICAL_MIN_M = 3.0
 LANE_WIDTH_TYPICAL_MAX_M = 3.7
 WIDTH_SLEW_FULL_SCALE_SECONDS = 5.0
-DASH_HALF_OFFSET = 1.65          # m, nominal half lane width (width mapping + single-side fallback)
+DASH_HALF_OFFSET = _RADARLESS.dash_half_offset
 LANE_IDX_LEFT, LANE_IDX_RIGHT = 1, 2
 EDGE_IDX_LEFT, EDGE_IDX_RIGHT = 0, 1
 # Honda dash lane-width scalar (not PATH_OFFSET gain units): 32 at a typical US lane until calibrated.
@@ -81,7 +142,7 @@ DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / 
 
 def _encode(lat, canfd: bool):
   # lane-center lateral (m, +left) at each LOOKAHEAD -> raw offsets; stock offset = -OP lateral
-  gain = GAIN_CANFD if canfd else GAIN_RADARLESS
+  gain = path_gain(canfd)
   raw = np.clip(np.round(-gain * np.asarray(lat, dtype=float)), -OFFSET_VALID_MAX, OFFSET_VALID_MAX)
   return [int(v) for v in raw]
 
@@ -329,8 +390,7 @@ class LanePathFitter:
   @staticmethod
   def _lane_change_raw_shift(canfd: bool, width_m: float) -> np.ndarray:
     """PATH_OFFSET delta (per look-ahead) for shifting the displayed path one stripe width laterally."""
-    gain = GAIN_CANFD if canfd else GAIN_RADARLESS
-    return np.asarray(gain, dtype=float) * width_m
+    return np.asarray(path_gain(canfd), dtype=float) * width_m
 
   def _apply_lane_width_snap(self, canfd: bool, direction: int) -> None:
     """Shift the slewed path by one displayed stripe width in the lane-change direction."""
@@ -343,7 +403,8 @@ class LanePathFitter:
     """While laneChangeStarting, slew toward raw center only if it moves with intent; else one stripe ahead."""
     state, direction = model_lane_change_meta(model)
     lat = dash_center_lateral(model)
-    lat0 = float(lat[0]) if lat is not None else float(target[0]) / abs(GAIN_RADARLESS[0])
+    g0 = path_gain(canfd)[0]
+    lat0 = float(lat[0]) if lat is not None else float(target[0]) / abs(g0)
     if state != LC_STATE_STARTING or direction not in (LC_DIR_LEFT, LC_DIR_RIGHT):
       self._center_lat0_prev = lat0
       return target
