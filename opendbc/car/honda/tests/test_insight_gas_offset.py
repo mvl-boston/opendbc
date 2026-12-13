@@ -218,9 +218,7 @@ def test_real_controller_profiles_across_drives(tmp_path, monkeypatch):
     if alpha:
       cc = structs.CarControl(enabled=True, longActive=True)
       cc.actuators.longControlState = "pid"
-      # Clear the signed gas ramp and provide a settled propulsion window
-      # before switching to the neutral observations that update gas alpha.
-      for accel in (1.,) * 60 + (-.1, -.1, .0, .0):
+      for accel in (1., 1., -.1, -.1, .0, .0):
         now = (ci.CC.frame + 1) * 10_000_000
         cs, _ = ci.update([(now, [])])
         cs.canValid = True
