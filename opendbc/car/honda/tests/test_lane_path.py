@@ -187,6 +187,19 @@ class TestLaneWidth(unittest.TestCase):
     assert dl.lane_width == expected
 
 
+class TestHudDashCalib(unittest.TestCase):
+  def test_curve_boost_matches_gain_ratio(self):
+    d = 40.0
+    ratio = lane_path.path_gain_at(d, True) / lane_path.path_gain_at(d, False)
+    assert abs(lane_path.curve_boost(d) - ratio) < 1e-9
+
+  def test_hud_lat_scale_canfd_includes_curve_boost(self):
+    d = 30.0
+    expect = lane_path.dash_calib(True).lat_scale * lane_path.curve_boost(d)
+    assert abs(lane_path.hud_lat_scale(True, d) - expect) < 1e-9
+    assert lane_path.hud_lat_scale(False, d) == lane_path.dash_calib(False).lat_scale
+
+
 class TestLanePathGain(unittest.TestCase):
   def test_canfd_gain_is_higher_than_radarless(self):
     m = model_at(-2.0)
@@ -202,6 +215,20 @@ class TestLanePathGain(unittest.TestCase):
   def test_canfd_fitter_uses_canfd_gain(self):
     dl = lane_path.LanePathFitter().update(model_at(-2.0), V_EGO, 0.0, canfd=True)
     assert dl.offsets == lane_path.encode_dash_lane_path(model_at(-2.0), canfd=True)
+
+  def test_canfd_lane_change_snap_uses_canfd_gain(self):
+    fitter = lane_path.LanePathFitter()
+    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0, canfd=True)
+    base = fitter.update(
+      model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0, canfd=True,
+    ).offsets[0]
+    width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
+    shift = int(round(lane_path.path_gain(True)[0] * width_m))
+    snapped = fitter.update(
+      model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0, canfd=True,
+    ).offsets[0]
+    max_step = math.ceil(lane_path.SLEW_MAX_STEP)
+    assert base + shift - max_step <= snapped <= base + shift
 
 
 if __name__ == "__main__":
