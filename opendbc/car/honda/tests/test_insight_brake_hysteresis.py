@@ -41,3 +41,58 @@ def test_insight_coast_log_events_only():
   assert "exit reason=brake" in msg and "dur=0.50s" in msg and "min_force=-0.080" in msg
   assert log.update(54, True, True, -0.13, 20.0, 25.0, parts) is None  # braking is not coast
   assert log.update(56, False, False, -0.05, 20.0, 25.0, parts) is None  # long inactive is not coast
+
+
+def _wind_controller(tmp_path, monkeypatch, car):
+  from unittest.mock import Mock
+  from opendbc.car import gen_empty_fingerprint, structs
+  from opendbc.car.honda.interface import CarInterface
+  monkeypatch.setenv('PARAMS_ROOT', str(tmp_path / 'params'))
+  fp = gen_empty_fingerprint()
+  cp = CarInterface.get_params(car, fp, [], False, False, False)
+  sp = CarInterface.get_params_sp(cp, car, fp, [], False, False, False)
+  cp.openpilotLongitudinalControl = True
+  ci = CarInterface(cp, sp)
+  ci.CC.param_writer.put_many = Mock()
+  return ci, structs
+
+
+def _run_wind(ci, structs, error, ticks):
+  state, _ = ci.update([])
+  state.vEgo, state.aEgo = 15., -error
+  state.cruiseState.speed = 30.
+  command = structs.CarControl.new_message(longActive=True)
+  command.actuators.longControlState = 'pid'
+  command.actuators.accel = 0.5
+  for _ in range(ticks):
+    ci.apply(command.as_reader(), structs.CarControlSP(), 0)
+  return ci.CC.windfactor
+
+
+def test_insight_wind_constants():
+  from opendbc.car.honda.carcontroller import INSIGHT_WIND_BOUNDS, INSIGHT_WIND_LEARN_SPEED
+  assert INSIGHT_WIND_LEARN_SPEED == 3000
+  assert INSIGHT_WIND_BOUNDS == (0.5, 1.5)
+
+
+def test_insight_windfactor_clipped_to_new_bounds(tmp_path, monkeypatch):
+  from opendbc.car.honda.values import CAR
+  ci, structs = _wind_controller(tmp_path, monkeypatch, CAR.HONDA_INSIGHT)
+  ci.CC.windfactor = ci.CC.windfactor_before_brake = ci.CC.windfactor_before_gasmax = 1.4999
+  assert _run_wind(ci, structs, 1.0, 300) <= 1.5 + 1e-9  # old clip would have let it climb past 1.5
+  assert ci.CC.windfactor > 1.4999
+  ci.CC.windfactor = 1.0
+  ci.CC.windfactor = 0.3  # below the new floor: first learning tick clips up to it
+  ci.CC.windfactor_before_brake = ci.CC.windfactor_before_gasmax = 0.3
+  assert _run_wind(ci, structs, -1.0, 5) >= 0.5 - 1e-9
+
+
+def test_insight_wind_step_is_three_times_slower_than_other_bosch(tmp_path, monkeypatch):
+  from opendbc.car.honda.values import CAR
+  steps = {}
+  for car in (CAR.HONDA_INSIGHT, CAR.HONDA_CIVIC_BOSCH):
+    ci, structs = _wind_controller(tmp_path / str(car), monkeypatch, car)
+    ci.CC.windfactor = ci.CC.windfactor_before_brake = ci.CC.windfactor_before_gasmax = 1.0
+    steps[car] = _run_wind(ci, structs, 1.0, 1) - 1.0
+  assert steps[CAR.HONDA_INSIGHT] > 0 and steps[CAR.HONDA_CIVIC_BOSCH] > 0
+  assert abs(steps[CAR.HONDA_CIVIC_BOSCH] / steps[CAR.HONDA_INSIGHT] - 3.0) < 0.05
