@@ -51,15 +51,13 @@ class CarControllerParams:
       self.STEER_MAX = 3840
     elif CP.carFingerprint in (CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR):
       self.STEER_MAX = 4096
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA):
+    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA, CAR.ACURA_ADX):
       self.STEER_MAX = 5120
     elif CP.carFingerprint == CAR.HONDA_CRV_6G:
       self.STEER_MAX = 5100
     elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
                                CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
       self.STEER_MAX = 12789
-    elif CP.carFingerprint == CAR.ACURA_ADX:
-      self.STEER_MAX = 5000
     elif CP.carFingerprint in (CAR.ACURA_RLX_PRE_MMR, CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX):
       self.STEER_MAX = 32767
     elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_ACCORD,
