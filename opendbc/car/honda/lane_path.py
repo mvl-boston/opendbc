@@ -314,6 +314,11 @@ class LanePathFitter:
     self._displayed = None  # slewed float copy of the 40 raw offsets currently on the dash
     self._displayed_lane_width: float | None = None
     self._lc_state_prev: int | None = None
+    self._center_lat0_prev: float | None = None
+
+  @staticmethod
+  def _lc_raw_sign(direction: int) -> float:
+    return -1.0 if direction == LC_DIR_LEFT else 1.0
 
   def _snap_lane_width_m(self) -> float:
     """Lateral span (m) of one displayed stripe — the slewed HUD width, not the fixed typical lane."""
@@ -331,8 +336,25 @@ class LanePathFitter:
     """Shift the slewed path by one displayed stripe width in the lane-change direction."""
     if self._displayed is None or direction not in (LC_DIR_LEFT, LC_DIR_RIGHT):
       return
-    sign = -1.0 if direction == LC_DIR_LEFT else 1.0
-    self._displayed = self._displayed + sign * self._lane_change_raw_shift(canfd, self._snap_lane_width_m())
+    self._displayed = self._displayed + self._lc_raw_sign(direction) * self._lane_change_raw_shift(
+      canfd, self._snap_lane_width_m())
+
+  def _lc_slew_target(self, target: np.ndarray, canfd: bool, model) -> np.ndarray:
+    """While laneChangeStarting, slew toward raw center only if it moves with intent; else one stripe ahead."""
+    state, direction = model_lane_change_meta(model)
+    lat = dash_center_lateral(model)
+    lat0 = float(lat[0]) if lat is not None else float(target[0]) / abs(GAIN_RADARLESS[0])
+    if state != LC_STATE_STARTING or direction not in (LC_DIR_LEFT, LC_DIR_RIGHT):
+      self._center_lat0_prev = lat0
+      return target
+    delta_lat = 0.0 if self._center_lat0_prev is None else lat0 - self._center_lat0_prev
+    self._center_lat0_prev = lat0
+    # LC left: center moves +y; LC right: center moves -y
+    intent_sign = 1.0 if direction == LC_DIR_LEFT else -1.0
+    if delta_lat * intent_sign > 0:
+      return target
+    shift = self._lc_raw_sign(direction) * self._lane_change_raw_shift(canfd, self._snap_lane_width_m())
+    return target + shift
 
   def _maybe_snap_lane_change_meta(self, model, canfd: bool) -> None:
     """Rising edge into laneChangeStarting: one stripe-width snap (modeld copies DesireHelper state)."""
@@ -355,6 +377,7 @@ class LanePathFitter:
       self._displayed = None
       self._displayed_lane_width = None
       self._lc_state_prev = None
+      self._center_lat0_prev = None
       return offsets
     target = np.asarray(offsets, dtype=float)
     if self._displayed is None:
@@ -364,9 +387,10 @@ class LanePathFitter:
         if state is not None:
           self._lc_state_prev = state
     else:
+      slew_target = self._lc_slew_target(target, canfd, model) if model is not None else target
       if model is not None:
         self._maybe_snap_lane_change_meta(model, canfd)
-      self._displayed = self._displayed + np.clip(target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
+      self._displayed = self._displayed + np.clip(slew_target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
     return [int(v) for v in np.round(self._displayed)]
 
   def _slew_lane_width(self, target: int) -> int:
@@ -389,6 +413,7 @@ class LanePathFitter:
       self._displayed = None
       self._displayed_lane_width = None
       self._lc_state_prev = None
+      self._center_lat0_prev = None
       return blank
 
     reach = float(np.clip(max(v_ego / DASH_PATH_FULL_LEN_SPEED, lead_d / DASH_PATH_LEAD_FULL_DIST, DASH_PATH_MIN_REACH), 0.0, 1.0))
@@ -396,6 +421,7 @@ class LanePathFitter:
       self._displayed = None
       self._displayed_lane_width = None
       self._lc_state_prev = None
+      self._center_lat0_prev = None
       return blank
 
     width_m = lane_width_from_model(model)
@@ -407,6 +433,7 @@ class LanePathFitter:
       self._displayed = None
       self._displayed_lane_width = None
       self._lc_state_prev = None
+      self._center_lat0_prev = None
       return blank
     lane_width = self._slew_lane_width(target_width)
     return DashLane(offsets, reach, True, True, lane_width=lane_width, v_ego=v_ego)
