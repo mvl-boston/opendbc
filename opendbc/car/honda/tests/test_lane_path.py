@@ -23,11 +23,23 @@ def model_at(center_y, lane_probs=(1.0, 1.0), lane_x_max=110.0, road_center_y=No
   rc = center_y if road_center_y is None else road_center_y
   edge_yl = rc + 2.0
   edge_yr = rc - 2.0
-  return SimpleNamespace(
+  m = SimpleNamespace(
     laneLines=[line(center_y + 3.3, x_long), line(yl, x_lane), line(yr, x_lane), line(center_y - 3.3, x_long)],
     laneLineProbs=[0.0, lane_probs[0], lane_probs[1], 0.0],
     roadEdges=[line(edge_yl, x_long), line(edge_yr, x_long)],
   )
+  m.meta = SimpleNamespace(
+    laneChangeState=lane_path.LC_STATE_OFF,
+    laneChangeDirection=lane_path.LC_DIR_NONE,
+  )
+  return m
+
+
+def model_lane_change(center_y, state, direction, **kwargs):
+  m = model_at(center_y, **kwargs)
+  m.meta.laneChangeState = state
+  m.meta.laneChangeDirection = direction
+  return m
 
 
 V_EGO = 30.0
@@ -96,12 +108,24 @@ class TestLanePathSlew(unittest.TestCase):
     assert dl.left_line and dl.right_line
     assert dl.offsets[0] != lane_path.OFFSET_UNAVAILABLE
 
-  def test_lane_change_snaps_slewed_path(self):
+  def test_lane_change_meta_snap_on_starting_edge(self):
     fitter = lane_path.LanePathFitter()
-    fitter.update(model_at(0.0), V_EGO, 0.0)
-    snap_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
-    target = dash_offsets(snap_m)
-    assert fitter.update(model_at(snap_m), V_EGO, 0.0).offsets == target
+    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
+    base = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0).offsets[0]
+    width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
+    shift = int(round(lane_path.GAIN_RADARLESS[0] * width_m))
+    snapped = fitter.update(
+      model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0,
+    ).offsets[0]
+    max_step = math.ceil(lane_path.SLEW_MAX_STEP)
+    assert base + shift - max_step <= snapped <= base + shift
+
+  def test_lane_change_meta_no_double_snap_while_starting(self):
+    fitter = lane_path.LanePathFitter()
+    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_PRE, lane_path.LC_DIR_RIGHT), V_EGO, 0.0)
+    o1 = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets[0]
+    o2 = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets[0]
+    assert o2 == o1
 
 
 class TestLaneWidth(unittest.TestCase):
