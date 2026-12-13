@@ -1180,7 +1180,7 @@ class CarController(CarControllerBase):
             gas_pedal_force = targetaccel + hill_brake
 
           # live-learn gas pedal adjustments when openpilot is controlling gas
-          if (actuators.longControlState == LongCtrlState.pid) and (not CS.out.gasPressed):
+          if (actuators.longControlState == LongCtrlState.pid) and (not CS.out.gasPressed) and self.CP.carFingerprint not in HONDA_BOSCH_RADARLES:
             gas_error = accel - CS.out.aEgo
             if self.CP.carFingerprint in (CAR.HONDA_INSIGHT, CAR.HONDA_CIVIC_BOSCH): # gas pedal reacts too slowly
               learn_speed = 150
