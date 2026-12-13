@@ -300,11 +300,11 @@ class HudObjectAuthor:
           emit = emit % MAX_OBJECT_ID + 1
         self._extra_emit[slot] = emit
       in_use.add(emit)
-      d_phys, y_phys = self._extra_smooth[slot].update(ex.dRel, ex.yRel, ex.vRel, emit, now)
+      d_phys, _y_phys = self._extra_smooth[slot].update(ex.dRel, ex.yRel, ex.vRel, emit, now)
       d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
-      y_rel = lane_path.hud_lead_lateral_m(y_phys, d_phys, model, canfd)
+      y_rel = lane_path.hud_lead_lateral_m(ex.yRel, ex.dRel, model, canfd)
       rendered.append((ex.dRel, ex.yRel))
-      off_m = lane_path.lead_lateral_offset_m(y_phys, d_phys, model)
+      off_m = lane_path.lead_lateral_offset_m(ex.yRel, ex.dRel, model)
       out[slot] = {"d_rel": d_rel, "y_rel": y_rel, "object_id": emit, "is_lead_car": 0,
                    "car_type": CAR_TYPE_CAR, "rotation": lead_rotation(off_m)}
     return out
@@ -366,11 +366,13 @@ class HudObjectAuthor:
     if lead.status:
       in_use.add(lead_id)
 
-    # Smooth in model space; map to HUD with lane-relative lateral (factory vs leadsV3 on route 74).
-    d_phys, y_phys = self._smoother.update(lead.dRel, lead.yRel, lead.vRel, lead_id, now)
+    # Long: smoothed model dRel -> HUD. Lat: unslewed lane-relative offset (model yRel - lane center)
+    # so the dash can pin icons to the slewed LANE_PATH (factory sends offset-from-lane, not ego y).
+    d_phys, _y_phys = self._smoother.update(lead.dRel, lead.yRel, lead.vRel, lead_id, now)
     d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
-    y_rel = lane_path.hud_lead_lateral_m(y_phys, d_phys, model, canfd)
-    off_m = lane_path.lead_lateral_offset_m(y_phys, d_phys, model)
+    d_lat = d_phys if lead.status else lead.dRel
+    y_rel = lane_path.hud_lead_lateral_m(lead.yRel, d_lat, model, canfd)
+    off_m = lane_path.lead_lateral_offset_m(lead.yRel, d_lat, model)
 
     # extra distinct leadsV3 entries only render where the camera provides no cars to forward
     extras = self._update_extras(extra_leads, lead, in_use, now, model, canfd) if tracks is None else {}
