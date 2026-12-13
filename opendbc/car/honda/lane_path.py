@@ -57,10 +57,9 @@ LANE_WIDTH_DEFAULT = 32
 LANE_WIDTH_MAX_VALUE = 63   # LKAS_HUD_2 LANE_WIDTH is 6 bits
 LANE_WIDTH_MEASURE_X = 0.0  # ego-lane separation is flat enough near the bumper to use x=0
 
-# Dash lane (from modelV2): per-side line confidence -> lane center + draw length
-DASH_PATH_PROB_ON = 0.25         # lane-line existence prob to start drawing
-DASH_PATH_PROB_OFF = 0.10        # ... and to keep drawing (hysteresis)
-DASH_HALF_OFFSET = 1.65          # m, half lane width when only one line is confident
+DASH_HALF_OFFSET = 1.65          # m, nominal half lane width (width mapping + single-side fallback)
+LANE_IDX_LEFT, LANE_IDX_RIGHT = 1, 2
+EDGE_IDX_LEFT, EDGE_IDX_RIGHT = 0, 1
 # Honda dash lane-width scalar (not PATH_OFFSET gain units): 32 at a typical US lane until calibrated.
 LANE_WIDTH_TYPICAL_LANE_M = 2.0 * DASH_HALF_OFFSET
 DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
@@ -141,17 +140,80 @@ def encode_lane_width(width_m: float | None) -> int:
   return int(max(0, min(LANE_WIDTH_MAX_VALUE, raw)))
 
 
+def _poly_y(poly, d: float) -> float | None:
+  x = np.asarray(poly.x, dtype=float)
+  y = np.asarray(poly.y, dtype=float)
+  if x.size < 2:
+    return None
+  return float(np.interp(d, x, y))
+
+
+def _dash_model_ok(model) -> bool:
+  return (model is not None and len(model.laneLines) >= 3 and len(model.laneLineProbs) >= 3
+          and len(model.roadEdges) >= 2)
+
+
+def side_lateral_at(model, side: str, d: float) -> float | None:
+  """Lateral (m, +left) of one dash boundary at look-ahead d: ego lane line when prob > 0 and in range, else road edge."""
+  lane_i = LANE_IDX_LEFT if side == "left" else LANE_IDX_RIGHT
+  edge_i = EDGE_IDX_LEFT if side == "left" else EDGE_IDX_RIGHT
+  prob = float(model.laneLineProbs[lane_i])
+  lls, edges = model.laneLines, model.roadEdges
+  if prob > 0.0:
+    x = np.asarray(lls[lane_i].x, dtype=float)
+    if x.size >= 2 and d <= float(x.max()):
+      y = _poly_y(lls[lane_i], d)
+      if y is not None:
+        return y
+  if len(edges) > edge_i:
+    return _poly_y(edges[edge_i], d)
+  return None
+
+
+def dash_center_lateral(model) -> np.ndarray | None:
+  """Centerline lateral (m) at each LOOKAHEAD point; None when the model cannot cover the full path."""
+  if not _dash_model_ok(model):
+    return None
+  lat = []
+  for d in LOOKAHEAD:
+    yl = side_lateral_at(model, "left", float(d))
+    yr = side_lateral_at(model, "right", float(d))
+    if yl is None or yr is None:
+      return None
+    lat.append((yl + yr) * 0.5)
+  return np.asarray(lat, dtype=float)
+
+
+def encode_dash_lane_path(model, canfd: bool = False) -> list[int]:
+  """modelV2 -> 40 raw LANE_PATH offsets (always-on dash path with road-edge fallback)."""
+  lat = dash_center_lateral(model)
+  if lat is None:
+    return [OFFSET_UNAVAILABLE] * NUM_PTS
+  return _encode(lat, canfd)
+
+
 def lane_width_from_model(model) -> float | None:
-  """Ego lane width (m) at LANE_WIDTH_MEASURE_X when both lane polylines are populated."""
-  lls = model.laneLines
-  if len(lls) < 3 or len(lls[1].x) < 2 or len(lls[2].x) < 2:
+  """Ego lane width (m) at LANE_WIDTH_MEASURE_X when both lane-line probs are positive."""
+  if not _dash_model_ok(model):
+    return None
+  if model.laneLineProbs[LANE_IDX_LEFT] <= 0.0 or model.laneLineProbs[LANE_IDX_RIGHT] <= 0.0:
     return None
   xq = LANE_WIDTH_MEASURE_X
-  x1, x2 = np.asarray(lls[1].x, dtype=float), np.asarray(lls[2].x, dtype=float)
-  if x1.min() > xq or x1.max() < xq or x2.min() > xq or x2.max() < xq:
+  yl = side_lateral_at(model, "left", xq)
+  yr = side_lateral_at(model, "right", xq)
+  if yl is None or yr is None:
     return None
-  yl = float(np.interp(xq, x1, np.asarray(lls[1].y, dtype=float)))
-  yr = float(np.interp(xq, x2, np.asarray(lls[2].y, dtype=float)))
+  return abs(yl - yr)
+
+
+def edge_width_from_model(model) -> float | None:
+  """Road-edge separation (m) at LANE_WIDTH_MEASURE_X."""
+  if not _dash_model_ok(model):
+    return None
+  yl = _poly_y(model.roadEdges[EDGE_IDX_LEFT], LANE_WIDTH_MEASURE_X)
+  yr = _poly_y(model.roadEdges[EDGE_IDX_RIGHT], LANE_WIDTH_MEASURE_X)
+  if yl is None or yr is None:
+    return None
   return abs(yl - yr)
 
 
@@ -175,32 +237,6 @@ def create_lkas_hud_2(packer, bus, counter_2, reach=1.0, lane_cross=0, left_line
 
 # ---- Fit dash lane from modelV2 ---------------------------------------------------------------
 
-def _line_trusted(prob, was_on):
-  # hysteresis to prevent flicker
-  return prob >= (DASH_PATH_PROB_OFF if was_on else DASH_PATH_PROB_ON)
-
-
-def select_lane_render(model, prev_left, prev_right):
-  """Dash lane-center (x, y arrays) + which ego lines to draw, from per-side model confidence. `model` = modelV2."""
-  lls, probs = model.laneLines, model.laneLineProbs
-  if len(lls) < 3 or len(probs) < 3 or len(lls[1].x) == 0:
-    return None, None, False, False
-
-  left = _line_trusted(probs[1], prev_left)
-  right = _line_trusted(probs[2], prev_right)
-  x = np.array(lls[1].x)
-  yl, yr = np.array(lls[1].y), np.array(lls[2].y)
-  if left and right:
-    y = (yl + yr) / 2.0
-  elif right:
-    y = yr - DASH_HALF_OFFSET
-  elif left:
-    y = yl + DASH_HALF_OFFSET
-  else:
-    return None, None, False, False
-  return x, y, left, right
-
-
 @dataclass
 class DashLane:
   offsets: list[int]   # 40 raw LANE_PATH offsets (all OFFSET_UNAVAILABLE when blank)
@@ -213,10 +249,8 @@ class DashLane:
 
 
 class LanePathFitter:
-  """Builds OP's lane-center path from modelV2 for the radarless dash, holding per-side line hysteresis."""
+  """Builds OP's lane-center path from modelV2 for the radarless dash (always shown when model is valid)."""
   def __init__(self):
-    self._left_on = False
-    self._right_on = False
     self._displayed = None  # slewed float copy of the 40 raw offsets currently on the dash
 
   def _slew(self, offsets):
@@ -236,27 +270,25 @@ class LanePathFitter:
 
   def update(self, model, v_ego, lead_d, canfd: bool = False) -> DashLane:
     """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` lead distance m (0 = none). Returns a DashLane.
-    Returns blank when the model is missing/invalid, no ego line is confident, or the reach rounds to zero.
-    Reach is the drawn length based on speed and lead distance. We don't show full reach as at low speeds because
-    the model's lane lines tend to be less accurate/confident on busy non-highway streets."""
+    Lane lines with prob > 0 are used where they exist; prob == 0 or beyond lane-line reach uses road edges.
+    Returns blank when the model cannot build a full path or reach rounds to zero."""
     blank = DashLane([OFFSET_UNAVAILABLE] * NUM_PTS, 0.0, False, False)
 
-    x = y = None
-    left_on = right_on = False
-    width_m = None
-    if model is not None:
-      x, y, left_on, right_on = select_lane_render(model, self._left_on, self._right_on)
-      if left_on and right_on:
-        width_m = lane_width_from_model(model)
-    if x is None:
+    if not _dash_model_ok(model):
       self._displayed = None
       return blank
-    self._left_on, self._right_on = left_on, right_on
 
     reach = float(np.clip(max(v_ego / DASH_PATH_FULL_LEN_SPEED, lead_d / DASH_PATH_LEAD_FULL_DIST, DASH_PATH_MIN_REACH), 0.0, 1.0))
     if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
       self._displayed = None
       return blank
+
+    width_m = lane_width_from_model(model)
+    if width_m is None:
+      width_m = edge_width_from_model(model)
     lane_width = encode_lane_width(width_m)
-    return DashLane(self._slew(encode_lane_path(x, y, canfd)), reach, left_on, right_on,
-                    lane_width=lane_width, v_ego=v_ego)
+    offsets = self._slew(encode_dash_lane_path(model, canfd))
+    if offsets[0] == OFFSET_UNAVAILABLE:
+      self._displayed = None
+      return blank
+    return DashLane(offsets, reach, True, True, lane_width=lane_width, v_ego=v_ego)
