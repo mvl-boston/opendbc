@@ -1,10 +1,11 @@
 import math
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
-from opendbc.car.honda import lane_path
+from opendbc.car.honda import hud_objects, lane_path
 
 
 def model_at(center_y, lane_probs=(1.0, 1.0), lane_x_max=110.0, road_center_y=None):
@@ -201,6 +202,47 @@ class TestHudDashCalib(unittest.TestCase):
     m = model_at(2.0)  # centerline at y=2m matches lead yRel 2m at bumper
     y = lane_path.hud_lead_lateral_m(2.0, 10.0, m, canfd=False)
     assert abs(y) < 0.05
+
+
+class TestCenterLateralCost(unittest.TestCase):
+  """dash_center_lateral runs in card's 100 Hz loop; it must stay one cheap fit per caller per tick."""
+
+  @staticmethod
+  def _per_point_center(model):
+    lat = []
+    for d in lane_path.LOOKAHEAD:
+      yl = lane_path.side_lateral_at(model, "left", float(d))
+      yr = lane_path.side_lateral_at(model, "right", float(d))
+      if yl is None or yr is None:
+        return None
+      lat.append((yl + yr) * 0.5)
+    return np.asarray(lat)
+
+  def test_matches_per_point_lookup(self):
+    curved = model_at(0.0, lane_x_max=45.0, road_center_y=0.4)
+    for line in curved.laneLines + curved.roadEdges:
+      line.y = [y + 0.002 * x ** 1.5 for x, y in zip(line.x, line.y, strict=True)]
+    for model in (model_at(0.3), model_at(-0.5, lane_x_max=40.0, road_center_y=0.2),
+                  model_at(0.0, lane_probs=(0.0, 1.0)), model_at(0.0, lane_probs=(0.0, 0.0)), curved):
+      np.testing.assert_array_equal(lane_path.dash_center_lateral(model), self._per_point_center(model))
+
+  def test_none_when_edge_missing_beyond_lane_end(self):
+    model = model_at(0.0, lane_x_max=40.0)
+    model.roadEdges[0] = SimpleNamespace(x=[], y=[])
+    assert self._per_point_center(model) is None
+    assert lane_path.dash_center_lateral(model) is None
+
+  def test_one_fit_per_fitter_and_author_tick(self):
+    packer = SimpleNamespace(make_can_msg=lambda *a: a)
+    model = model_at(0.2)
+    leads = [hud_objects.ModelLead(True, 30.0 + 20.0 * i, 0.5 + 2.0 * i, 0.0, prob=0.9) for i in range(3)]
+    fitter, author = lane_path.LanePathFitter(), hud_objects.HudObjectAuthor()
+    with mock.patch.object(lane_path, "dash_center_lateral", wraps=lane_path.dash_center_lateral) as fit:
+      for tick in range(3):
+        fitter.update(model, V_EGO, leads[0].dRel, canfd=True)
+        assert fit.call_count == 2 * tick + 1
+        author.create(packer, 0, leads[0], None, 2, 0.02 * tick, extra_leads=leads[1:], canfd=True, model=model)
+        assert fit.call_count == 2 * tick + 2
 
 
 class TestLanePathGain(unittest.TestCase):
