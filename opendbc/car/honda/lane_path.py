@@ -54,11 +54,15 @@ def curve_boost(d: float) -> float:
 LANE_LINE_ON = 3            # LEFT_LANE / RIGHT_LANE shown value
 LANE_LENGTH_MAX_VALUE = 33  # full dash reach (have not seen/tested higher)
 LANE_WIDTH_DEFAULT = 32
+LANE_WIDTH_MAX_VALUE = 63   # LKAS_HUD_2 LANE_WIDTH is 6 bits
+LANE_WIDTH_MEASURE_X = 0.0  # ego-lane separation is flat enough near the bumper to use x=0
 
 # Dash lane (from modelV2): per-side line confidence -> lane center + draw length
 DASH_PATH_PROB_ON = 0.25         # lane-line existence prob to start drawing
 DASH_PATH_PROB_OFF = 0.10        # ... and to keep drawing (hysteresis)
 DASH_HALF_OFFSET = 1.65          # m, half lane width when only one line is confident
+# Honda dash lane-width scalar (not PATH_OFFSET gain units): 32 at a typical US lane until calibrated.
+LANE_WIDTH_TYPICAL_LANE_M = 2.0 * DASH_HALF_OFFSET
 DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
 DASH_PATH_LEAD_FULL_DIST = 70.0  # m lead distance for full draw length
 DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / low speed)
@@ -129,14 +133,37 @@ def create_lane_path(packer, bus, offsets, mux):
   return packer.make_can_msg("LANE_PATH", bus, values)
 
 
-def create_lkas_hud_2(packer, bus, counter_2, reach=1.0, lane_cross=0, left_line=True, right_line=True):
+def encode_lane_width(width_m: float | None) -> int:
+  """Model lane width (m) -> LKAS_HUD_2 LANE_WIDTH. Scales around LANE_WIDTH_DEFAULT at typical lane width."""
+  if width_m is None or width_m <= 0.0:
+    return LANE_WIDTH_DEFAULT
+  raw = round(LANE_WIDTH_DEFAULT * width_m / LANE_WIDTH_TYPICAL_LANE_M)
+  return int(max(0, min(LANE_WIDTH_MAX_VALUE, raw)))
+
+
+def lane_width_from_model(model) -> float | None:
+  """Ego lane width (m) at LANE_WIDTH_MEASURE_X when both lane polylines are populated."""
+  lls = model.laneLines
+  if len(lls) < 3 or len(lls[1].x) < 2 or len(lls[2].x) < 2:
+    return None
+  xq = LANE_WIDTH_MEASURE_X
+  x1, x2 = np.asarray(lls[1].x, dtype=float), np.asarray(lls[2].x, dtype=float)
+  if x1.min() > xq or x1.max() < xq or x2.min() > xq or x2.max() < xq:
+    return None
+  yl = float(np.interp(xq, x1, np.asarray(lls[1].y, dtype=float)))
+  yr = float(np.interp(xq, x2, np.asarray(lls[2].y, dtype=float)))
+  return abs(yl - yr)
+
+
+def create_lkas_hud_2(packer, bus, counter_2, reach=1.0, lane_cross=0, left_line=True, right_line=True,
+                      lane_width: int | None = None):
   """Pack one LKAS_HUD_2 frame enabling the dash lane lines."""
   lane_length = max(0, min(LANE_LENGTH_MAX_VALUE, round(reach * LANE_LENGTH_MAX_VALUE)))
   shown = lane_length > 0   # no length -> drop the lane lines
   values = {
     "COUNTER_2": counter_2,
     "SET_ME_X01": 1,
-    "LANE_WIDTH": LANE_WIDTH_DEFAULT,
+    "LANE_WIDTH": LANE_WIDTH_DEFAULT if lane_width is None else lane_width,
     "LEFT_LANE": LANE_LINE_ON if (shown and left_line) else 0,
     "RIGHT_LANE": LANE_LINE_ON if (shown and right_line) else 0,
     "LEFT_LANE_CROSSED": 1 if (shown and lane_cross < 0) else 0,
@@ -180,6 +207,7 @@ class DashLane:
   reach: float         # rendered length fraction (0 = draw nothing)
   left_line: bool
   right_line: bool
+  lane_width: int = LANE_WIDTH_DEFAULT  # LKAS_HUD_2 stripe width (radarless only)
   lane_cross: int = 0
   v_ego: float = 0.0   # m/s at fit time; drives the CAN FD valid-point count (stock law is speed-only)
 
@@ -215,8 +243,11 @@ class LanePathFitter:
 
     x = y = None
     left_on = right_on = False
+    width_m = None
     if model is not None:
       x, y, left_on, right_on = select_lane_render(model, self._left_on, self._right_on)
+      if left_on and right_on:
+        width_m = lane_width_from_model(model)
     if x is None:
       self._displayed = None
       return blank
@@ -226,4 +257,6 @@ class LanePathFitter:
     if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
       self._displayed = None
       return blank
-    return DashLane(self._slew(encode_lane_path(x, y, canfd)), reach, left_on, right_on, v_ego=v_ego)
+    lane_width = encode_lane_width(width_m)
+    return DashLane(self._slew(encode_lane_path(x, y, canfd)), reach, left_on, right_on,
+                    lane_width=lane_width, v_ego=v_ego)

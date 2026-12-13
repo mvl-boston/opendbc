@@ -87,6 +87,22 @@ def _lane_xy(center_y):
   return m.laneLines[1].x, [(a + b) / 2.0 for a, b in zip(m.laneLines[1].y, m.laneLines[2].y, strict=True)]
 
 
+class TestLaneWidth(unittest.TestCase):
+  def test_typical_lane_maps_to_default_width(self):
+    m = model_at(0.0)
+    assert lane_path.encode_lane_width(lane_path.lane_width_from_model(m)) == lane_path.LANE_WIDTH_DEFAULT
+
+  def test_encode_scales_and_clamps(self):
+    assert lane_path.encode_lane_width(lane_path.LANE_WIDTH_TYPICAL_LANE_M) == 32
+    assert lane_path.encode_lane_width(None) == lane_path.LANE_WIDTH_DEFAULT
+    wide = lane_path.LANE_WIDTH_TYPICAL_LANE_M * 4
+    assert lane_path.encode_lane_width(wide) == lane_path.LANE_WIDTH_MAX_VALUE
+
+  def test_fitter_sets_lane_width_with_both_lines(self):
+    fitter = lane_path.LanePathFitter()
+    dl = fitter.update(model_at(0.0), V_EGO, 0.0)
+    assert dl.lane_width == lane_path.LANE_WIDTH_DEFAULT
+
 class TestLanePathGain(unittest.TestCase):
   def test_canfd_gain_is_higher_than_radarless(self):
     x, y = _lane_xy(-2.0)
