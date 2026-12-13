@@ -121,7 +121,7 @@ def lead_lateral_offset_m(y_rel: float, d_rel: float, model) -> float:
 
 
 def hud_lead_lateral_m(y_rel: float, d_rel: float, model, canfd: bool = False) -> float:
-  """Factory HUD encodes lane-relative lateral, not absolute ego yRel."""
+  """HUD LAT_DIST: scaled lane-relative offset (m). Dash draws this on the slewed LANE_PATH, not ego-y."""
   return hud_lat_scale(canfd, d_rel) * lead_lateral_offset_m(y_rel, d_rel, model)
 
 
