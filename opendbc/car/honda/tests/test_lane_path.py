@@ -193,11 +193,14 @@ class TestHudDashCalib(unittest.TestCase):
     ratio = lane_path.path_gain_at(d, True) / lane_path.path_gain_at(d, False)
     assert abs(lane_path.curve_boost(d) - ratio) < 1e-9
 
-  def test_hud_lat_scale_canfd_includes_curve_boost(self):
-    d = 30.0
-    expect = lane_path.dash_calib(True).lat_scale * lane_path.curve_boost(d)
-    assert abs(lane_path.hud_lat_scale(True, d) - expect) < 1e-9
-    assert lane_path.hud_lat_scale(False, d) == lane_path.dash_calib(False).lat_scale
+  def test_hud_lat_scale_is_platform_constant(self):
+    assert lane_path.hud_lat_scale(True, 30.0) == lane_path.dash_calib(True).lat_scale
+    assert lane_path.hud_lat_scale(False, 30.0) == lane_path.dash_calib(False).lat_scale
+
+  def test_lead_on_lane_center_maps_near_zero_hud_lat(self):
+    m = model_at(2.0)  # centerline at y=2m matches lead yRel 2m at bumper
+    y = lane_path.hud_lead_lateral_m(2.0, 10.0, m, canfd=False)
+    assert abs(y) < 0.05
 
 
 class TestLanePathGain(unittest.TestCase):
