@@ -183,8 +183,8 @@ def lead_rotation(lateral_left_m: float) -> int:
   return -magnitude if lateral_left_m > 0 else magnitude
 
 
-LEAD_PROB_ON = 0.0005    # modelV2 leadsV3 prob to start rendering a lead
-LEAD_PROB_OFF = 0.00035  # ...and to keep rendering it (hysteresis against threshold flapping)
+LEAD_PROB_ON = 0.5    # modelV2 leadsV3 prob to start rendering a lead
+LEAD_PROB_OFF = 0.35  # ...and to keep rendering it (hysteresis against threshold flapping)
 LEAD_HOLD_S = 0.6     # s: bridge a dropped lead briefly so single-frame prob dips don't blink the marker
 
 # modelV2.leadsV3's three entries are the model's lead prediction at time horizons t = 0 s, +2 s and
