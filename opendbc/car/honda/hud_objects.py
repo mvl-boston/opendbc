@@ -92,9 +92,9 @@ CAR_TYPE_CAR = 7
 LONG_DIST_MAX_M = 194.0  # keep an active lead below the 196.9 empty sentinel
 LAT_DIST_LIM_M = 204.7   # 12-bit signed @0.1 -> ±204.x m
 
-# The dash renders LAT_DIST in the ego frame but under-scales it ~0.3x
-# So scale OP's lead yRel by LAT_SCALE to land the lead car marker on our lane
-LAT_SCALE = 0.35
+# Lead LAT/LONG scaling vs modelV2: per-platform blocks in lane_path.dash_calib (radarless camera
+# calibration route 00000074; CAN FD stock-radar gain + curve_boost).
+LAT_SCALE = lane_path.dash_calib(False).lat_scale  # tests / radarless reference
 
 # Used when no rotation available from camera (OP disengaged)
 ROT_BAND_M = 1.5         # m of lateral offset per rotation step
@@ -300,7 +300,7 @@ class HudObjectAuthor:
           emit = emit % MAX_OBJECT_ID + 1
         self._extra_emit[slot] = emit
       in_use.add(emit)
-      lat_scale = LAT_SCALE * lane_path.curve_boost(ex.dRel)
+      lat_scale = lane_path.hud_lat_scale(True, ex.dRel)
       d_rel, y_rel = self._extra_smooth[slot].update(ex.dRel, lat_scale * ex.yRel, ex.vRel, emit, now)
       rendered.append((ex.dRel, ex.yRel))
       out[slot] = {"d_rel": d_rel, "y_rel": y_rel, "object_id": emit, "is_lead_car": 0,
@@ -366,8 +366,9 @@ class HudObjectAuthor:
 
     # CAN FD only: scale the lateral by the lane-gain correction at the lead's distance so the marker
     # tracks the lane rendering (LAT_SCALE was tuned against the radarless, flatter lane gain law)
-    lat_scale = LAT_SCALE * (lane_path.curve_boost(lead.dRel) if canfd else 1.0)
-    d_rel, y_rel = self._smoother.update(lead.dRel, lat_scale * lead.yRel, lead.vRel, lead_id, now)
+    lat_scale = lane_path.hud_lat_scale(canfd, lead.dRel)
+    long_scale = lane_path.hud_long_scale(canfd)
+    d_rel, y_rel = self._smoother.update(long_scale * lead.dRel, lat_scale * lead.yRel, lead.vRel, lead_id, now)
 
     # extra distinct leadsV3 entries only render where the camera provides no cars to forward
     extras = self._update_extras(extra_leads, lead, in_use, now) if tracks is None else {}
