@@ -1,34 +1,18 @@
 import pytest
 
 from opendbc.can import CANPacker, CANParser
-from opendbc.car import Bus, gen_empty_fingerprint, structs
-from opendbc.car.honda.honda_meps_angle_mode import ANGLE_MODE_PARAM, angle_mode
+from opendbc.car import Bus, structs
+from opendbc.car.honda.honda_meps_angle_mode import angle_mode
 from opendbc.car.honda.hondacan import CanBus
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.meps.protocol import V3_DRIVE, V3_STANDBY
 from opendbc.car.honda.radar_interface import RadarInterface
+from opendbc.car.honda.tests.insight_helpers import INSIGHT, eps, startup
 from opendbc.car.honda.values import ATM_EPS_VERSION, CAR, DBC, CarControllerParams, HondaFlags, HondaSafetyFlags
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
-from opendbc.sunnypilot.car.interfaces import setup_interfaces
 
-INSIGHT = CAR.HONDA_INSIGHT
 STOCK = b"39990-TXM-A040\x00\x00"
 CORRECTED_TORQUE = b"39990-TXM,A040\x00\x00"
-
-
-def eps(version=ATM_EPS_VERSION, address=0x18DA30F1, **kwargs):
-  return structs.CarParams.CarFw(ecu="eps", fwVersion=version, brand="honda", address=address, **kwargs)
-
-
-def startup(firmware, setting=None, alpha=False, **settings):
-  fingerprint = gen_empty_fingerprint()
-  cp = CarInterface.get_params(INSIGHT, fingerprint, firmware, alpha, False, False)
-  cp.carFw = firmware
-  cp_sp = CarInterface.get_params_sp(cp, INSIGHT, fingerprint, firmware, alpha, False, False)
-  if setting is not None:
-    settings[ANGLE_MODE_PARAM] = int(setting)
-  setup_interfaces(CarInterface, cp, cp_sp, [settings])
-  return cp, cp_sp
 
 
 @pytest.mark.parametrize("alpha", [False, True])

@@ -203,7 +203,7 @@ class TestInsightCoastController(unittest.TestCase):
   def test_saved_wind_cannot_seed_coast_and_zero_correction_preserves_gas(self):
     from opendbc.car import structs
     from opendbc.car.honda.interface import CarInterface
-    from opendbc.car.honda.tests.test_insight_atm import eps, startup
+    from opendbc.car.honda.tests.insight_helpers import eps, startup
 
     self.params.put("HondaWindFactorParams", 2.358, block=True)
     pair = [CarInterface(*startup([eps()], alpha=True)) for _ in range(2)]
@@ -235,7 +235,7 @@ class TestInsightCoastController(unittest.TestCase):
   def test_repair_only_selected_profile_before_first_command(self):
     from opendbc.car.honda.carcontroller import INSIGHT_GAS_LEARNERS
     from opendbc.car.honda.interface import CarInterface
-    from opendbc.car.honda.tests.test_insight_atm import eps, startup
+    from opendbc.car.honda.tests.insight_helpers import eps, startup
 
     self.params.put("HondaWindFactorParams", 2.358, block=True)
     signed = {"HondaGasFactorParams": .71, "HondaGasAlphaParams": .21, "HondaWindFactorParams": .3}
@@ -254,7 +254,7 @@ class TestInsightCoastController(unittest.TestCase):
   def test_braking_coast_signed_and_override_cannot_teach_wind(self):
     from opendbc.car import structs
     from opendbc.car.honda.interface import CarInterface
-    from opendbc.car.honda.tests.test_insight_atm import eps, startup
+    from opendbc.car.honda.tests.insight_helpers import eps, startup
 
     ci = CarInterface(*startup([eps()], alpha=True, InsightGasOffsetDriveEnabled=1))
     ci.CC.param_writer.put_many = Mock()
@@ -314,7 +314,7 @@ class TestInsightCoastController(unittest.TestCase):
     from opendbc.can import CANParser
     from opendbc.car import Bus, structs
     from opendbc.car.honda.interface import CarInterface
-    from opendbc.car.honda.tests.test_insight_atm import INSIGHT, eps, startup
+    from opendbc.car.honda.tests.insight_helpers import INSIGHT, eps, startup
     from opendbc.car.honda.values import DBC
 
     controllers = [CarInterface(*startup([eps()], alpha=True, InsightGasOffsetDriveEnabled=int(signed))) for _ in range(2)]
