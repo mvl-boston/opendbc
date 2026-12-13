@@ -1220,7 +1220,7 @@ class CarController(CarControllerBase):
           # frames of the radar going silent (see the deferred radar disable above)
           if not (self.CP.carFingerprint in HONDA_BOSCH_CANFD and CS.stock_acc_alive):
             can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
-                                                          self.stopping_counter, self.CP, gas_pedal_force))
+                                                          self.stopping_counter, self.CP, gas_pedal_force, CS.out.vEgo))
         else:
           # the brake only has to add what the car does not already shed by itself (see NidecBrakeCoast),
           # and what the learners make of the request is never less than the unlearned brake
