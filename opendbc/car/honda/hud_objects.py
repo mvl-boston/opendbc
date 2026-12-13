@@ -302,7 +302,7 @@ class HudObjectAuthor:
     self._extra_lane_off = {slot: LeadLaneOffsetSmoother() for slot in EXTRA_LEAD_SLOTS}
     self._extra_emit = dict.fromkeys(EXTRA_LEAD_SLOTS, 0)   # emitted OBJECT_ID per extra slot
 
-  def _update_extras(self, extra_leads, lead, in_use, now, model, canfd: bool):
+  def _update_extras(self, extra_leads, lead, in_use, now, model, canfd: bool, center_lat=None):
     """Per-tick state update for the extra leads; returns {slot: track-dict-or-None}. Extras must
     stay distinct from the primary lead and from each other, and their OBJECT_IDs must not collide
     with the primary's or one another's."""
@@ -326,7 +326,7 @@ class HudObjectAuthor:
       in_use.add(emit)
       d_phys, _y_phys = self._extra_smooth[slot].update(ex.dRel, ex.yRel, ex.vRel, emit, now)
       d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
-      raw_off = lane_path.lead_lateral_offset_m(ex.yRel, ex.dRel, model)
+      raw_off = lane_path.lead_lateral_offset_m(ex.yRel, ex.dRel, model, center_lat)
       off_m = self._extra_lane_off[slot].update(raw_off, emit, now)
       y_rel = lane_path.hud_lat_scale(canfd, ex.dRel) * off_m
       rendered.append((ex.dRel, ex.yRel))
@@ -396,12 +396,14 @@ class HudObjectAuthor:
     d_phys, _y_phys = self._smoother.update(lead.dRel, lead.yRel, lead.vRel, lead_id, now)
     d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
     d_lat = d_phys if lead.status else lead.dRel
-    raw_off = lane_path.lead_lateral_offset_m(lead.yRel, d_lat, model)
+    # one lane-center fit per tick, shared by every lead: it is too costly for card's loop to redo per lead
+    center_lat = lane_path.dash_center_lateral(model)
+    raw_off = lane_path.lead_lateral_offset_m(lead.yRel, d_lat, model, center_lat)
     off_m = self._lane_off.update(raw_off, lead_id, now)
     y_rel = lane_path.hud_lat_scale(canfd, d_lat) * off_m
 
     # extra distinct leadsV3 entries only render where the camera provides no cars to forward
-    extras = self._update_extras(extra_leads, lead, in_use, now, model, canfd) if tracks is None else {}
+    extras = self._update_extras(extra_leads, lead, in_use, now, model, canfd, center_lat) if tracks is None else {}
 
     slot = (mux - 1) % 16
     if slot == 0 and lead.status:
