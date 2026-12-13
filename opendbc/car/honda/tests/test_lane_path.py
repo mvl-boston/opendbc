@@ -97,19 +97,32 @@ class TestLanePathSlew(unittest.TestCase):
 
 
 class TestLaneWidth(unittest.TestCase):
-  def test_typical_lane_maps_to_default_width(self):
+  def test_typical_lane_maps_to_scaled_width(self):
     m = model_at(0.0)
-    assert lane_path.encode_lane_width(lane_path.lane_width_from_model(m)) == lane_path.LANE_WIDTH_DEFAULT
+    expected = round(lane_path.LANE_WIDTH_DEFAULT * lane_path.LANE_WIDTH_DISPLAY_SCALE)
+    assert lane_path.encode_lane_width(lane_path.lane_width_from_model(m)) == expected
 
   def test_encode_scales_and_clamps(self):
-    assert lane_path.encode_lane_width(lane_path.LANE_WIDTH_TYPICAL_LANE_M) == 32
+    assert lane_path.encode_lane_width(lane_path.LANE_WIDTH_TYPICAL_LANE_M) == round(
+      lane_path.LANE_WIDTH_DEFAULT * lane_path.LANE_WIDTH_DISPLAY_SCALE)
     assert lane_path.encode_lane_width(None) == lane_path.LANE_WIDTH_DEFAULT
     wide = lane_path.LANE_WIDTH_TYPICAL_LANE_M * 4
     assert lane_path.encode_lane_width(wide) == lane_path.LANE_WIDTH_MAX_VALUE
 
   def test_fitter_sets_lane_width_with_both_lines(self):
     dl = lane_path.LanePathFitter().update(model_at(0.0), V_EGO, 0.0)
-    assert dl.lane_width == lane_path.LANE_WIDTH_DEFAULT
+    assert dl.lane_width == round(lane_path.LANE_WIDTH_DEFAULT * lane_path.LANE_WIDTH_DISPLAY_SCALE)
+
+  def test_lane_width_is_rate_limited(self):
+    fitter = lane_path.LanePathFitter()
+    narrow = model_at(0.0)
+    wide = model_at(0.0)
+    wide.laneLines[1].y = [y + 1.0 for y in wide.laneLines[1].y]
+    wide.laneLines[2].y = [y - 1.0 for y in wide.laneLines[2].y]
+    fitter.update(narrow, V_EGO, 0.0)
+    w0 = fitter.update(wide, V_EGO, 0.0).lane_width
+    assert w0 != lane_path.encode_lane_width(lane_path.lane_width_from_model(wide))
+    assert abs(w0 - fitter.update(narrow, V_EGO, 0.0).lane_width) <= math.ceil(lane_path.WIDTH_SLEW_MAX_STEP) + 1
 
   def test_road_edges_when_lane_prob_zero(self):
     m = model_at(0.0, lane_probs=(0.0, 0.0))
