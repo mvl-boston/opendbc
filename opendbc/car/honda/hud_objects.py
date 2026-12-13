@@ -151,6 +151,28 @@ YREL_SMOOTH_TAU = 0.5     # s, yRel low-pass time-constant
 FF_VREL_MIN = 0.5         # m/s, feed vRel forward only above this
 DREL_RESID_CLAMP = 1.5    # m, cap the leak's input residual so an outlier spike barely moves it
 
+# model leadsV3 yRel - lane center: ~0.18-0.41 m RMS per model step on factory dashcam routes;
+# factory HUD LAT is steadier — low-pass the lane-relative offset, not absolute yRel.
+LANE_OFF_SMOOTH_TAU = 0.45  # s
+
+
+class LeadLaneOffsetSmoother:
+  """Low-pass on lead lateral offset from lane center (m); snaps on OBJECT_ID change."""
+
+  def __init__(self):
+    self._id = 0
+    self._off = 0.0
+    self._t = 0.0
+
+  def update(self, off_m: float, object_id: int, now: float) -> float:
+    if object_id != self._id:
+      self._id, self._off, self._t = object_id, off_m, now
+      return off_m
+    dt = max(now - self._t, 1e-3)
+    self._t = now
+    self._off += (1.0 - math.exp(-dt / LANE_OFF_SMOOTH_TAU)) * (off_m - self._off)
+    return self._off
+
 
 class LeadSmoother:
   """Smooths the lead's (dRel, yRel) for a stable dash marker. Call update() per TX tick; it snaps on a new id."""
@@ -268,6 +290,7 @@ class HudObjectAuthor:
   def __init__(self):
     self._track_id = LeadObjectId()
     self._smoother = LeadSmoother()
+    self._lane_off = LeadLaneOffsetSmoother()
     self._lead_id = 0       # OBJECT_ID currently emitted for OP's lead (0 = none)
     self._prev_op_id = 0    # last LeadObjectId id, to detect a fresh lead / handoff
     self._lead_on = False   # hysteresis state for the rendered lead
@@ -276,6 +299,7 @@ class HudObjectAuthor:
     # distinct leadsV3[1]/[2] rendered as non-lead cars in slots 1-2 (CAN FD, where tracks is None)
     self._extra_ids = {slot: LeadObjectId() for slot in EXTRA_LEAD_SLOTS}
     self._extra_smooth = {slot: LeadSmoother() for slot in EXTRA_LEAD_SLOTS}
+    self._extra_lane_off = {slot: LeadLaneOffsetSmoother() for slot in EXTRA_LEAD_SLOTS}
     self._extra_emit = dict.fromkeys(EXTRA_LEAD_SLOTS, 0)   # emitted OBJECT_ID per extra slot
 
   def _update_extras(self, extra_leads, lead, in_use, now, model, canfd: bool):
@@ -302,9 +326,10 @@ class HudObjectAuthor:
       in_use.add(emit)
       d_phys, _y_phys = self._extra_smooth[slot].update(ex.dRel, ex.yRel, ex.vRel, emit, now)
       d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
-      y_rel = lane_path.hud_lead_lateral_m(ex.yRel, ex.dRel, model, canfd)
+      raw_off = lane_path.lead_lateral_offset_m(ex.yRel, ex.dRel, model)
+      off_m = self._extra_lane_off[slot].update(raw_off, emit, now)
+      y_rel = lane_path.hud_lat_scale(canfd, ex.dRel) * off_m
       rendered.append((ex.dRel, ex.yRel))
-      off_m = lane_path.lead_lateral_offset_m(ex.yRel, ex.dRel, model)
       out[slot] = {"d_rel": d_rel, "y_rel": y_rel, "object_id": emit, "is_lead_car": 0,
                    "car_type": CAR_TYPE_CAR, "rotation": lead_rotation(off_m)}
     return out
@@ -371,8 +396,9 @@ class HudObjectAuthor:
     d_phys, _y_phys = self._smoother.update(lead.dRel, lead.yRel, lead.vRel, lead_id, now)
     d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
     d_lat = d_phys if lead.status else lead.dRel
-    y_rel = lane_path.hud_lead_lateral_m(lead.yRel, d_lat, model, canfd)
-    off_m = lane_path.lead_lateral_offset_m(lead.yRel, d_lat, model)
+    raw_off = lane_path.lead_lateral_offset_m(lead.yRel, d_lat, model)
+    off_m = self._lane_off.update(raw_off, lead_id, now)
+    y_rel = lane_path.hud_lat_scale(canfd, d_lat) * off_m
 
     # extra distinct leadsV3 entries only render where the camera provides no cars to forward
     extras = self._update_extras(extra_leads, lead, in_use, now, model, canfd) if tracks is None else {}
