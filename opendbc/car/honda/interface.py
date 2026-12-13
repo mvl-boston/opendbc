@@ -182,7 +182,7 @@ class CarInterface(CarInterfaceBase):
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS:
-          ret.minSteerSpeed = 3.5 * CV.MPH_TO_MS
+          ret.minSteerSpeed = 0.1 * CV.MPH_TO_MS
         else:
           # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
           ret.minSteerSpeed = 70. * CV.KPH_TO_MS
@@ -218,7 +218,7 @@ class CarInterface(CarInterfaceBase):
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS:
-          ret.minSteerSpeed = 3.5 * CV.MPH_TO_MS
+          ret.minSteerSpeed = 0.1 * CV.MPH_TO_MS
         else:
           # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
           ret.minSteerSpeed = 70. * CV.KPH_TO_MS
