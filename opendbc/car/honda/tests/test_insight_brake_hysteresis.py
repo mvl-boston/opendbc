@@ -59,9 +59,10 @@ def _wind_controller(tmp_path, monkeypatch, car):
 
 def _run_wind(ci, structs, error, ticks):
   state, _ = ci.update([])
+  state.canValid, state.standstill = True, False
   state.vEgo, state.aEgo = 15., -error
   state.cruiseState.speed = 30.
-  command = structs.CarControl.new_message(longActive=True)
+  command = structs.CarControl.new_message(enabled=True, longActive=True, orientationNED=[0., 0., 0.])
   command.actuators.longControlState = 'pid'
   command.actuators.accel = 0.5
   for _ in range(ticks):
@@ -93,6 +94,8 @@ def test_insight_wind_step_is_three_times_slower_than_other_bosch(tmp_path, monk
   for car in (CAR.HONDA_INSIGHT, CAR.HONDA_CIVIC_BOSCH):
     ci, structs = _wind_controller(tmp_path / str(car), monkeypatch, car)
     ci.CC.windfactor = ci.CC.windfactor_before_brake = ci.CC.windfactor_before_gasmax = 1.0
-    steps[car] = _run_wind(ci, structs, 1.0, 1) - 1.0
+    # Compare one update after the Insight actuator delay.
+    before = _run_wind(ci, structs, 0., 32)
+    steps[car] = _run_wind(ci, structs, 1.0, 1) - before
   assert steps[CAR.HONDA_INSIGHT] > 0 and steps[CAR.HONDA_CIVIC_BOSCH] > 0
   assert abs(steps[CAR.HONDA_CIVIC_BOSCH] / steps[CAR.HONDA_INSIGHT] - 3.0) < 0.05

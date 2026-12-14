@@ -360,6 +360,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.param_writer = HondaParamWriter()
 
     self.braking = False
+    self.insight_last_propulsion_frame = -3
+    self.insight_propulsion_start = 0
     self.insight_braking = False  # Insight brake request hysteresis state
     self.insight_coast_log = InsightCoastLog()  # logged only
     self.insight_coast_parts = (0.0, 0.0, 0.0, 0.0)
@@ -623,6 +625,35 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
     return steer_torque, apply_torque
 
+  def _learn_insight_wind(self, CC, state, commands, use_offset, force, drag, governed):
+    # Driver brakePressed alone misses automatic braking. Inspect the final
+    # signed gas word: the offset can turn a positive pedal demand into coast.
+    if (not CC.enabled or not CC.longActive or CC.actuators.longControlState != LongCtrlState.pid
+        or self.insight_braking or not state.canValid or state.standstill
+        or state.gasPressed or state.brakePressed or state.stockAeb or state.brakeHoldActive or state.parkingBrake
+        or not math.isfinite(state.vEgo) or state.vEgo <= 0. or not math.isfinite(state.aEgo)
+        or len(CC.orientationNED) != 3 or not math.isfinite(CC.orientationNED[1])
+        or (self.insight_gas_offset and not use_offset) or force <= 0.):
+      return
+    if not any(addr == 0x1DF and int.from_bytes(data[:2], "big", signed=True) > 0 for addr, data, _ in commands):
+      return
+    # ACC packets are emitted every other controller frame. A missing, invalid,
+    # braking or signed coast packet breaks the run, including a skipped send.
+    if self.frame != self.insight_last_propulsion_frame + 2:
+      self.insight_propulsion_start = self.frame
+    self.insight_last_propulsion_frame = self.frame
+    if governed or (self.frame - self.insight_propulsion_start) * DT_CTRL < self.CP.longitudinalActuatorDelay:
+      return
+    error = CC.actuators.accel - state.aEgo
+    if error == 0. or not math.isfinite(error):
+      return
+    # The learned gas factor can clip the wire command below the force limit.
+    # Check the rounded pre-offset word so both profiles use the same ceiling.
+    if error > 0. and (force >= self.params.BOSCH_ACCEL_MAX or math.floor(self.gas + .5) >= self.params.BOSCH_GAS_LOOKUP_V[-1]):
+      return
+    step = 1. + drag / INSIGHT_WIND_LEARN_SPEED
+    self.windfactor = np.clip(self.windfactor * (step if error > 0. else 1. / step), *INSIGHT_WIND_BOUNDS)
+
   def update(self, CC, CC_SP, CS, now_nanos):
     MadsCarController.update(self, self.CP, CC, CC_SP)
     gas_pedal_force = 0.0
@@ -639,7 +670,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if hud_control.speedVisible else 255
     pcm_cancel_cmd = CC.cruiseControl.cancel
 
-    if len(CC.orientationNED) == 3:
+    if len(CC.orientationNED) == 3 and (self.CP.carFingerprint != CAR.HONDA_INSIGHT or math.isfinite(CC.orientationNED[1])):
       self.pitch = CC.orientationNED[1]
     hill_brake = math.sin(self.pitch) * ACCELERATION_DUE_TO_GRAVITY
     # Nidec: within this margin of the displayed set speed the PCM's own governor owns the
@@ -1284,7 +1315,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           self.insight_coast_parts = (targetaccel, wind_brake_ms2 * self.windfactor, hill_brake, self.gasalpha)
 
           # live-learn gas pedal adjustments when openpilot is controlling gas
-          if (actuators.longControlState == LongCtrlState.pid) and (not CS.out.gasPressed):
+          insight = self.CP.carFingerprint == CAR.HONDA_INSIGHT
+          if (actuators.longControlState == LongCtrlState.pid and not CS.out.gasPressed
+              and (not insight or math.isfinite(CS.out.aEgo))):
             gas_error = accel - CS.out.aEgo
             if self.CP.carFingerprint in (CAR.HONDA_INSIGHT, CAR.HONDA_CIVIC_BOSCH): # gas pedal reacts too slowly
               learn_speed = 150
@@ -1296,11 +1329,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
               self.gasfactor = np.clip(self.gasfactor + gas_error / learn_speed * gas_pedal_force, 0.01, 3.0)
             if (-0.5 < gas_pedal_force - self.gasalpha < 0.1) and (CS.out.vEgo > 1.0):
               self.gasalpha = float(np.clip(self.gasalpha + gas_error / learn_speed / 10.0, 0.0, 0.4))
-            if gas_error != 0.0 and (not CS.out.brakePressed) and (CS.out.vEgo > 0.0):
+            # Insight needs the brake latch and the packed ACC command below.
+            if not insight and gas_error != 0.0 and not CS.out.brakePressed and CS.out.vEgo > 0.0:
               if self.CP.carFingerprint in (CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR): # Faster reaction
                 wind_learn_speed = 100
-              elif self.CP.carFingerprint == CAR.HONDA_INSIGHT:
-                wind_learn_speed = INSIGHT_WIND_LEARN_SPEED
               else:
                 wind_learn_speed = 1000
               wind_adjust = 1 + wind_brake_ms2 / wind_learn_speed
@@ -1308,18 +1340,20 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
               # The set-speed guard must not escape these guards: gas_error and
               # wind_adjust are undefined while disengaged, stopped, or overridden.
               if not set_speed_governed:
-                wind_lo, wind_hi = INSIGHT_WIND_BOUNDS if self.CP.carFingerprint == CAR.HONDA_INSIGHT else (0.1, 3.0)
-                self.windfactor = np.clip(self.windfactor * (wind_adjust if (gas_error > 0) else 1.0/wind_adjust), wind_lo, wind_hi)
-            if gas_pedal_force <= 0.0: # don't reduce windfactor while braking, allow increases
-              self.windfactor = max(self.windfactor, self.windfactor_before_brake)
-            else:
-              self.windfactor_before_brake = self.windfactor
+                self.windfactor = np.clip(self.windfactor * (wind_adjust if (gas_error > 0) else 1.0/wind_adjust), 0.1, 3.0)
+            if not insight:
+              if gas_pedal_force <= 0.0:
+                self.windfactor = max(self.windfactor, self.windfactor_before_brake)
+              else:
+                self.windfactor_before_brake = self.windfactor
             if gas_pedal_force >= self.params.BOSCH_ACCEL_MAX: # don't increase gasfactor nor windfactor at accel max, allow decreases
               self.gasfactor = min(self.gasfactor, self.gasfactor_before_gasmax)
-              self.windfactor = min(self.windfactor, self.windfactor_before_gasmax)
+              if not insight:
+                self.windfactor = min(self.windfactor, self.windfactor_before_gasmax)
             else:
               self.gasfactor_before_gasmax = self.gasfactor
-              self.windfactor_before_gasmax = self.windfactor
+              if not insight:
+                self.windfactor_before_gasmax = self.windfactor
           self.gas = float(np.interp((gas_pedal_force) * self.gasfactor,
                                      [0, self.params.BOSCH_GAS_LOOKUP_BP[1]], self.params.BOSCH_GAS_LOOKUP_V))
 
@@ -1350,9 +1384,12 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                           and CS.out.canValid and CS.lowspeed_source > 0 and not CS.out.standstill
                           and not CS.out.gasPressed and not CS.out.brakePressed and not CS.out.stockAeb
                           and not CS.out.brakeHoldActive and not CS.out.parkingBrake)
-            can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
-                                                          self.stopping_counter, self.CP, gas_pedal_force, insight_gas_offset=use_offset,
-                                                          braking=insight_braking))
+            acc_commands = hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
+                                                        self.stopping_counter, self.CP, gas_pedal_force, insight_gas_offset=use_offset,
+                                                        braking=insight_braking)
+            can_sends.extend(acc_commands)
+            if insight:
+              self._learn_insight_wind(CC, CS.out, acc_commands, use_offset, gas_pedal_force, wind_brake_ms2, set_speed_governed)
         elif not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL):
           apply_brake = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
           if (apply_brake > 0) and (actuators.longControlState == LongCtrlState.pid) and (CS.out.vEgo > 1e-5) and (not CS.out.stockAeb):
