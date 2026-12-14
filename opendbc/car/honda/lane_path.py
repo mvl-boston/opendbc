@@ -157,9 +157,18 @@ LC_STATE_FINISHING = 3
 LC_DIR_NONE = 0
 LC_DIR_LEFT = 1
 LC_DIR_RIGHT = 2
-DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
-DASH_PATH_LEAD_FULL_DIST = 70.0  # m lead distance for full draw length
-DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / low speed)
+# Stock radarless LKAS_HUD_2 LANE_LENGTH vs vEgo (dashcam route: ~1.08*v + 5, no lead or model-prob term in the fit.)
+DASH_LANE_LENGTH_SLOPE = 1.08    # LANE_LENGTH units per m/s
+DASH_LANE_LENGTH_INTERCEPT = 5.0
+
+
+def dash_reach_from_speed(v_ego: float) -> float:
+  """Rendered lane fraction from wheel speed only (matches stock radarless dashcam behavior)."""
+  length = int(round(DASH_LANE_LENGTH_SLOPE * float(v_ego) + DASH_LANE_LENGTH_INTERCEPT))
+  length = max(0, min(LANE_LENGTH_MAX_VALUE, length))
+  if length <= 0:
+    return 0.0
+  return length / LANE_LENGTH_MAX_VALUE
 
 
 def _encode(lat, canfd: bool):
@@ -187,11 +196,7 @@ CANFD_MAX_VALID_PTS = 23
 CANFD_MIN_VALID_PTS = 6
 CANFD_IDLE_OFFSETS = [0] * CANFD_MIN_VALID_PTS + [OFFSET_UNAVAILABLE] * (NUM_PTS - CANFD_MIN_VALID_PTS)
 
-# Stock valid-point count is a linear function of ego speed alone: len = 6.74 + 0.862*vEgo (m/s), clamped
-# to [6, 23]. Fit from the factory lanes-on route (~1200 RADAR_LEAD frames vs wheel speed; residuals flat
-# against lead distance, so no lead term). At city speed this is roughly double a plain 23*vEgo/27 ramp
-# (e.g. 16 points at 38 km/h where the ramp gives 9); matching it matters because the dash never rendered
-# openpilot's shorter-than-stock paths.
+# Stock valid-point count vs vEgo on factory ACC CAN FD routes (lead distance not in the fit).
 CANFD_LEN_INTERCEPT = 6.74
 CANFD_LEN_SLOPE = 0.862  # points per m/s
 
@@ -513,9 +518,10 @@ class LanePathFitter:
     return int(round(self._displayed_lane_width))
 
   def update(self, model, v_ego, lead_d, canfd: bool = False) -> DashLane:
-    """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` lead distance m (0 = none). Returns a DashLane.
+    """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` unused (speed sets draw length).
+    Returns a DashLane.
     Lane lines with prob > 0 are used where they exist; prob == 0 or beyond lane-line reach uses road edges.
-    Returns blank when the model cannot build a full path or reach rounds to zero."""
+    Returns blank when the model cannot build a full path or speed maps to zero length."""
     blank = DashLane([OFFSET_UNAVAILABLE] * NUM_PTS, 0.0, False, False)
 
     if not _dash_model_ok(model):
@@ -525,7 +531,7 @@ class LanePathFitter:
       self._center_lat0_prev = None
       return blank
 
-    reach = float(np.clip(max(v_ego / DASH_PATH_FULL_LEN_SPEED, lead_d / DASH_PATH_LEAD_FULL_DIST, DASH_PATH_MIN_REACH), 0.0, 1.0))
+    reach = dash_reach_from_speed(v_ego)
     if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
       self._displayed = None
       self._displayed_lane_width = None
