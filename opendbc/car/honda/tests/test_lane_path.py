@@ -109,6 +109,16 @@ class TestLanePathSlew(unittest.TestCase):
     assert dl.left_line and dl.right_line
     assert dl.offsets[0] != lane_path.OFFSET_UNAVAILABLE
 
+  def test_reach_follows_stock_speed_law_not_lead(self):
+    fitter = lane_path.LanePathFitter()
+    m = model_at(0.0)
+    dl_slow = fitter.update(m, 15.0, 0.0)
+    dl_with_far_lead = lane_path.LanePathFitter().update(m, 15.0, 80.0)
+    expected = lane_path.dash_reach_from_speed(15.0)
+    assert abs(dl_slow.reach - expected) < 1e-9
+    assert dl_with_far_lead.reach == dl_slow.reach
+    assert round(dl_slow.reach * lane_path.LANE_LENGTH_MAX_VALUE) == 21
+
   def test_lane_change_meta_snap_on_starting_edge(self):
     fitter = lane_path.LanePathFitter()
     fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
