@@ -651,6 +651,7 @@ FW_VERSIONS = {
     (Ecu.fwdRadar, 0x18dab0f1, None): [
       b'36161-T6A-P040\x00\x00',
       b'36161-T6A-U230\x00\x00',
+      b'36161-T6C-J340\x00\x00',
     ],
     (Ecu.gateway, 0x18daeff1, None): [
       b'38897-T6A-J110\x00\x00',
