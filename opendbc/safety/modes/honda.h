@@ -36,12 +36,6 @@ enum {
   HONDA_BTN_RESUME = 4,
 };
 
-static bool safety_setup.honda_alt_brake_msg = false;
-static bool safety_setup.honda_nidec_hybrid = false;
-static bool safety_setup.honda_bosch_long = false;
-static bool safety_setup.honda_bosch_radarless = false;
-static bool safety_setup.honda_bosch_canfd = false;
-static bool safety_setup.honda_no_engine_data_msg = false;
 // counts down on each stock SCM_BUTTONS rx, topped up on each OP SCM_BUTTONS tx to the camera:
 // the stock buttons are only blocked from forwarding while OP's replacement stream is actually flowing
 static unsigned int honda_get_pt_bus(void) {
