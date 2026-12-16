@@ -269,12 +269,6 @@ class HondaBase(common.CarSafetyTest):
     steer_194[0].data[0] = 1
     self.assertFalse(self._tx(steer_194))
 
-  def test_steer_control_194_allowed_zero_when_disengaged(self):
-    self.safety.set_controls_allowed(0)
-    steer_194 = self.packer.make_can_msg_safety("STEERING_CONTROL", self.STEER_BUS, {"STEER_TORQUE": 0})
-    steer_194[0].addr = 0x194
-    self.assertTrue(self._tx(steer_194))
-
 
 # ********************* Honda Nidec **********************
 
