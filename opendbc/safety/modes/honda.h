@@ -165,22 +165,11 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   if (!(safety_setup.alternative_experience & ALT_EXP_DISABLE_STOCK_AEB)) {
     if (msg_matches(msg, 0x1FAU, 2U)) {
       bool honda_stock_aeb = GET_BIT(msg, 29U);
-      uint32_t honda_stock_brake;
-      if (safety_setup.honda_nidec_hybrid) {
-        honda_stock_brake = (uint32_t)((msg->data[6] << 2) | (msg->data[7] >> 6));
-      } else {
-        honda_stock_brake = GET_BYTES_BE(msg, 0, 2) >> 6;
-      }
+      uint32_t honda_stock_brake = GET_BYTES_BE(msg, safety_setup.honda_nidec_hybrid ? 6 : 0, 2) >> 6;
 
       // Forward AEB when stock braking is higher than openpilot braking
       // only stop forwarding when AEB event is over
-      if (!honda_stock_aeb) {
-        safety.honda_fwd_brake = false;
-      } else if (honda_stock_brake >= safety.honda_brake) {
-        safety.honda_fwd_brake = true;
-      } else {
-        // Leave Honda forward brake as is
-      }
+      safety.honda_fwd_brake = honda_stock_aeb && (safety.honda_fwd_brake || (honda_stock_brake >= safety.honda_brake));
     }
   }
 }
