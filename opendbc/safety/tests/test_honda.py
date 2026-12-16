@@ -261,6 +261,7 @@ class HondaBase(common.CarSafetyTest):
 
 class TestHondaNidecSafetyBase(HondaBase):
   DBC = "honda_civic_touring_2016_can_generated"
+
   SAFETY_MODEL = CarParams.SafetyModel.hondaNidec
 
   TX_MSGS = HONDA_N_COMMON_TX_MSGS
@@ -641,7 +642,6 @@ class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
 
   TX_MSGS = [[0xE4, 0], [0x296, 2], [0x33D, 0], [0x6CD5554, 0], [0xF31AA54, 0], [0x6CD5557, 0]]
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x33D, 0x6CD5554, 0xF31AA54, 0x6CD5557]}
-  # STEERING_CONTROL, LANE_PATH, LKAS_HUD_2, HUD_OBJECTS
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x33D, 0x6CD5554, 0xF31AA54, 0x6CD5557)}
 
 
