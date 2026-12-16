@@ -7,7 +7,9 @@ import warnings
 from urllib.request import urlopen
 import zstandard as zstd
 
-from opendbc.car.schema import capnp_log
+from opendbc.car.common.basedir import BASEDIR
+
+capnp_log = capnp.load(os.path.join(BASEDIR, "rlog.capnp"), imports=[BASEDIR])
 
 
 def decompress_stream(data: bytes):
