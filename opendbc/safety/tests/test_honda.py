@@ -666,6 +666,8 @@ class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessS
     # OP button stream flowing: block the stock buttons
     self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
     self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(1, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x295))
 
     # never blocked while disengaged
     self.safety.set_controls_allowed(False)
@@ -795,6 +797,8 @@ class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBas
 
     self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
     self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(1, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x295))
 
     self.safety.set_controls_allowed(False)
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
