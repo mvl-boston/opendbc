@@ -3,12 +3,12 @@
 PARENT_MVL_BRANCH=newop
 
 set -euo pipefail
-[ -n "${MVL_NEWOP_CI_DONE:-}" ] && return 0
-export MVL_NEWOP_CI_DONE=1
+[ -n "${MVL_PARENT_CI_DONE:-}" ] && return 0
+export MVL_PARENT_CI_DONE=1
 
 ws=$GITHUB_WORKSPACE
 op=$ws/openpilot_parent
-git clone -b "${PARENT_MVL_BRANCH:-newop}" --recurse-submodules https://github.com/mvl-boston/openpilot.git "$op"
+git clone -b "$PARENT_MVL_BRANCH" --recurse-submodules https://github.com/mvl-boston/openpilot.git "$op"
 rm -rf "$op/opendbc_repo" && mkdir -p "$op/opendbc_repo" && cp -a "$ws/." "$op/opendbc_repo/"
 (
   cd "$op"
