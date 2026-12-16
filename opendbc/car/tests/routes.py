@@ -37,6 +37,9 @@ non_tested_cars = [
   HONDA.ACURA_RDX_3G_MMR,
   HONDA.ACURA_INTEGRA,
   HONDA.HONDA_PILOT_4G_MMR,
+  HONDA.HONDA_CRV_SA,  # need new route - expired
+  HONDA.ACURA_RLX_PRE_MMR,  # requires pre-flashed steer-bus bridge panda
+  HONDA.ACURA_RLX,  # awaiting testroute
 
   # These had their DSUs unplugged, need new routes
   # TOYOTA.LEXUS_ES  # hybrid
@@ -148,6 +151,8 @@ routes = [
   CarTestRoute("619b464263ab23f2/00000025--ece505fdfc", HONDA.ACURA_MDX_4G),
   CarTestRoute("f2d6180c6007adc2/00000041--75a01c0fb1", HONDA.ACURA_ADX),
   CarTestRoute("023b97f3d8c08c33/00000007--18cc650bdd", HONDA.HONDA_PILOT_4G_MMR),
+  CarTestRoute("f0a3de7786dcc72c/0000001a--4336abf007", HONDA.HONDA_FIT_4G),
+  CarTestRoute("ad9840558640c31d/0000011e--b1ab30a633", HONDA.ACURA_MDX_3G),
 
   CarTestRoute("87d7f06ade479c2e/2023-09-11--23-30-11", HYUNDAI.HYUNDAI_AZERA_6TH_GEN),
   CarTestRoute("66189dd8ec7b50e6/2023-09-20--07-02-12", HYUNDAI.HYUNDAI_AZERA_HEV_6TH_GEN),
