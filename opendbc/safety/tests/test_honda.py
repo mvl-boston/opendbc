@@ -588,16 +588,38 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
   """
   SAFETY_PARAM = HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.NO_ENGINE_DATA_MSG
 
-  # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
-  def _speed_msg(self, speed):
-    self._abs_tick = getattr(self, '_abs_tick', 0) + speed
+  def _abs_sensor_msg(self, fl=0, fr=0, rl=0, rr=0):
+    counter = getattr(self, "_honda_abs_counter", 0)
+    self._honda_abs_counter = (counter + 1) % 4
     values = {
-      "ABS_SENSOR_FL": (self._abs_tick // 4) % 256,
-      "ABS_SENSOR_FR": (self._abs_tick // 4) % 256,
-      "ABS_SENSOR_RL": (self._abs_tick // 4) % 256,
-      "ABS_SENSOR_RR": ((self._abs_tick // 4) + (self._abs_tick % 4)) % 256,
+      "ABS_SENSOR_FL": fl,
+      "ABS_SENSOR_FR": fr,
+      "ABS_SENSOR_RL": rl,
+      "ABS_SENSOR_RR": rr,
+      "COUNTER": counter,
     }
     return self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)
+
+  # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
+  def _speed_msg(self, speed):
+    self._abs_tick = getattr(self, "_abs_tick", 0) + speed
+    return self._abs_sensor_msg(
+      (self._abs_tick // 4) % 256,
+      (self._abs_tick // 4) % 256,
+      (self._abs_tick // 4) % 256,
+      ((self._abs_tick // 4) + (self._abs_tick % 4)) % 256,
+    )
+
+  def test_vehicle_moving_any_wheel(self):
+    idx = {"FL": 0, "FR": 1, "RL": 2, "RR": 3}
+    for wheel in idx:
+      self._honda_abs_counter = 0
+      self._rx(self._abs_sensor_msg(0, 0, 0, 0))
+      self.assertFalse(self.safety.get_vehicle_moving())
+      speeds = [0, 0, 0, 0]
+      speeds[idx[wheel]] = 1
+      self._rx(self._abs_sensor_msg(*speeds))
+      self.assertTrue(self.safety.get_vehicle_moving(), wheel)
 
   def test_vehicle_moving(self):
     # HondaBase tests XMISSION_SPEED byte edge cases; Integra uses ABS_SENSOR instead.
