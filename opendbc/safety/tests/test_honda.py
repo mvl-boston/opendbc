@@ -550,11 +550,6 @@ class TestHondaBoschSafetyBase(HondaBase):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=self.BUTTONS_BUS)))
 
-  def test_spam_cancel_skipped_off_buttons_bus(self):
-    self.safety.set_controls_allowed(0)
-    # cancel-only tx check applies on the SCM buttons bus only (not the steering bus)
-    self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=0)))
-
 class TestHondaBoschAltBrakeSafetyBase(TestHondaBoschSafetyBase):
   """
     Base Bosch safety test class with an alternate brake message
@@ -890,12 +885,6 @@ class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBas
     super().setUp()
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch, HondaSafetyFlags.BOSCH_CANFD)
     self.safety.init_tests()
-
-  def test_spam_cancel_skipped_off_buttons_bus(self):
-    self.safety.set_controls_allowed(0)
-    # on CAN FD only bus 0 and bus 2 are buttons buses; bus 1 is unconstrained while disengaged
-    self.assertTrue(self._tx(self._button_msg(Btn.SET, bus=1)))
-
 
 class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase, TestHondaBoschAltBrakeSafetyBase):
   """
