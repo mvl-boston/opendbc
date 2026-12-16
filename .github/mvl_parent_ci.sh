@@ -27,5 +27,5 @@ rsync -a "$workspace/" "$op/opendbc_repo/"
   scons -j"$jobs" openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
 )
 export UV_PROJECT_ENVIRONMENT=$op/.venv PYTHONPATH=$op OPENPILOT_PARENT_TESTS=1
-ln -sfn "$op/.venv" "$ws/.venv"
+ln -sfn "$op/.venv" "$workspace/.venv"
 [ -n "${GITHUB_ENV:-}" ] && printf 'UV_PROJECT_ENVIRONMENT=%s\nPYTHONPATH=%s\nOPENPILOT_PARENT_TESTS=1\n' "$op/.venv" "$op" >>"$GITHUB_ENV"
