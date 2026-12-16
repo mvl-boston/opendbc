@@ -1,0 +1,41 @@
+import os
+import re
+import unittest
+from pathlib import Path
+
+try:
+  from openpilot.common.params import Params
+except ImportError:
+  Params = None  # type: ignore[misc, assignment]
+
+REQUIRE_PARENT_OPENPILOT = os.environ.get("OPENPILOT_PARENT_TESTS") == "1"
+
+_HONDA_PARAM_RE = re.compile(r"""["'](Honda\w*Params)["']""")
+_HONDA_PKG = Path(__file__).resolve().parents[1]
+
+
+def collect_honda_param_keys_used() -> set[str]:
+  """Param key strings referenced under opendbc/car/honda (excludes tests)."""
+  keys: set[str] = set()
+  for path in _HONDA_PKG.rglob("*.py"):
+    if path.is_relative_to(_HONDA_PKG / "tests"):
+      continue
+    keys.update(_HONDA_PARAM_RE.findall(path.read_text()))
+  return keys
+
+
+class TestHondaParamsInOpenpilot(unittest.TestCase):
+  def test_all_honda_params_registered_in_parent(self):
+    if Params is None:
+      if REQUIRE_PARENT_OPENPILOT:
+        self.fail("openpilot.common.params is not importable; run with parent openpilot checkout")
+      self.skipTest("openpilot not on PYTHONPATH")
+
+    used = collect_honda_param_keys_used()
+    registered = set(Params().all_keys())
+    missing = sorted(used - registered)
+    self.assertEqual([], missing, f"Honda param keys used in opendbc but missing from parent openpilot: {missing}")
+
+
+if __name__ == "__main__":
+  unittest.main()
