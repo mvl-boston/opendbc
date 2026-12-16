@@ -269,6 +269,13 @@ class HondaBase(common.CarSafetyTest):
     steer_194[0].data[0] = 1
     self.assertFalse(self._tx(steer_194))
 
+  def test_steer_control_194_allowed_when_engaged(self):
+    self.safety.set_controls_allowed(1)
+    steer_194 = self.packer.make_can_msg_safety("STEERING_CONTROL", self.STEER_BUS, {"STEER_TORQUE": 100})
+    steer_194[0].addr = 0x194
+    steer_194[0].data[0] = 1
+    self.assertTrue(self._tx(steer_194))
+
 
 # ********************* Honda Nidec **********************
 
@@ -717,6 +724,12 @@ class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
       self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
 
+  def test_buttons_fwd_wrong_bus_or_addr(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(1, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0xE4))
+
 
 class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessSafetyBase):
   """
@@ -879,6 +892,12 @@ class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBas
     super().setUp()
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch, HondaSafetyFlags.BOSCH_CANFD)
     self.safety.init_tests()
+
+  def test_cancel_tx_hook_off_buttons_bus(self):
+    self.safety.set_controls_allowed(0)
+    resume = libsafety_py.make_CANPacket(0x296, 1, bytes(8))
+    resume[0].data[0] = Btn.SET << 5
+    self.assertTrue(self.safety.safety_tx_hook(resume))
 
 class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase, TestHondaBoschAltBrakeSafetyBase):
   """
