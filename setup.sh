@@ -5,7 +5,7 @@ BASEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 
 if [ "${GITHUB_REPOSITORY:-}" = "mvl-boston/opendbc" ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
   # shellcheck disable=SC1091
-  source "$BASEDIR/.github/mvl_newop_ci.sh"
+  source "$BASEDIR/.github/mvl_parent_ci.sh"
 fi
 
 # TODO: why doesn't uv do this?
