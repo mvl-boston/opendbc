@@ -3,25 +3,26 @@
 
 #include "opendbc/safety/declarations.h"
 
-// All common address checks except SCM_BUTTONS and ENGINE_DATA which aren't on some safety configurations
-#define HONDA_BASE_RX_CHECKS(pt_bus)                                                                                                      \
+// All common address checks except SCM_BUTTONS which isn't on one Nidec safety configuration
+#define HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(pt_bus)                                                                                      \
   {.msg = {{0x1A6, (pt_bus), 8, 25U, .max_counter = 3U, .ignore_quality_flag = true},                  /* SCM_BUTTONS */       \
            {0x296, (pt_bus), 4, 25U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }}},                                 \
+  {.msg = {{0x158, (pt_bus), 8, 100U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* ENGINE_DATA */      \
   {.msg = {{0x17C, (pt_bus), 8, 100U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* POWERTRAIN_DATA */  \
 
-// All common address checks except SCM_BUTTONS which isn't on one Nidec safety configuration
-#define HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(pt_bus)                                                                                    \
-  HONDA_BASE_RX_CHECKS(pt_bus)                                                                                                            \
-  {.msg = {{0x158, (pt_bus), 8, 100U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* ENGINE_DATA */      \
-
-#define HONDA_COMMON_RX_CHECKS(pt_bus)                                                                                                    \
-  HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(pt_bus)                                                                                          \
+#define HONDA_COMMON_RX_CHECKS(pt_bus)                                                                                                  \
+  HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(pt_bus)                                                                                        \
   {.msg = {{0x326, (pt_bus), 8, 10U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* SCM_FEEDBACK */  \
 
-// For radarless cars without ENGINE_DATA, swap in ABS_SENSOR for low-speed movement checks.
-#define HONDA_NO_ENGINE_DATA_RX_CHECKS(pt_bus)                                                                                            \
-  HONDA_BASE_RX_CHECKS(pt_bus)                                                                                                            \
+// For radarless cars without ENGINE_DATA (e.g. Integra), use ABS_SENSOR instead of ENGINE_DATA.
+#define HONDA_NO_ENGINE_DATA_NO_SCM_FEEDBACK_RX_CHECKS(pt_bus)                                                                            \
+  {.msg = {{0x1A6, (pt_bus), 8, 25U, .max_counter = 3U, .ignore_quality_flag = true},                  /* SCM_BUTTONS */       \
+           {0x296, (pt_bus), 4, 25U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }}},                                 \
   {.msg = {{0x20E, (pt_bus), 8, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* ABS_SENSOR */        \
+  {.msg = {{0x17C, (pt_bus), 8, 100U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* POWERTRAIN_DATA */  \
+
+#define HONDA_NO_ENGINE_DATA_RX_CHECKS(pt_bus)                                                                                          \
+  HONDA_NO_ENGINE_DATA_NO_SCM_FEEDBACK_RX_CHECKS(pt_bus)                                                                                \
   {.msg = {{0x326, (pt_bus), 8, 10U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* SCM_FEEDBACK */  \
 
 // Alternate brake message is used on some Honda Bosch, and Honda Bosch radarless (where PT bus is 0)
@@ -33,8 +34,6 @@
 #define HONDA_BTN_SET 3U
 #define HONDA_BTN_RESUME 4U
 
-// counts down on each stock SCM_BUTTONS rx, topped up on each OP SCM_BUTTONS tx to the camera:
-// the stock buttons are only blocked from forwarding while OP's replacement stream is actually flowing
 static unsigned int honda_get_pt_bus(void) {
   return ((safety_setup.honda_hw == HONDA_BOSCH) && !safety_setup.honda_bosch_radarless && !safety_setup.honda_bosch_canfd) ? 1U : 0U;
 }
@@ -70,7 +69,7 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   const bool pcm_cruise = ((safety_setup.honda_hw == HONDA_BOSCH) && !safety_setup.honda_bosch_long) || (safety_setup.honda_hw == HONDA_NIDEC);
   unsigned int pt_bus = honda_get_pt_bus();
 
-  // sample speed - 0x158 used for all supported Hondas except Integra (use 0x20E abs_sensor message)
+  // sample speed
   if (safety_setup.honda_no_engine_data_msg && (msg->addr == 0x20EU)) {
     const uint8_t abs_counter = honda_get_counter(msg);
     // occasionally the car sends repeated ABS_SENSOR frames; ignore duplicates by counter
@@ -85,8 +84,6 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     safety.honda_abs_prev_counter = abs_counter;
   } else if (msg->addr == 0x158U) {
     safety.vehicle_moving = (msg->data[0] | msg->data[1]) != 0U;
-  } else {
-    // no change to safety.vehicle_moving
   }
 
   // check ACC main state
@@ -203,10 +200,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     const bool speed_violation = longitudinal_speed_checks((int)pcm_speed, HONDA_NIDEC_LONG_LIMITS);
     const bool gas_violation = longitudinal_gas_checks(pcm_gas, HONDA_NIDEC_LONG_LIMITS);
     bool violation = speed_violation || gas_violation;
-    // While the driver is on the gas, longitudinal_allowed is false and the checks above only pass an
-    // all-zero ACC_HUD. The carcontroller mirrors the driver's own pedal onto PCM_GAS through the
-    // override; blocking those frames starves the PCM of ACC_HUD and it drops ACC_STATUS
-    // ("Cruise Is Off" takeover on every override), so let them through while the pedal is pressed.
+    // Allow ACC_HUD with PCM_GAS while the driver is on the gas (carcontroller override path).
     if (violation && !safety.gas_pressed) {
       tx = false;
     }
@@ -214,11 +208,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
 
   // BRAKE: safety check (nidec)
   if (msg_matches(msg, 0x1FAU, bus_pt)) {
-    if (safety_setup.honda_nidec_hybrid) {
-      safety.honda_brake = (uint32_t)((msg->data[6] << 2) | ((msg->data[7] >> 6) & 0x3U));
-    } else {
-      safety.honda_brake = GET_BYTES_BE(msg, 0, 2) >> 6;
-    }
+    safety.honda_brake = GET_BYTES_BE(msg, safety_setup.honda_nidec_hybrid ? 6 : 0, 2) >> 6;
     if (longitudinal_brake_checks((int)safety.honda_brake, HONDA_NIDEC_LONG_LIMITS)) {
       tx = false;
     }
@@ -290,35 +280,24 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // FORCE CANCEL: safety check only relevant when spamming the cancel button in Bosch HW
   // ensuring that only the cancel button press is sent (VAL 2) when controls are off.
   // This avoids unintended engagements while still allowing resume spam
-  // On CAN FD, buttons are also sent to the camera (bus 2) to take over SCM_BUTTONS while engaged,
-  // so the same check applies there.
-  const bool is_buttons_bus = (msg->bus == bus_buttons) || (safety_setup.honda_bosch_canfd && (msg->bus == 2U));
-  if ((msg->addr == 0x296U) && !safety.controls_allowed && is_buttons_bus) {
+  if ((msg_matches(msg, 0x296U, bus_buttons) || (safety_setup.honda_bosch_canfd && msg_matches(msg, 0x296U, 2U))) && !safety.controls_allowed) {
     if (((msg->data[0] >> 5) & 0x7U) != 2U) {
       tx = false;
     }
   }
 
-  // OP is streaming SCM_BUTTONS to the camera: block the stock buttons from forwarding while this
-  // stream stays fresh (see honda_bosch_fwd_hook). Topped up here so the block fails safe: if OP
-  // stops sending (e.g. it refuses to engage while the panda's button state machine allowed controls),
-  // the stock buttons resume forwarding within ~10 button frames (~0.4 s).
+  // Refresh OP SCM_BUTTONS freshness for honda_bosch_fwd_hook (radarless / CAN FD).
   if (tx && (msg->addr == 0x296U) && (msg->bus == 2U)) {
     safety.honda_op_buttons_fresh = 10;
   }
 
   // Only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
-  // On CAN FD the radar is silenced from CarController once the comma relay is open (rather than from
-  // CarInterface.init() under the ELM327 mode, which raced the safety-mode switch and could leave the
-  // brake module without ACC_CONTROL long enough to latch CRUISE_FAULT), so additionally allow exactly
-  // the extended-diagnostic-session request and the suppressed-response CommunicationControl
-  // disableRxAndTx request. The corresponding enable stays blocked: re-enabling the radar into OP's
-  // ACC_CONTROL stream would double up control messages while driving.
   if (msg->addr == 0x18DAB0F1U) {
-    bool allowed = (GET_BYTES_64_LE(msg, 0, 8) == 0x0000000000803E02ULL);
+    const uint64_t diag_cmd = GET_BYTES_64_LE(msg, 0, 8);
+    bool allowed = (diag_cmd == 0x0000000000803E02ULL);
     if (safety_setup.honda_bosch_canfd) {
-      allowed = allowed || (GET_BYTES_64_LE(msg, 0, 8) == 0x0000000000031002ULL);  // 02 10 03: extended diagnostic session
-      allowed = allowed || (GET_BYTES_64_LE(msg, 0, 8) == 0x0000000003832803ULL);  // 03 28 83 03: CommunicationControl disable rx/tx
+      allowed = allowed || (diag_cmd == 0x0000000000031002ULL);  // 02 10 03: extended diagnostic session
+      allowed = allowed || (diag_cmd == 0x0000000003832803ULL);  // 03 28 83 03: CommunicationControl disable rx/tx
     }
     if (!allowed) {
       tx = false;
@@ -351,9 +330,6 @@ static safety_config honda_nidec_init(uint16_t param) {
   const uint16_t HONDA_PARAM_RLX_STEER_BRIDGE = 64;
 
   safety_setup.honda_hw = HONDA_NIDEC;
-  safety.honda_brake = 0;
-  safety.honda_brake_switch_prev = false;
-  safety.honda_fwd_brake = false;
   safety_setup.honda_alt_brake_msg = false;
   safety_setup.honda_bosch_long = false;
   safety_setup.honda_bosch_radarless = false;
@@ -430,6 +406,7 @@ static safety_config honda_bosch_init(uint16_t param) {
     {0x18DAB0F1, 1, 8, .check_relay = false},
   };
 
+  // Bosch radarless
   static const CanMsg HONDA_RADARLESS_TX_MSGS[] = {
     {0xE4, 0, 5, .check_relay = true},
     {0x296, 2, 4, .check_relay = false},
@@ -439,6 +416,7 @@ static safety_config honda_bosch_init(uint16_t param) {
     {0x6CD5557, 0, 8, .check_relay = true},
   };
 
+  // Bosch radarless w/ gas and brakes
   static const CanMsg HONDA_RADARLESS_LONG_TX_MSGS[] = {
     {0xE4, 0, 5, .check_relay = true},
     {0x33D, 0, 8, .check_relay = true},
@@ -512,7 +490,6 @@ static safety_config honda_bosch_init(uint16_t param) {
   };
 
   safety_setup.honda_hw = HONDA_BOSCH;
-  safety.honda_brake_switch_prev = false;
   safety.honda_op_buttons_fresh = 0;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
