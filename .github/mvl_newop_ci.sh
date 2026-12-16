@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Sourced from setup.sh on GitHub Actions only (mvl-boston/opendbc + openpilot@newop).
+# Paired mvl-boston/openpilot ref for GitHub Actions (sourced from setup.sh).
+PARENT_MVL_BRANCH=newop
+
 set -euo pipefail
 [ -n "${MVL_NEWOP_CI_DONE:-}" ] && return 0
 export MVL_NEWOP_CI_DONE=1
