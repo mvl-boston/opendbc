@@ -481,6 +481,8 @@ FW_QUERY_CONFIG = FwQueryConfig(
     Ecu.vsa: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_CIVIC, CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_E,
               CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
+    # fwdRadar UDS often missing on bus 0-only setups (e.g. TW/SG Odyssey)
+    Ecu.fwdRadar: [CAR.HONDA_ODYSSEY_TWN],
   },
   extra_ecus=[
     (Ecu.combinationMeter, 0x18da60f1, None),
