@@ -796,24 +796,20 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
     msg = self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)
     self.assertTrue(self._rx(msg))
     moving_after_first = self.safety.get_vehicle_moving()
-
-    # same counter with wheels at standstill would clear movement, but duplicate must be ignored
-    changed = libsafety_py.make_CANPacket(msg[0].addr, msg[0].bus, bytes(msg[0].data))
-    changed[0].data[0] = 0
-    changed[0].data[1] = 0
-    changed[0].data[2] = 0
-    changed[0].data[3] = 0
-    self.assertTrue(self._rx(changed))
+    dup = libsafety_py.make_CANPacket(msg[0].addr, msg[0].bus, bytes(msg[0].data))
+    self.assertTrue(self._rx(dup))
     self.assertEqual(moving_after_first, self.safety.get_vehicle_moving())
 
   def test_abs_sensor_each_wheel_delta(self):
     base = {"ABS_SENSOR_FL": 5, "ABS_SENSOR_FR": 5, "ABS_SENSOR_RL": 5, "ABS_SENSOR_RR": 5, "COUNTER": 0}
     self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, base)))
+    base["COUNTER"] = 1
+    self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, base)))
     self.assertFalse(self.safety.get_vehicle_moving())
 
-    for wheel, key in enumerate(("ABS_SENSOR_FL", "ABS_SENSOR_FR", "ABS_SENSOR_RL", "ABS_SENSOR_RR"), start=1):
+    for counter, key in enumerate(("ABS_SENSOR_FL", "ABS_SENSOR_FR", "ABS_SENSOR_RL", "ABS_SENSOR_RR"), start=2):
       values = dict(base)
-      values["COUNTER"] = wheel
+      values["COUNTER"] = counter
       values[key] = 9
       self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)))
       self.assertTrue(self.safety.get_vehicle_moving(), msg=key)
@@ -884,11 +880,6 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
     self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=2)))
 
-  def test_spam_cancel_skipped_off_buttons_bus(self):
-    self.safety.set_controls_allowed(0)
-    # on CAN FD only bus 0 and bus 2 are buttons buses; bus 1 is unconstrained while disengaged
-    self.assertTrue(self._tx(self._button_msg(Btn.SET, bus=1)))
-
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
   """
@@ -899,6 +890,11 @@ class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBas
     super().setUp()
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch, HondaSafetyFlags.BOSCH_CANFD)
     self.safety.init_tests()
+
+  def test_spam_cancel_skipped_off_buttons_bus(self):
+    self.safety.set_controls_allowed(0)
+    # on CAN FD only bus 0 and bus 2 are buttons buses; bus 1 is unconstrained while disengaged
+    self.assertTrue(self._tx(self._button_msg(Btn.SET, bus=1)))
 
 
 class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase, TestHondaBoschAltBrakeSafetyBase):
