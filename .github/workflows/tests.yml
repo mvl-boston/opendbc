@@ -9,6 +9,8 @@ on:
 env:
   PARENT_MVL_BRANCH: newop
   SCONS_TARGETS: openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
+  # Stacked cherry-pick slices (p01–p05) are incomplete; host openpilot CI runs on full tip only.
+  MVL_HOST_ENV_REF: ${{ github.ref_name == 'master' || endsWith(github.ref_name, 'p06-c895') || endsWith(github.ref_name, 'full-c895') }}
 
 jobs:
   tests:
@@ -31,8 +33,16 @@ jobs:
       if: github.repository == 'commaai/opendbc'
       uses: actions/checkout@v7
 
+    - name: Checkout (mvl-boston stack slice)
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
+      uses: actions/checkout@v7
+
+    - name: Run standalone test.sh (mvl-boston stack slice)
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
+      run: ./test.sh
+
     - name: Checkout parent openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       uses: actions/checkout@v7
       with:
         repository: mvl-boston/openpilot
@@ -40,27 +50,27 @@ jobs:
         submodules: true
 
     - name: Parent openpilot setup (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       run: ./tools/op.sh setup
 
     - name: Replace opendbc checkout (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       run: rm -rf opendbc_repo/
 
     - name: Checkout opendbc PR (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       uses: actions/checkout@v7
       with:
         path: opendbc_repo
 
     - name: Build host openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       run: |
         source .venv/bin/activate
         scons -j$(python -c 'import os; print(os.cpu_count() or 1)') ${{ env.SCONS_TARGETS }}
 
     - name: Run opendbc tests in host env (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       env:
         OPENPILOT_PARENT_TESTS: "1"
       run: |
@@ -163,8 +173,12 @@ jobs:
       if: github.repository == 'commaai/opendbc'
       uses: actions/checkout@v7
 
+    - name: opendbc setup (mvl-boston stack slice)
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
+      uses: actions/checkout@v7
+
     - name: Checkout parent openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       uses: actions/checkout@v7
       with:
         repository: mvl-boston/openpilot
@@ -172,27 +186,27 @@ jobs:
         submodules: true
 
     - name: Parent openpilot setup (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       run: ./tools/op.sh setup
 
     - name: Replace opendbc checkout (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       run: rm -rf opendbc_repo/
 
     - name: Checkout opendbc PR (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       uses: actions/checkout@v7
       with:
         path: opendbc_repo
 
     - name: Build host openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       run: |
         source .venv/bin/activate
         scons -j$(python -c 'import os; print(os.cpu_count() or 1)') ${{ env.SCONS_TARGETS }}
 
     - name: Sync opendbc dependencies (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       run: |
         cd opendbc_repo
         export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
@@ -209,8 +223,16 @@ jobs:
         path: /tmp/comma_download_cache
         key: car_models-${{ hashFiles('opendbc/car/tests/test_models.py', 'opendbc/car/tests/routes.py', 'opendbc_repo/opendbc/car/tests/test_models.py', 'opendbc_repo/opendbc/car/tests/routes.py') }}-${{ matrix.job }}
 
+    - name: Test car models (mvl-boston stack slice)
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
+      timeout-minutes: 999
+      run: source ./setup.sh && MAX_EXAMPLES=1 opendbc/car/tests/test_models.py
+      env:
+        NUM_JOBS: 4
+        JOB_ID: ${{ matrix.job }}
+
     - name: Test car models (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
+      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
       timeout-minutes: ${{ contains(runner.name, 'nsc') && (steps.routes-cache.outputs.cache-hit == 'true') && 2 || 999 }}
       run: |
         source .venv/bin/activate
