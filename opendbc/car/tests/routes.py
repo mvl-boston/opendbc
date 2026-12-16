@@ -25,21 +25,21 @@ non_tested_cars = [
   GM.CADILLAC_ATS,
   GM.HOLDEN_ASTRA,
   GM.CHEVROLET_MALIBU,
-  HONDA.HONDA_ACCORD_9G,
-  HONDA.ACURA_TLX_1G,
   HYUNDAI.GENESIS_G90,
-  HONDA.HONDA_CLARITY, # TODO: get route once testing is done
   VOLKSWAGEN.VOLKSWAGEN_CRAFTER_MK2,  # need a route from an ACC-equipped Crafter
   SUBARU.SUBARU_FORESTER_HYBRID,
   VOLKSWAGEN.PORSCHE_MACAN_MK1,
   HONDA.ACURA_TLX_2G,
-  HONDA.HONDA_CITY_7G,
-  HONDA.ACURA_RDX_3G_MMR,
   HONDA.ACURA_INTEGRA,
-  HONDA.HONDA_PILOT_4G_MMR,
-  HONDA.HONDA_CRV_SA,  # need new route - expired
-  HONDA.ACURA_RLX_PRE_MMR,  # requires pre-flashed steer-bus bridge panda
+  HONDA.ACURA_RDX_3G_MMR,
   HONDA.ACURA_RLX,  # awaiting testroute
+  HONDA.ACURA_RLX_PRE_MMR,  # requires pre-flashed steer-bus bridge panda
+  HONDA.ACURA_TLX_1G,
+  HONDA.HONDA_ACCORD_9G,
+  HONDA.HONDA_CITY_7G,
+  HONDA.HONDA_CLARITY, # TODO: get route once testing is done
+  HONDA.HONDA_CRV_SA,  # need new route - expired
+  HONDA.HONDA_PILOT_4G_MMR,
 
   # These had their DSUs unplugged, need new routes
   # TOYOTA.LEXUS_ES  # hybrid
@@ -123,8 +123,8 @@ routes = [
   CarTestRoute("f29e2b57a55e7ad5/2021-03-24--20-52-38", HONDA.HONDA_ACCORD),  # hybrid, 2021 with new style HUD msgs
   CarTestRoute("1ad763dd22ef1a0e/2020-02-29--18-37-03", HONDA.HONDA_CRV_5G),
   CarTestRoute("0a96f86fcfe35964/2020-02-05--07-25-51", HONDA.HONDA_ODYSSEY),
-  CarTestRoute("7817fe954aff07b8/00000001--fdaaf36c4f", HONDA.HONDA_ODYSSEY_TWN), # Taiwan
-  CarTestRoute("5bd1fcb9a66f60e1/000001d6--f1bff3e876", HONDA.HONDA_ODYSSEY_TWN), # Singapore
+  CarTestRoute("7817fe954aff07b8/00000001--fdaaf36c4f", HONDA.HONDA_ODYSSEY_TWN),  # Taiwan
+  CarTestRoute("5bd1fcb9a66f60e1/000001d6--f1bff3e876", HONDA.HONDA_ODYSSEY_TWN),  # Singapore
   CarTestRoute("d7233a428eb7d0b5/00000001--9b99b04d43", HONDA.HONDA_ODYSSEY_5G_MMR),
   CarTestRoute("d83f36766f8012a5/2020-02-05--18-42-21", HONDA.HONDA_CIVIC_BOSCH_DIESEL),
   CarTestRoute("f0890d16a07a236b/2021-05-25--17-27-22", HONDA.HONDA_INSIGHT),
