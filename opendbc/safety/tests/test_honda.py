@@ -605,6 +605,13 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
     # stock Bosch never blocks SCM_BUTTONS on the forward path (radarless / CAN FD only)
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
+  def test_steer_tx_hook_when_engaged(self):
+    self.safety.set_controls_allowed(1)
+    steer = self.packer.make_can_msg_safety("STEERING_CONTROL", 0, {"STEER_TORQUE": 300})
+    steer[0].data[0] = 0xFF
+    steer[0].data[1] = 0xFF
+    self.assertTrue(self.safety.safety_tx_hook(steer))
+
 
 class TestHondaBoschAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschAltBrakeSafetyBase):
   """
@@ -732,6 +739,11 @@ class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessS
     super().setUp()
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch, HondaSafetyFlags.RADARLESS)
     self.safety.init_tests()
+
+  def test_fwd_hook_wrong_bus_when_blocking_scm(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(1, 0x296))
 
 
 class TestHondaBoschRadarlessAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschRadarlessSafetyBase, TestHondaBoschAltBrakeSafetyBase):
@@ -884,6 +896,12 @@ class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBas
     super().setUp()
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch, HondaSafetyFlags.BOSCH_CANFD)
     self.safety.init_tests()
+
+  def test_non_buttons_bus_tx_hook_when_disengaged(self):
+    self.safety.set_controls_allowed(0)
+    resume = libsafety_py.make_CANPacket(0x296, 1, bytes(8))
+    resume[0].data[0] = Btn.SET << 5
+    self.assertTrue(self.safety.safety_tx_hook(resume))
 
 class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase, TestHondaBoschAltBrakeSafetyBase):
   """
