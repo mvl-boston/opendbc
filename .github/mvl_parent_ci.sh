@@ -17,7 +17,14 @@ rsync -a "$ws/" "$op/opendbc_repo/"
   ./tools/op.sh setup
   # shellcheck disable=SC1091
   source .venv/bin/activate
-  scons -j"$(nproc)" openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
+  if command -v nproc >/dev/null 2>&1; then
+    jobs=$(nproc)
+  elif [ "$(uname -s)" = "Darwin" ]; then
+    jobs=$(sysctl -n hw.ncpu)
+  else
+    jobs=4
+  fi
+  scons -j"$jobs" openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
 )
 export UV_PROJECT_ENVIRONMENT=$op/.venv PYTHONPATH=$op OPENPILOT_PARENT_TESTS=1
 ln -sfn "$op/.venv" "$ws/.venv"
