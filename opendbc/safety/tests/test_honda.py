@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 import numpy as np
+from collections.abc import Callable
 
 from opendbc.car.honda.values import HondaSafetyFlags
 from opendbc.safety.tests.libsafety import libsafety_py
@@ -29,6 +30,8 @@ class Btn:
 
 
 class HondaButtonEnableBase(common.CarSafetyTest):
+  _acc_state_msg: Callable[..., libsafety_py.CANPacket]
+  _button_msg: Callable[..., libsafety_py.CANPacket]
 
   # override these inherited tests since we're using button enable
   def test_disable_control_allowed_from_cruise(self):
@@ -135,6 +138,8 @@ class HondaButtonEnableBase(common.CarSafetyTest):
 
 
 class HondaPcmEnableBase(common.CarSafetyTest):
+  _acc_state_msg: Callable[..., libsafety_py.CANPacket]
+  _button_msg: Callable[..., libsafety_py.CANPacket]
 
   def test_buttons(self):
     """
@@ -163,9 +168,9 @@ class HondaPcmEnableBase(common.CarSafetyTest):
 
 class HondaBase(common.CarSafetyTest):
   MAX_BRAKE = 255
-  PT_BUS: int | None = None  # must be set when inherited
-  STEER_BUS: int | None = None  # must be set when inherited
-  BUTTONS_BUS: int | None = None  # must be set when inherited, tx on this bus, rx on PT_BUS
+  PT_BUS: int  # must be set when inherited
+  STEER_BUS: int  # must be set when inherited
+  BUTTONS_BUS: int  # must be set when inherited, tx on this bus, rx on PT_BUS
 
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x194)}  # STEERING_CONTROL
 
@@ -263,6 +268,12 @@ class HondaBase(common.CarSafetyTest):
     steer_194[0].addr = 0x194
     steer_194[0].data[0] = 1
     self.assertFalse(self._tx(steer_194))
+
+  def test_steer_control_194_allowed_zero_when_disengaged(self):
+    self.safety.set_controls_allowed(0)
+    steer_194 = self.packer.make_can_msg_safety("STEERING_CONTROL", self.STEER_BUS, {"STEER_TORQUE": 0})
+    steer_194[0].addr = 0x194
+    self.assertTrue(self._tx(steer_194))
 
 
 # ********************* Honda Nidec **********************
@@ -539,6 +550,11 @@ class TestHondaBoschSafetyBase(HondaBase):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=self.BUTTONS_BUS)))
 
+  def test_spam_cancel_skipped_off_buttons_bus(self):
+    self.safety.set_controls_allowed(0)
+    # cancel-only tx check applies on the SCM buttons bus only (not the steering bus)
+    self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=0)))
+
 class TestHondaBoschAltBrakeSafetyBase(TestHondaBoschSafetyBase):
   """
     Base Bosch safety test class with an alternate brake message
@@ -588,6 +604,11 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
     self.safety.set_controls_allowed(True)
     self.assertTrue(self._tx(supplemental))
     self.assertFalse(self._tx(bad_supplemental))
+
+  def test_buttons_fwd_not_radarless(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
 
 class TestHondaBoschAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschAltBrakeSafetyBase):
@@ -771,20 +792,32 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
 
   def test_abs_sensor_duplicate_counter(self):
     # repeated ABS_SENSOR frames with the same counter should not recompute movement
-    self._abs_tick = 4
-    counter = 1
-    values = {
-      "ABS_SENSOR_FL": 1,
-      "ABS_SENSOR_FR": 1,
-      "ABS_SENSOR_RL": 1,
-      "ABS_SENSOR_RR": 1,
-      "COUNTER": counter,
-    }
-    self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)))
-    self.assertTrue(self.safety.get_vehicle_moving())
-    values["ABS_SENSOR_FL"] = 5
-    self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)))
-    self.assertTrue(self.safety.get_vehicle_moving())
+    values = {"ABS_SENSOR_FL": 10, "ABS_SENSOR_FR": 10, "ABS_SENSOR_RL": 10, "ABS_SENSOR_RR": 10, "COUNTER": 2}
+    msg = self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)
+    self.assertTrue(self._rx(msg))
+    moving_after_first = self.safety.get_vehicle_moving()
+
+    # same counter with wheels at standstill would clear movement, but duplicate must be ignored
+    changed = libsafety_py.make_CANPacket(msg[0].addr, msg[0].bus, bytes(msg[0].data))
+    changed[0].data[0] = 0
+    changed[0].data[1] = 0
+    changed[0].data[2] = 0
+    changed[0].data[3] = 0
+    self.assertTrue(self._rx(changed))
+    self.assertEqual(moving_after_first, self.safety.get_vehicle_moving())
+
+  def test_abs_sensor_each_wheel_delta(self):
+    base = {"ABS_SENSOR_FL": 5, "ABS_SENSOR_FR": 5, "ABS_SENSOR_RL": 5, "ABS_SENSOR_RR": 5, "COUNTER": 0}
+    self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, base)))
+    self.assertFalse(self.safety.get_vehicle_moving())
+
+    for wheel, key in enumerate(("ABS_SENSOR_FL", "ABS_SENSOR_FR", "ABS_SENSOR_RL", "ABS_SENSOR_RR"), start=1):
+      values = dict(base)
+      values["COUNTER"] = wheel
+      values[key] = 9
+      self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)))
+      self.assertTrue(self.safety.get_vehicle_moving(), msg=key)
+      base[key] = 9
 
   # ABS_SENSOR wheel bytes change on 4-count steps; ensure past standstill updates wheel bytes.
   def _speed_msg(self, speed):
@@ -850,6 +883,11 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
     self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=2)))
+
+  def test_spam_cancel_skipped_off_buttons_bus(self):
+    self.safety.set_controls_allowed(0)
+    # on CAN FD only bus 0 and bus 2 are buttons buses; bus 1 is unconstrained while disengaged
+    self.assertTrue(self._tx(self._button_msg(Btn.SET, bus=1)))
 
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
