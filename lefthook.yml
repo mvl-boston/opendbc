@@ -10,9 +10,7 @@ output:
   - skips          # Print "skip" (i.e. no files matched)
 
 test:
-  parallel: false
-  env:
-    CAPNP_INCLUDE: ${CAPNP_INCLUDE}
+  parallel: true
   commands:
     # *** static analysis
     ruff:

@@ -11,6 +11,8 @@ env:
   SCONS_TARGETS: openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
   # Stacked cherry-pick slices (p01–p05) are incomplete; host openpilot CI runs on full tip only.
   MVL_HOST_ENV_REF: ${{ github.ref_name == 'master' || endsWith(github.ref_name, 'p06-c895') || endsWith(github.ref_name, 'full-c895') }}
+  # mvl-boston: pin Linux runners to ubuntu-24.04 (image 20261129.29.1 on 2026-12-16). Avoid ubuntu-latest (26.04+).
+  MVL_UBUNTU_RUNNER: ubuntu-24.04
 
 jobs:
   tests:
@@ -20,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-24.04' }}
+          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
             name: Linux
           - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
             name: macOS
@@ -88,7 +90,7 @@ jobs:
 
   safety_tests:
     name: safety
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
     steps:
     - uses: commaai/timeout@v1
       with:
@@ -105,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
+          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
             name: Linux
           - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
             name: macOS
@@ -118,7 +120,7 @@ jobs:
 
   car_diff:
     name: car diff
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
     env:
       GIT_REF: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before || format('origin/{0}', github.event.repository.default_branch) }}
     steps:
@@ -160,7 +162,7 @@ jobs:
 
   test_models:
     name: test models
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
     strategy:
       fail-fast: false
       matrix:
