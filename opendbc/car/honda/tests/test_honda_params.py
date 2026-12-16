@@ -32,7 +32,10 @@ class TestHondaParamsInOpenpilot(unittest.TestCase):
       self.skipTest("openpilot not on PYTHONPATH")
 
     used = collect_honda_param_keys_used()
-    registered = set(Params().all_keys())
+    registered = {
+      k.decode() if isinstance(k, bytes) else k
+      for k in Params().all_keys()
+    }
     missing = sorted(used - registered)
     if missing and not any(k.startswith("Honda") and k.endswith("Params") for k in registered):
       self.skipTest(
