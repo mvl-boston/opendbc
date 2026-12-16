@@ -743,7 +743,11 @@ class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessS
   def test_fwd_hook_wrong_bus_when_blocking_scm(self):
     self.safety.set_controls_allowed(True)
     self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
-    self.assertEqual(2, self.safety.safety_fwd_hook(1, 0x296))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+    # honda_bosch_fwd_hook only blocks SCM on bus 0; bus 1 has no forward route (-1)
+    self.assertEqual(-1, self.safety.safety_fwd_hook(1, 0x296))
+    # same engaged/fresh state, but non-SCM addr is not blocked by honda_bosch_fwd_hook
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x33D))
 
 
 class TestHondaBoschRadarlessAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschRadarlessSafetyBase, TestHondaBoschAltBrakeSafetyBase):
