@@ -694,9 +694,11 @@ class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
     self.safety.set_controls_allowed(True)
     self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
 
-    # freshness decays after 10 stock button frames without an OP tx
-    for _ in range(10):
+    # freshness decays after 10 stock button frames without an OP tx (still block while fresh==1)
+    for _ in range(9):
       self._rx(self._button_msg(Btn.NONE, main_on=True))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+    self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
 class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessSafetyBase):
@@ -835,8 +837,10 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
     self.safety.set_controls_allowed(True)
-    for _ in range(10):
+    for _ in range(9):
       self._rx(self._button_msg(Btn.NONE, main_on=True))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+    self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
   def test_radar_diag_response_fwd(self):

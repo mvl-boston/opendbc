@@ -101,7 +101,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
+          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-24.04' }}
             name: Linux
           - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
             name: macOS
@@ -157,7 +157,7 @@ jobs:
 
   test_models:
     name: test models
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
@@ -195,18 +195,18 @@ jobs:
       if: github.repository == 'mvl-boston/opendbc'
       run: bash opendbc_repo/.github/install_opendbc_cereal.sh
 
+    - name: Build host openpilot (mvl-boston)
+      if: github.repository == 'mvl-boston/opendbc'
+      run: |
+        source .venv/bin/activate
+        scons -j$(python -c 'import os; print(os.cpu_count() or 1)') ${{ env.SCONS_TARGETS }}
+
     - name: Sync opendbc dependencies (mvl-boston)
       if: github.repository == 'mvl-boston/opendbc'
       run: |
         cd opendbc_repo
         export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
         uv sync --all-extras --inexact
-
-    - name: Build host openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
-      run: |
-        source .venv/bin/activate
-        scons -j$(python -c 'import os; print(os.cpu_count() or 1)') ${{ env.SCONS_TARGETS }}
 
     - name: opendbc setup (commaai)
       if: github.repository == 'commaai/opendbc'
@@ -217,7 +217,7 @@ jobs:
       uses: actions/cache@v6
       with:
         path: /tmp/comma_download_cache
-        key: car_models-${{ hashFiles(github.repository == 'commaai/opendbc' && 'opendbc/car/tests/test_models.py' || 'opendbc_repo/opendbc/car/tests/test_models.py', github.repository == 'commaai/opendbc' && 'opendbc/car/tests/routes.py' || 'opendbc_repo/opendbc/car/tests/routes.py') }}-${{ matrix.job }}
+        key: car_models-${{ hashFiles('opendbc/car/tests/test_models.py', 'opendbc/car/tests/routes.py', 'opendbc_repo/opendbc/car/tests/test_models.py', 'opendbc_repo/opendbc/car/tests/routes.py') }}-${{ matrix.job }}
 
     - name: Test car models (mvl-boston)
       if: github.repository == 'mvl-boston/opendbc'
