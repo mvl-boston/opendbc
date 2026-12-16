@@ -9,70 +9,49 @@ on:
 env:
   PARENT_MVL_BRANCH: newop
   SCONS_TARGETS: openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
-  # Stacked cherry-pick slices (p01–p05) are incomplete; host openpilot CI runs on full tip only.
-  MVL_HOST_ENV_REF: ${{ github.ref_name == 'master' || endsWith(github.ref_name, 'p06-c895') || endsWith(github.ref_name, 'full-c895') }}
-  # mvl-boston: pin Linux runners to ubuntu-24.04 (image 20261129.29.1 on 2026-12-16). Avoid ubuntu-latest (26.04+).
+  # Host openpilot CI on full tip only; stack slices p01–p05 run standalone ./test.sh.
+  MVL_HOST_ENV: ${{ github.ref_name == 'master' || endsWith(github.ref_name, 'p06-c895') || endsWith(github.ref_name, 'full-c895') }}
+  # Pin Linux runners to ubuntu-24.04 (image 20261129.29.1 on 2026-12-16). Avoid ubuntu-latest (26.04+).
   MVL_UBUNTU_RUNNER: ubuntu-24.04
 
 jobs:
   tests:
+    if: ${{ env.MVL_HOST_ENV != 'true' }}
     name: ./test.sh (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
+          - os: ${{ env.MVL_UBUNTU_RUNNER }}
             name: Linux
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
+          - os: macos-latest
+            name: macOS
+    steps:
+    - uses: actions/checkout@v7
+    - uses: commaai/timeout@v1
+      with:
+        timeout: '999'
+    - run: ./test.sh
+
+  tests_host:
+    if: ${{ env.MVL_HOST_ENV == 'true' }}
+    name: ./test.sh (newop host, ${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ${{ env.MVL_UBUNTU_RUNNER }}
+            name: Linux
+          - os: macos-latest
             name: macOS
     steps:
     - uses: commaai/timeout@v1
       with:
-        timeout: ${{ github.repository == 'commaai/opendbc' && '90' || '999' }}
-
-    - name: Checkout (commaai standalone)
-      if: github.repository == 'commaai/opendbc'
-      uses: actions/checkout@v7
-
-    - name: Checkout (mvl-boston stack slice)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
-      uses: actions/checkout@v7
-
-    - name: Run standalone test.sh (mvl-boston stack slice)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
-      run: ./test.sh
-
-    - name: Checkout parent openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: mvl-boston/openpilot
-        ref: ${{ env.PARENT_MVL_BRANCH }}
-        submodules: true
-
-    - name: Parent openpilot setup (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      run: ./tools/op.sh setup
-
-    - name: Replace opendbc checkout (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      run: rm -rf opendbc_repo/
-
-    - name: Checkout opendbc PR (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      uses: actions/checkout@v7
-      with:
-        path: opendbc_repo
-
-    - name: Build host openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      run: |
-        source .venv/bin/activate
-        scons -j$(python -c 'import os; print(os.cpu_count() or 1)') ${{ env.SCONS_TARGETS }}
-
-    - name: Run opendbc tests in host env (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
+        timeout: '999'
+    - uses: ./.github/actions/mvl-newop-host
+    - name: Run opendbc tests in host env
       env:
         OPENPILOT_PARENT_TESTS: "1"
       run: |
@@ -84,17 +63,13 @@ jobs:
         uv lock --check
         lefthook run test
 
-    - name: Run standalone test.sh (commaai)
-      if: github.repository == 'commaai/opendbc'
-      run: ./test.sh
-
   safety_tests:
     name: safety
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
+    runs-on: ${{ env.MVL_UBUNTU_RUNNER }}
     steps:
     - uses: commaai/timeout@v1
       with:
-        timeout: ${{ github.repository == 'commaai/opendbc' && '60' || '999' }}
+        timeout: '999'
     - uses: actions/checkout@v7
     - name: Run safety tests
       run: ./opendbc/safety/tests/test.sh
@@ -107,9 +82,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
+          - os: ${{ env.MVL_UBUNTU_RUNNER }}
             name: Linux
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
+          - os: macos-latest
             name: macOS
     steps:
       - uses: actions/checkout@v7
@@ -120,7 +95,7 @@ jobs:
 
   car_diff:
     name: car diff
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
+    runs-on: ${{ env.MVL_UBUNTU_RUNNER }}
     env:
       GIT_REF: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before || format('origin/{0}', github.event.repository.default_branch) }}
     steps:
@@ -136,33 +111,11 @@ jobs:
       with:
         name: car_diff_${{ github.event.number }}
         path: diff.txt
-    - name: Update refs
-      if: github.repository == 'commaai/opendbc' && github.ref == 'refs/heads/master'
-      run: source setup.sh && python opendbc/car/tests/car_diff.py --update-refs
-    - name: Checkout ci-artifacts
-      if: github.repository == 'commaai/opendbc' && github.ref == 'refs/heads/master'
-      uses: actions/checkout@v7
-      with:
-        repository: commaai/ci-artifacts
-        ssh-key: ${{ secrets.CI_ARTIFACTS_DEPLOY_KEY }}
-        path: ${{ github.workspace }}/ci-artifacts
-    - name: Push refs
-      if: github.repository == 'commaai/opendbc' && github.ref == 'refs/heads/master'
-      working-directory: ${{ github.workspace }}/ci-artifacts
-      run: |
-        ls ${{ github.workspace }}/car_diff/*.zst 2>/dev/null || exit 0
-        git config user.name "GitHub Actions Bot"
-        git config user.email "<>"
-        git fetch origin car_diff || true
-        git checkout car_diff 2>/dev/null || git checkout --orphan car_diff
-        cp ${{ github.workspace }}/car_diff/*.zst .
-        git add *.zst
-        git commit -m "car_diff refs for ${{ github.sha }}" || echo "No changes to commit"
-        git push origin car_diff
 
   test_models:
+    if: ${{ env.MVL_HOST_ENV != 'true' }}
     name: test models
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || env.MVL_UBUNTU_RUNNER }}
+    runs-on: ${{ env.MVL_UBUNTU_RUNNER }}
     strategy:
       fail-fast: false
       matrix:
@@ -170,84 +123,51 @@ jobs:
     env:
       CI: 1
     steps:
-    - name: Checkout (commaai standalone)
-      if: github.repository == 'commaai/opendbc'
-      uses: actions/checkout@v7
-
-    - name: opendbc setup (mvl-boston stack slice)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
-      uses: actions/checkout@v7
-
-    - name: Checkout parent openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: mvl-boston/openpilot
-        ref: ${{ env.PARENT_MVL_BRANCH }}
-        submodules: true
-
-    - name: Parent openpilot setup (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      run: ./tools/op.sh setup
-
-    - name: Replace opendbc checkout (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      run: rm -rf opendbc_repo/
-
-    - name: Checkout opendbc PR (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      uses: actions/checkout@v7
-      with:
-        path: opendbc_repo
-
-    - name: Build host openpilot (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      run: |
-        source .venv/bin/activate
-        scons -j$(python -c 'import os; print(os.cpu_count() or 1)') ${{ env.SCONS_TARGETS }}
-
-    - name: Sync opendbc dependencies (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      run: |
-        cd opendbc_repo
-        export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
-        uv sync --all-extras --inexact
-
-    - name: opendbc setup (commaai)
-      if: github.repository == 'commaai/opendbc'
-      run: ./setup.sh
-
+    - uses: actions/checkout@v7
+    - run: ./setup.sh
     - name: Cache test routes
       id: routes-cache
       uses: actions/cache@v6
       with:
         path: /tmp/comma_download_cache
         key: car_models-${{ hashFiles('opendbc/car/tests/test_models.py', 'opendbc/car/tests/routes.py') }}-${{ matrix.job }}
-
-    - name: Test car models (mvl-boston stack slice)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF != 'true'
+    - name: Test car models
       timeout-minutes: 999
-      run: source ./setup.sh && MAX_EXAMPLES=1 opendbc/car/tests/test_models.py
+      run: source .venv/bin/activate && MAX_EXAMPLES=1 opendbc/car/tests/test_models.py
       env:
         NUM_JOBS: 4
         JOB_ID: ${{ matrix.job }}
 
-    - name: Test car models (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc' && env.MVL_HOST_ENV_REF == 'true'
-      timeout-minutes: ${{ contains(runner.name, 'nsc') && (steps.routes-cache.outputs.cache-hit == 'true') && 2 || 999 }}
+  test_models_host:
+    if: ${{ env.MVL_HOST_ENV == 'true' }}
+    name: test models (newop host)
+    runs-on: ${{ env.MVL_UBUNTU_RUNNER }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [0, 1, 2, 3]
+    env:
+      CI: 1
+    steps:
+    - uses: ./.github/actions/mvl-newop-host
+    - name: Sync opendbc dependencies
+      run: |
+        cd opendbc_repo
+        export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
+        uv sync --all-extras --inexact
+    - name: Cache test routes
+      id: routes-cache
+      uses: actions/cache@v6
+      with:
+        path: /tmp/comma_download_cache
+        key: car_models-${{ hashFiles('opendbc/car/tests/test_models.py', 'opendbc/car/tests/routes.py') }}-${{ matrix.job }}
+    - name: Test car models
+      timeout-minutes: 999
       run: |
         source .venv/bin/activate
         cd opendbc_repo
         export PYTHONPATH="$GITHUB_WORKSPACE"
         MAX_EXAMPLES=1 python opendbc/car/tests/test_models.py
-      env:
-        NUM_JOBS: 4
-        JOB_ID: ${{ matrix.job }}
-
-    - name: Test car models (commaai)
-      if: github.repository == 'commaai/opendbc'
-      timeout-minutes: ${{ contains(runner.name, 'nsc') && (steps.routes-cache.outputs.cache-hit == 'true') && 2 || 8 }}
-      run: source .venv/bin/activate && MAX_EXAMPLES=1 opendbc/car/tests/test_models.py
       env:
         NUM_JOBS: 4
         JOB_ID: ${{ matrix.job }}

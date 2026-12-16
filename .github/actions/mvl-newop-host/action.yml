@@ -1,0 +1,30 @@
+name: mvl newop host env
+description: Check out mvl-boston/openpilot and replace opendbc_repo with this PR.
+runs:
+  using: composite
+  steps:
+    - name: Checkout parent openpilot
+      uses: actions/checkout@v7
+      with:
+        repository: mvl-boston/openpilot
+        ref: ${{ env.PARENT_MVL_BRANCH }}
+        submodules: true
+
+    - name: Parent openpilot setup
+      shell: bash
+      run: ./tools/op.sh setup
+
+    - name: Replace opendbc checkout
+      shell: bash
+      run: rm -rf opendbc_repo/
+
+    - name: Checkout opendbc PR
+      uses: actions/checkout@v7
+      with:
+        path: opendbc_repo
+
+    - name: Build host openpilot
+      shell: bash
+      run: |
+        source .venv/bin/activate
+        scons -j$(python -c 'import os; print(os.cpu_count() or 1)') ${{ env.SCONS_TARGETS }}
