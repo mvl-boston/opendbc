@@ -7,10 +7,11 @@ set -euo pipefail
 export MVL_PARENT_CI_DONE=1
 
 ws=$GITHUB_WORKSPACE
-op=$ws/openpilot_parent
+op="${RUNNER_TEMP:-/tmp}/mvl_openpilot_parent"
+rm -rf "$op"
 git clone -b "$PARENT_MVL_BRANCH" --recurse-submodules https://github.com/mvl-boston/openpilot.git "$op"
 rm -rf "$op/opendbc_repo" && mkdir -p "$op/opendbc_repo"
-rsync -a --exclude openpilot_parent/ "$ws/" "$op/opendbc_repo/"
+rsync -a "$ws/" "$op/opendbc_repo/"
 (
   cd "$op"
   ./tools/op.sh setup
