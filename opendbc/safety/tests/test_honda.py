@@ -599,6 +599,10 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
     }
     return self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)
 
+  def test_vehicle_moving(self):
+    # HondaBase tests XMISSION_SPEED byte edge cases; Integra uses ABS_SENSOR instead.
+    super(HondaBase, self).test_vehicle_moving()
+
 
 class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
   """Base class for CANFD Honda Bosch"""
