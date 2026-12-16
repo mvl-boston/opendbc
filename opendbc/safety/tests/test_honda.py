@@ -719,6 +719,12 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
                                  HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.NO_ENGINE_DATA_MSG)
     self.safety.init_tests()
 
+  def _vehicle_moving_msg(self, speed: float):
+    # ABS_SENSOR wheel bytes only change on 4-count steps; STANDSTILL_THRESHOLD+1 is 1.0.
+    if speed > self.STANDSTILL_THRESHOLD:
+      speed = max(speed, 4.0)
+    return self._speed_msg(speed)
+
   # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
   def _speed_msg(self, speed):
     self._abs_tick = getattr(self, '_abs_tick', 0) + speed
