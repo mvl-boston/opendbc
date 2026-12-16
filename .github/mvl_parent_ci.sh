@@ -12,8 +12,19 @@ rm -rf "$op"
 git clone -b "$PARENT_MVL_BRANCH" --recurse-submodules https://github.com/mvl-boston/openpilot.git "$op"
 rm -rf "$op/opendbc_repo" && mkdir -p "$op/opendbc_repo"
 rsync -a "$workspace/" "$op/opendbc_repo/"
+
+# GHA ubuntu images often ship a Microsoft apt source that 403s and breaks apt-get update.
+mvl_ci_prepare_apt() {
+  [ "$(uname -s)" = Linux ] || return 0
+  command -v sudo >/dev/null 2>&1 || return 0
+  sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+    /etc/apt/sources.list.d/microsoft.list \
+    /etc/apt/sources.list.d/packages-microsoft-prod.list 2>/dev/null || true
+}
+
 (
   cd "$op"
+  mvl_ci_prepare_apt
   ./tools/op.sh setup
   # shellcheck disable=SC1091
   source .venv/bin/activate
