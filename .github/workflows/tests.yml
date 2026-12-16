@@ -8,7 +8,6 @@ on:
 
 env:
   PARENT_MVL_BRANCH: newop
-  CEREAL_DIR: openpilot/cereal
   SCONS_TARGETS: openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
 
 jobs:
@@ -54,10 +53,6 @@ jobs:
       with:
         path: opendbc_repo
 
-    - name: Install opendbc car schema into cereal (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
-      run: bash opendbc_repo/.github/install_opendbc_cereal.sh
-
     - name: Build host openpilot (mvl-boston)
       if: github.repository == 'mvl-boston/opendbc'
       run: |
@@ -71,7 +66,6 @@ jobs:
       run: |
         cd opendbc_repo
         export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
-        export CAPNP_INCLUDE="$GITHUB_WORKSPACE/${{ env.CEREAL_DIR }}"
         export PYTHONPATH="$GITHUB_WORKSPACE"
         uv sync --all-extras --inexact
         source "$UV_PROJECT_ENVIRONMENT/bin/activate"
@@ -191,10 +185,6 @@ jobs:
       with:
         path: opendbc_repo
 
-    - name: Install opendbc car schema into cereal (mvl-boston)
-      if: github.repository == 'mvl-boston/opendbc'
-      run: bash opendbc_repo/.github/install_opendbc_cereal.sh
-
     - name: Build host openpilot (mvl-boston)
       if: github.repository == 'mvl-boston/opendbc'
       run: |
@@ -225,8 +215,7 @@ jobs:
       run: |
         source .venv/bin/activate
         cd opendbc_repo
-        export PYTHONPATH="$PWD"
-        export CAPNP_INCLUDE="$GITHUB_WORKSPACE/${{ env.CEREAL_DIR }}"
+        export PYTHONPATH="$GITHUB_WORKSPACE"
         MAX_EXAMPLES=1 python opendbc/car/tests/test_models.py
       env:
         NUM_JOBS: 4
