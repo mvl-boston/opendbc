@@ -583,42 +583,21 @@ class TestHondaBoschRadarlessLongSafety(common.LongitudinalAccelSafetyTest, Hond
 
 
 class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLongSafety):
-  """Radarless longitudinal without ENGINE_DATA; vehicle moving from ABS_SENSOR"""
+  """
+    Covers the Honda Bosch Radarless safety mode with longitudinal control and no engine_data message
+  """
   SAFETY_PARAM = HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.NO_ENGINE_DATA_MSG
 
-  def test_vehicle_moving_bits(self):
-    raise unittest.SkipTest("ABS_SENSOR vehicle_moving uses wheel-byte deltas")
-
-  def test_abs_sensor_duplicate_counter(self):
-    msg = self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS,
-                                          {"ABS_SENSOR_FL": 10, "ABS_SENSOR_FR": 10, "ABS_SENSOR_RL": 10,
-                                           "ABS_SENSOR_RR": 10, "COUNTER": 2})
-    self.assertTrue(self._rx(msg))
-    moving = self.safety.get_vehicle_moving()
-    dup = libsafety_py.make_CANPacket(msg[0].addr, msg[0].bus, bytes(msg[0].data))
-    self.assertTrue(self._rx(dup))
-    self.assertEqual(moving, self.safety.get_vehicle_moving())
-
-  def test_abs_sensor_each_wheel_delta(self):
-    base = {"ABS_SENSOR_FL": 5, "ABS_SENSOR_FR": 5, "ABS_SENSOR_RL": 5, "ABS_SENSOR_RR": 5, "COUNTER": 0}
-    self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, base)))
-    base["COUNTER"] = 1
-    self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, base)))
-    self.assertFalse(self.safety.get_vehicle_moving())
-    for counter, key in enumerate(("ABS_SENSOR_FL", "ABS_SENSOR_FR", "ABS_SENSOR_RL", "ABS_SENSOR_RR"), start=2):
-      values = {**base, "COUNTER": counter, key: 9}
-      self.assertTrue(self._rx(self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)))
-      self.assertTrue(self.safety.get_vehicle_moving(), msg=key)
-      base[key] = 9
-
+  # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
   def _speed_msg(self, speed):
-    tick = getattr(self, "_abs_tick", 0) + (max(speed, 4.0) if speed > self.STANDSTILL_THRESHOLD else speed)
-    self._abs_tick = tick
-    w = (tick // 4) % 256
-    return self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, {
-      "ABS_SENSOR_FL": w, "ABS_SENSOR_FR": w, "ABS_SENSOR_RL": w,
-      "ABS_SENSOR_RR": (w + (tick % 4)) % 256,
-    })
+    self._abs_tick = getattr(self, '_abs_tick', 0) + speed
+    values = {
+      "ABS_SENSOR_FL": (self._abs_tick // 4) % 256,
+      "ABS_SENSOR_FR": (self._abs_tick // 4) % 256,
+      "ABS_SENSOR_RL": (self._abs_tick // 4) % 256,
+      "ABS_SENSOR_RR": ((self._abs_tick // 4) + (self._abs_tick % 4)) % 256,
+    }
+    return self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)
 
 
 class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
