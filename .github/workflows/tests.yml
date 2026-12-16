@@ -6,13 +6,6 @@ on:
       - master
   pull_request:
 
-env:
-  PARENT_MVL_BRANCH: newop
-  SCONS_TARGETS: openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ msgq_repo/ opendbc_repo
-  # Full cherry-pick tip uses paired openpilot below; stack slices p01–p05 use upstream standalone steps only.
-  MVL_HOST_CI: ${{ github.ref_name == 'master' || endsWith(github.ref_name, 'p06-c895') || endsWith(github.ref_name, 'full-c895') }}
-  # Pin fork Linux runners to ubuntu-24.04 (image 20261129.29.1, 2026-12-16); ubuntu-latest is 26.04+.
-
 jobs:
   tests:
     name: ./test.sh (${{ matrix.name }})
@@ -27,36 +20,10 @@ jobs:
             name: macOS
     steps:
     - uses: actions/checkout@v7
-      if: ${{ env.MVL_HOST_CI != 'true' }}
-    - uses: actions/checkout@v7
-      if: ${{ env.MVL_HOST_CI == 'true' }}
-      with:
-        repository: mvl-boston/openpilot
-        ref: ${{ env.PARENT_MVL_BRANCH }}
-        submodules: true
     - uses: commaai/timeout@v1
       with:
         timeout: ${{ github.repository == 'commaai/opendbc' && '90' || '999' }}
-    - if: ${{ env.MVL_HOST_CI == 'true' }}
-      run: rm -rf opendbc_repo/
-    - uses: actions/checkout@v7
-      if: ${{ env.MVL_HOST_CI == 'true' }}
-      with:
-        path: opendbc_repo
-    - if: ${{ env.MVL_HOST_CI == 'true' }}
-      run: ./.github/ci_newop_host_prepare.sh
-    - if: ${{ env.MVL_HOST_CI != 'true' }}
-      run: ./test.sh
-    - if: ${{ env.MVL_HOST_CI == 'true' }}
-      env:
-        OPENPILOT_PARENT_TESTS: "1"
-      working-directory: opendbc_repo
-      run: |
-        export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
-        export PYTHONPATH="$GITHUB_WORKSPACE"
-        source "$UV_PROJECT_ENVIRONMENT/bin/activate"
-        uv lock --check
-        lefthook run test
+    - run: ./test.sh
 
   safety_tests:
     name: safety
@@ -141,23 +108,7 @@ jobs:
       CI: 1
     steps:
     - uses: actions/checkout@v7
-      if: ${{ env.MVL_HOST_CI != 'true' }}
-    - uses: actions/checkout@v7
-      if: ${{ env.MVL_HOST_CI == 'true' }}
-      with:
-        repository: mvl-boston/openpilot
-        ref: ${{ env.PARENT_MVL_BRANCH }}
-        submodules: true
-    - if: ${{ env.MVL_HOST_CI == 'true' }}
-      run: rm -rf opendbc_repo/
-    - uses: actions/checkout@v7
-      if: ${{ env.MVL_HOST_CI == 'true' }}
-      with:
-        path: opendbc_repo
-    - if: ${{ env.MVL_HOST_CI == 'true' }}
-      run: ./.github/ci_newop_host_prepare.sh
-    - if: ${{ env.MVL_HOST_CI != 'true' }}
-      run: ./setup.sh
+    - run: ./setup.sh
     - name: Cache test routes
       id: routes-cache
       uses: actions/cache@v6
@@ -166,15 +117,7 @@ jobs:
         key: car_models-${{ hashFiles('opendbc/car/tests/test_models.py', 'opendbc/car/tests/routes.py') }}-${{ matrix.job }}
     - name: Test car models
       timeout-minutes: ${{ contains(runner.name, 'nsc') && (steps.routes-cache.outputs.cache-hit == 'true') && 2 || 8 }}
-      run: |
-        source .venv/bin/activate
-        if [ "${{ env.MVL_HOST_CI }}" = "true" ]; then
-          cd opendbc_repo
-          export PYTHONPATH="$GITHUB_WORKSPACE"
-          MAX_EXAMPLES=1 python opendbc/car/tests/test_models.py
-        else
-          MAX_EXAMPLES=1 opendbc/car/tests/test_models.py
-        fi
+      run: source .venv/bin/activate && MAX_EXAMPLES=1 opendbc/car/tests/test_models.py
       env:
         NUM_JOBS: 4
         JOB_ID: ${{ matrix.job }}
