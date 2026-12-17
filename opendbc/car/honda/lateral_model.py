@@ -800,7 +800,8 @@ class HondaLateralModel:
     # the bound in force at the speed limit() was last called at: none until a class's verdict is in (see below)
     self.wire_dead_start = CEILING_MAX
     self.wire_bound = CEILING_MAX
-    self.wire_hist = deque([0.0] * max(int(round(WIRE_DELAY / DT_CTRL)), 1), maxlen=max(int(round(WIRE_DELAY / DT_CTRL)), 1))
+    wire_hist_len = max(int(round(WIRE_DELAY / DT_CTRL)), 1)
+    self.wire_hist = deque([0.0] * wire_hist_len, maxlen=wire_hist_len)
     self.wire_lag = 0.0             # delayed effective wire through the plant lag: the lateral accel the wire has "earned" so far
     self.clip_lag = 0.0             # what the response shape took off the delayed wire, through the same lag
     self.wire_fast = 0.0            # SHAPE_FILTER_TAU pair: the shape table's sample, and the speed table's differences
@@ -812,7 +813,7 @@ class HondaLateralModel:
     self.band_lag = np.zeros(WIRE_BANDS)
     self.band_fast = np.zeros(WIRE_BANDS)
     # the reference (desired lateral accel) through the same delay, lag and filter: the speed table's instrument
-    self.ref_hist = deque([0.0] * self.wire_hist.maxlen, maxlen=self.wire_hist.maxlen)
+    self.ref_hist = deque([0.0] * wire_hist_len, maxlen=wire_hist_len)
     self.ref_lag = 0.0
     self.ref_fast = 0.0
     # speed table: the triples (wire, lateral accel, reference) back to a window before the window GAIN_SETTLE ago, how

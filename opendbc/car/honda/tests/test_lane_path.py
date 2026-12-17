@@ -123,6 +123,7 @@ class TestLanePathSlew(unittest.TestCase):
     fitter = lane_path.LanePathFitter()
     fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
     base = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0).offsets[0]
+    assert fitter._displayed_lane_width is not None
     width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
     shift = int(round(lane_path.GAIN_RADARLESS[0] * width_m))
     snapped = fitter.update(
@@ -143,6 +144,7 @@ class TestLanePathSlew(unittest.TestCase):
     fitter = lane_path.LanePathFitter()
     fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
     fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0)
+    assert fitter._displayed_lane_width is not None
     width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
     shift = int(round(lane_path.GAIN_RADARLESS[0] * width_m))
     for _ in range(8):
@@ -193,6 +195,7 @@ class TestLaneWidth(unittest.TestCase):
     m = model_at(0.0, lane_probs=(0.0, 0.0))
     yl = lane_path._poly_y(m.roadEdges[0], 0.0)
     yr = lane_path._poly_y(m.roadEdges[1], 0.0)
+    assert yl is not None and yr is not None
     expected = lane_path.encode_lane_width(abs(yl - yr))
     dl = lane_path.LanePathFitter().update(m, V_EGO, 0.0)
     assert dl.lane_width == expected
@@ -277,6 +280,7 @@ class TestLanePathGain(unittest.TestCase):
     base = fitter.update(
       model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0, canfd=True,
     ).offsets[0]
+    assert fitter._displayed_lane_width is not None
     width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
     shift = int(round(lane_path.path_gain(True)[0] * width_m))
     snapped = fitter.update(
