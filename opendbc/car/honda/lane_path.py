@@ -478,7 +478,7 @@ class LanePathFitter:
     if state is None:
       return
     prev = self._lc_state_prev if self._lc_state_prev is not None else LC_STATE_OFF
-    if state == LC_STATE_STARTING and prev != LC_STATE_STARTING:
+    if state == LC_STATE_STARTING and prev != LC_STATE_STARTING and direction is not None:
       self._apply_lane_width_snap(canfd, direction)
     self._lc_state_prev = state
 
