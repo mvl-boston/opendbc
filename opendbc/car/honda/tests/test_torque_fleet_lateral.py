@@ -20,6 +20,7 @@ class TestHondaTorqueFleetLateral(unittest.TestCase):
 @unittest.skipIf(CarInterface is None, "requires openpilot checkout (see .github/workflows/tests.yml)")
 class TestHondaTorqueFleetInterface(unittest.TestCase):
   def _params(self, candidate):
+    assert CarInterface is not None  # class skipIf when capnp missing
     return CarInterface.get_params(candidate, gen_empty_fingerprint(), [], False, False, False)
 
   def test_every_honda_uses_torque_lateral(self):

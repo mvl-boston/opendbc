@@ -975,8 +975,8 @@ class HondaLateralModel:
       self.ref_hist = deque(self.ref_hist, maxlen=n)
 
   @staticmethod
-  def _hist_delayed(hist):
-    return float(hist[0]) if hist else 0.0
+  def _delayed_sample(delay_line):
+    return float(delay_line[0]) if delay_line else 0.0
 
   def _select_timing(self):
     if len(self.id_hist) < GAIN_DIFF_TICKS + 8:
@@ -1220,9 +1220,9 @@ class HondaLateralModel:
   def _identify(self, wire_torque, current_curvature, v_ego, active, steering_pressed, steering_angle_deg=0.0,
                 steering_rate_deg=0.0, desired_curvature=0.0):
     self._sync_delay_histories()
-    raw_delayed_wire = self._hist_delayed(self.wire_hist)
+    raw_delayed_wire = self._delayed_sample(self.wire_hist)
     self.wire_hist.append(float(wire_torque))
-    delayed_ref = self._hist_delayed(self.ref_hist)
+    delayed_ref = self._delayed_sample(self.ref_hist)
     self.ref_hist.append(-float(desired_curvature) * v_ego * v_ego)
     self.ref_lag += self.plant_alpha * (delayed_ref - self.ref_lag)
     self.ref_fast += SHAPE_FILTER_ALPHA * (self.ref_lag - self.ref_fast)
