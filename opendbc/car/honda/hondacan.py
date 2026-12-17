@@ -1,7 +1,6 @@
 from opendbc.car import CanBusBase
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.honda.values import (HondaFlags, HONDA_BOSCH_RADARLESS,
-                                      HONDA_BOSCH_CANFD, HONDA_BOSCH_ALT_RADAR)
+from opendbc.car.honda.values import HondaFlags
 
 # CAN bus layout with relay
 # 0 = ACC-CAN - radar side
@@ -94,7 +93,7 @@ def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_count
     'STANDSTILL': standstill,
   }
 
-  if CP.carFingerprint in HONDA_BOSCH_RADARLESS:
+  if CP.flags & HondaFlags.BOSCH_RADARLESS:
     acc_control_values.update({
       "CONTROL_ON": enabled,
       # required whenever braking for Integra, Hybrid and Bosch Alt Brake vehicles, allow idle stop after 4 seconds (50 Hz) for other vehicles
@@ -157,7 +156,7 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
     'SET_ME_X01_2': 1,
   }
 
-  if CP.carFingerprint in HONDA_BOSCH_CANFD:
+  if CP.flags & HondaFlags.BOSCH_CANFD:
     acc_hud_values['SET_ME_X01'] = int(enabled and (bool(acc_hud_values['HUD_LEAD']) or (pcm_accel < 0.2)))
     acc_hud_values['SET_ME_X01_2'] = int(enabled and (bool(acc_hud_values['HUD_LEAD']) or (pcm_accel < 0.2)))
 
@@ -199,7 +198,7 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
   if lkas_state_change is not None:
     lkas_hud_values['LKAS_STATE_CHANGE'] = int(lkas_state_change)
 
-  if CP.carFingerprint in (HONDA_BOSCH_RADARLESS | HONDA_BOSCH_CANFD):
+  if CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
     lkas_hud_values['LANE_LINES'] = 3
 
     # car likely needs to see LKAS_PROBLEM fall within a specific time frame, so forward from camera
@@ -207,10 +206,10 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
     if CP.flags & HondaFlags.BOSCH_RADARLESS:
       lkas_hud_values['LKAS_PROBLEM'] = lkas_hud['LKAS_PROBLEM']
 
-    if CP.carFingerprint in (HONDA_BOSCH_RADARLESS | HONDA_BOSCH_CANFD):
+    if CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
       lkas_hud_values['LKAS_PROBLEM'] = CS.out.steerFaultPermanent # CS.lkas_hud['LKAS_PROBLEM']
 
-  if (not (CP.flags & HondaFlags.BOSCH_EXT_HUD)) or CP.carFingerprint in HONDA_BOSCH_ALT_RADAR:
+  if (not (CP.flags & HondaFlags.BOSCH_EXT_HUD)) or CP.flags & HondaFlags.BOSCH_ALT_RADAR:
     lkas_hud_values['RDM_OFF'] = 1
     lkas_hud_values['LANE_ASSIST_BEEP_OFF'] = 1
 
@@ -242,7 +241,7 @@ def create_legacy_brake_command(packer, bus):
   return packer.make_can_msg("LEGACY_BRAKE_COMMAND", bus, {})
 
 
-def spam_buttons_command(packer, CAN, cruise_button, cruise_setting, ambient_light, car_fingerprint, bus=None):
+def spam_buttons_command(packer, CAN, cruise_button, cruise_setting, ambient_light, CP, bus=None):
   values = {
     'CRUISE_BUTTONS': cruise_button,
     'CRUISE_SETTING': cruise_setting,
@@ -251,7 +250,7 @@ def spam_buttons_command(packer, CAN, cruise_button, cruise_setting, ambient_lig
   }
   if bus is None:
     # send buttons to camera on radarless (camera does ACC) cars
-    bus = CAN.camera if car_fingerprint in HONDA_BOSCH_RADARLESS else CAN.pt
+    bus = CAN.camera if CP.flags & HondaFlags.BOSCH_RADARLESS else CAN.pt
   return packer.make_can_msg("SCM_BUTTONS", bus, values)
 
 
