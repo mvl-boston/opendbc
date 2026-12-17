@@ -453,8 +453,8 @@ from opendbc.car.lateral import ISO_LATERAL_ACCEL, ISO_LATERAL_JERK
 # and a seed that is right for one car is a poisoned table for another.
 GAIN_BINS_MPH = (5, 10, 15, 20, 30, 40, 50, 60, 70)
 GAIN_BINS_MS = tuple(mph * CV.MPH_TO_MS for mph in GAIN_BINS_MPH)
-# 5 mph bin mirrors torqued's scalar latAccelFactor; not independently learned (HondaLatGain05Params ignored).
-GAIN_TORQUED_ANCHOR_MPH = 5
+# 40 mph bin mirrors torqued's scalar latAccelFactor; not independently learned (HondaLatGain40Params ignored).
+GAIN_TORQUED_ANCHOR_MPH = 40
 GAIN_TORQUED_ANCHOR_IDX = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
 GAIN_MIN = 0.10
 GAIN_MAX = 8.00                                   # above every Honda torque tune (ACURA_MDX_4G_MMR: 6.0)
@@ -913,7 +913,7 @@ class HondaLateralModel:
     return float(np.interp(v_ego, GAIN_BINS_MS, self.gains))
 
   def _pin_torqued_gain_anchor(self):
-    """Keep the 5 mph bin equal to latAccelFactor so it does not compete with torqued."""
+    """Keep the 40 mph bin equal to latAccelFactor so it does not compete with torqued."""
     self.gains[GAIN_TORQUED_ANCHOR_IDX] = self.gain_prior
 
   def shape(self, lat_accel):
