@@ -9,6 +9,7 @@ on:
 jobs:
   tests:
     name: ./test.sh (${{ matrix.name }})
+    if: ${{ matrix.name != 'macOS' || github.repository == 'commaai/opendbc' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -39,6 +40,7 @@ jobs:
   mutation:
     name: Safety mutation tests (${{ matrix.name }})
     needs: tests
+    if: ${{ matrix.name != 'macOS' || github.repository == 'commaai/opendbc' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ github.repository == 'commaai/opendbc' && 45 || 999 }}
     strategy:
