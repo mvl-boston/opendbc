@@ -485,13 +485,23 @@ SHAPE_MAX_LEARN_TORQUE_RATE = 0.50                # normalized torque per second
 
 # identification
 SHAPE_FILTER_ALPHA = DT_CTRL / (SHAPE_FILTER_TAU + DT_CTRL)
-WIRE_DELAY = 0.30                                 # s, fixed ID delay on the wire history (not lagd / LiveDelay; not learned)
-# The car's lateral accel follows the wire as a first-order lag, not instantly: a lag of 1.0-1.3 s (after the
-# 0.3 s delay) maximizes the wire / lat-accel correlation at 10-16 m/s in routes 0000010e, 0000010f and
-# 00000114, and 1.0 s does so above 16 m/s. Regressing on the lagged wire keeps a sample taken mid-turn
-# honest; without it every turn entry read the gain low and every exit read it high.
-PLANT_TAU = 1.0                                   # s, fixed first-order lag for regression (not learned or persisted)
-PLANT_ALPHA = DT_CTRL / (PLANT_TAU + DT_CTRL)
+# Regression timing (distinct from openpilot lagd / LiveDelay): learned per car, persisted, defaults from route fits.
+WIRE_DELAY_DEFAULT = 0.30
+PLANT_TAU_DEFAULT = 1.0
+WIRE_DELAY = WIRE_DELAY_DEFAULT                   # tests / simulators
+PLANT_TAU = PLANT_TAU_DEFAULT
+WIRE_DELAY_MIN = 0.15
+WIRE_DELAY_MAX = 0.45
+PLANT_TAU_MIN = 0.60
+PLANT_TAU_MAX = 1.40
+WIRE_DELAY_CANDIDATES = (0.20, 0.25, 0.30, 0.35, 0.40)
+PLANT_TAU_CANDIDATES = (0.70, 0.85, 1.00, 1.15, 1.30)
+MAX_WIRE_DELAY_TICKS = max(int(round(d / DT_CTRL)) for d in WIRE_DELAY_CANDIDATES)
+WIRE_DELAY_KEY = "HondaLatWireDelayParams"
+PLANT_TAU_KEY = "HondaLatPlantTauParams"
+TIMING_FIT_INTERVAL = 250
+TIMING_TRACK_RATE = 0.08
+TIMING_MIN_SPEED = 22.0                           # m/s; timing ID on highway speeds (lagd handles loop delay)
 LEARN_NORM_EPS = 0.01                             # torque^2, keeps the shape table's normalized step finite near zero
 MIN_LEARN_TORQUE = 0.15                           # |filtered wire| needed for a shape sample
 # speed table: windowed differences of the SHAPE_FILTER_TAU pair (see the module docstring). The window is on the
@@ -561,6 +571,7 @@ GAIN_OVER_RATE = 0.002                            # per such tick, toward secant
 # gain within 1% with it and 15-40% low without
 GAIN_SETTLE = 2.0                                 # s
 GAIN_SETTLE_TICKS = int(round(GAIN_SETTLE / DT_CTRL))
+TIMING_HIST_LEN = GAIN_DIFF_TICKS + 2 * GAIN_SETTLE_TICKS + MAX_WIRE_DELAY_TICKS + 60
 # least squares over the windows (see the module docstring): exponentially weighted sums with GAIN_FIT_TAU of learning
 # ticks of memory (about a town drive's worth), the table tracking the fit at GAIN_TRACK_RATE per learning tick (a
 # drive's 40-50 s of windows takes a bin most of the way, 3 s of them moves it 15%)
@@ -753,6 +764,35 @@ def _load(param_get, key, default):
     return default
 
 
+def _delay_series(wires, delay_ticks):
+  delay_ticks = max(0, int(delay_ticks))
+  out = np.zeros_like(wires, dtype=float)
+  for i in range(len(wires)):
+    out[i] = wires[max(0, i - delay_ticks)]
+  return out
+
+
+def _lag_series(wires, tau):
+  alpha = DT_CTRL / (float(tau) + DT_CTRL)
+  out = np.zeros_like(wires, dtype=float)
+  state = 0.0
+  for i, w in enumerate(wires):
+    state += alpha * (float(w) - state)
+    out[i] = state
+  return out
+
+
+def _timing_delta_corr(wires, meas, delay_ticks, tau):
+  if len(wires) < 8:
+    return -1.0
+  lagged = _lag_series(_delay_series(wires, delay_ticks), tau)
+  dw = np.diff(lagged)
+  dy = np.diff(meas)
+  if float(np.std(dw)) < 1e-5 or float(np.std(dy)) < 1e-5:
+    return -1.0
+  return float(np.corrcoef(dw, dy)[0, 1])
+
+
 def _beyond_friction(dx, friction):
   # the part of a change in the wire beyond a friction band of this width, signed like the change
   return copysign(max(abs(dx) - friction, 0.0), dx)
@@ -807,8 +847,12 @@ class HondaLateralModel:
     # the bound in force at the speed limit() was last called at: none until a class's verdict is in (see below)
     self.wire_dead_start = CEILING_MAX
     self.wire_bound = CEILING_MAX
-    wire_hist_len = max(int(round(WIRE_DELAY / DT_CTRL)), 1)
-    self.wire_hist = deque([0.0] * wire_hist_len, maxlen=wire_hist_len)
+    self.wire_delay = _clip(_load(param_get, WIRE_DELAY_KEY, WIRE_DELAY_DEFAULT), WIRE_DELAY_MIN, WIRE_DELAY_MAX)
+    self.plant_tau = _clip(_load(param_get, PLANT_TAU_KEY, PLANT_TAU_DEFAULT), PLANT_TAU_MIN, PLANT_TAU_MAX)
+    self.timing_active_ticks = 0
+    self.timing_last_fit = 0
+    self.id_hist: deque[tuple[float, float]] = deque(maxlen=TIMING_HIST_LEN)
+    self.wire_hist = deque([0.0] * self.wire_delay_ticks, maxlen=self.wire_delay_ticks)
     self.wire_lag = 0.0             # delayed effective wire through the plant lag: the lateral accel the wire has "earned" so far
     self.clip_lag = 0.0             # what the response shape took off the delayed wire, through the same lag
     self.wire_fast = 0.0            # SHAPE_FILTER_TAU pair: the shape table's sample, and the speed table's differences
@@ -820,7 +864,7 @@ class HondaLateralModel:
     self.band_lag = np.zeros(WIRE_BANDS)
     self.band_fast = np.zeros(WIRE_BANDS)
     # the reference (desired lateral accel) through the same delay, lag and filter: the speed table's instrument
-    self.ref_hist = deque([0.0] * wire_hist_len, maxlen=wire_hist_len)
+    self.ref_hist = deque([0.0] * self.wire_delay_ticks, maxlen=self.wire_delay_ticks)
     self.ref_lag = 0.0
     self.ref_fast = 0.0
     # speed table: the triples (wire, lateral accel, reference) back to a window before the window GAIN_SETTLE ago, how
@@ -915,6 +959,51 @@ class HondaLateralModel:
   def _pin_torqued_gain_anchor(self):
     """Keep the 40 mph bin equal to latAccelFactor so it does not compete with torqued."""
     self.gains[GAIN_TORQUED_ANCHOR_IDX] = self.gain_prior
+
+  @property
+  def plant_alpha(self):
+    return DT_CTRL / (self.plant_tau + DT_CTRL)
+
+  @property
+  def wire_delay_ticks(self):
+    return max(1, min(MAX_WIRE_DELAY_TICKS, int(round(self.wire_delay / DT_CTRL))))
+
+  def _sync_delay_histories(self):
+    n = self.wire_delay_ticks
+    if self.wire_hist.maxlen != n:
+      self.wire_hist = deque(self.wire_hist, maxlen=n)
+      self.ref_hist = deque(self.ref_hist, maxlen=n)
+
+  @staticmethod
+  def _hist_delayed(hist):
+    return float(hist[0]) if hist else 0.0
+
+  def _select_timing(self):
+    if len(self.id_hist) < GAIN_DIFF_TICKS + 8:
+      return
+    wires = np.array([p[0] for p in self.id_hist], dtype=float)
+    meas = np.array([p[1] for p in self.id_hist], dtype=float)
+    best_delay = self.wire_delay
+    best_delay_score = -2.0
+    for delay_s in WIRE_DELAY_CANDIDATES:
+      delay_ticks = max(1, int(round(delay_s / DT_CTRL)))
+      score = _timing_delta_corr(wires, meas, delay_ticks, self.plant_tau)
+      if score > best_delay_score:
+        best_delay_score = score
+        best_delay = delay_s
+    self.wire_delay = _clip(self.wire_delay + TIMING_TRACK_RATE * (best_delay - self.wire_delay),
+                            WIRE_DELAY_MIN, WIRE_DELAY_MAX)
+    best_tau = self.plant_tau
+    best_tau_score = -2.0
+    delay_ticks = self.wire_delay_ticks
+    for tau in PLANT_TAU_CANDIDATES:
+      score = _timing_delta_corr(wires, meas, delay_ticks, tau)
+      if score > best_tau_score:
+        best_tau_score = score
+        best_tau = tau
+    self.plant_tau = _clip(self.plant_tau + TIMING_TRACK_RATE * (best_tau - self.plant_tau),
+                           PLANT_TAU_MIN, PLANT_TAU_MAX)
+    self._sync_delay_histories()
 
   def shape(self, lat_accel):
     """Centering multiplier on gain(v) at this |lateral accel|: 1.0 through the anchor band, then the
@@ -1130,25 +1219,26 @@ class HondaLateralModel:
 
   def _identify(self, wire_torque, current_curvature, v_ego, active, steering_pressed, steering_angle_deg=0.0,
                 steering_rate_deg=0.0, desired_curvature=0.0):
-    raw_delayed_wire = self.wire_hist[0]
+    self._sync_delay_histories()
+    raw_delayed_wire = self._hist_delayed(self.wire_hist)
     self.wire_hist.append(float(wire_torque))
-    delayed_ref = self.ref_hist[0]
+    delayed_ref = self._hist_delayed(self.ref_hist)
     self.ref_hist.append(-float(desired_curvature) * v_ego * v_ego)
-    self.ref_lag += PLANT_ALPHA * (delayed_ref - self.ref_lag)
+    self.ref_lag += self.plant_alpha * (delayed_ref - self.ref_lag)
     self.ref_fast += SHAPE_FILTER_ALPHA * (self.ref_lag - self.ref_fast)
     rate_delayed_wire = self.rate_hist[0]
     self.rate_hist.append(float(wire_torque))
     # the tables regress on what the EPS acted on; the shape learner below sees the raw wire
     delayed_wire = self.effective_wire(raw_delayed_wire)
-    self.wire_lag += PLANT_ALPHA * (delayed_wire - self.wire_lag)
-    self.clip_lag += PLANT_ALPHA * ((raw_delayed_wire - delayed_wire) - self.clip_lag)
+    self.wire_lag += self.plant_alpha * (delayed_wire - self.wire_lag)
+    self.clip_lag += self.plant_alpha * ((raw_delayed_wire - delayed_wire) - self.clip_lag)
     # measured lat accel in torque sign convention (right positive) so that lat_accel ~= gain * wire_lag
     measured = -current_curvature * v_ego * v_ego
     dxf = SHAPE_FILTER_ALPHA * (self.wire_lag - self.wire_fast)
     dyf = SHAPE_FILTER_ALPHA * (measured - self.lat_accel_fast)
     self.wire_fast += dxf
     self.lat_accel_fast += dyf
-    self.band_lag += PLANT_ALPHA * (np.array(self._wire_bands(raw_delayed_wire)) - self.band_lag)
+    self.band_lag += self.plant_alpha * (np.array(self._wire_bands(raw_delayed_wire)) - self.band_lag)
     self.band_fast += SHAPE_FILTER_ALPHA * (self.band_lag - self.band_fast)
     xf = self.wire_fast
     yf = self.lat_accel_fast
@@ -1167,8 +1257,18 @@ class HondaLateralModel:
       # a window never spans a press or a gap in control
       self.gain_hist.clear()
       self.deliv_hist.clear()
+      self.id_hist.clear()
       self.gain_clean_ticks = 0
+      self.timing_active_ticks = 0
+      self.timing_last_fit = 0
       return
+
+    if v_ego >= TIMING_MIN_SPEED:
+      self.id_hist.append((float(wire_torque), measured))
+      self.timing_active_ticks += 1
+      if self.timing_active_ticks - self.timing_last_fit >= TIMING_FIT_INTERVAL:
+        self.timing_last_fit = self.timing_active_ticks
+        self._select_timing()
 
     # plant: y = gain(v) * shape(|y|) * x, with shape == 1.0 through the anchor band. Gentle curves train
     # the speed table and only the speed table; harder turns train the shape, seeing the gain as known.
@@ -1794,6 +1894,8 @@ class HondaLateralModel:
     values.update({WIRE_KEY_FMT.format(slot=_wire_slot(cut)): float(g)
                    for cut, g in zip(WIRE_CUTS[1:], self.wire_gains[1:], strict=True)})
     values[CEILING_KEY] = float(self.shape_dead_start)
+    values[WIRE_DELAY_KEY] = float(self.wire_delay)
+    values[PLANT_TAU_KEY] = float(self.plant_tau)
     return values
 
   @staticmethod
@@ -1801,4 +1903,4 @@ class HondaLateralModel:
     return ([GAIN_KEY_FMT.format(slot=mph) for mph in GAIN_BINS_MPH if mph != GAIN_TORQUED_ANCHOR_MPH] +
             [SHAPE_KEY_FMT.format(slot=_shape_slot(la)) for la in SHAPE_BINS_LAT_ACCEL] +
             [WIRE_KEY_FMT.format(slot=_wire_slot(cut)) for cut in WIRE_CUTS[1:]] +
-            [CEILING_KEY])
+            [CEILING_KEY, WIRE_DELAY_KEY, PLANT_TAU_KEY])
