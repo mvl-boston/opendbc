@@ -15,8 +15,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.can import CANPacker
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
 from opendbc.car.honda import hondacan
-from opendbc.car.honda.values import CAR, CruiseButtons, CruiseSettings, HONDA_BOSCH, HONDA_BOSCH_CANFD, HONDA_BOSCH_RADARLESS, \
-                                     HONDA_BOSCH_TJA_CONTROL, CarControllerParams
+from opendbc.car.honda.values import CAR, CruiseButtons, CruiseSettings, HondaFlags, CarControllerParams
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import lane_path
@@ -50,8 +49,8 @@ def compute_gb_honda_nidec(accel, speed, creep_factor):
   return np.clip(-gb, 0.0, 1.0), creep_impact
 
 
-def compute_gas_brake(accel, speed, fingerprint):
-  if fingerprint in HONDA_BOSCH:
+def compute_gas_brake(accel, speed, CP):
+  if CP.flags & HondaFlags.BOSCH:
     return compute_gb_honda_bosch(accel, speed)
   else:
     return compute_gb_honda_bosch(accel, speed)
@@ -256,7 +255,7 @@ class CarController(CarControllerBase):
     self.dash_lane = lane_path.DashLane([lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS, 0.0, False, False)
     self.lkas_hud_key = None
     self.lkas_state_change_frames = 0
-    self.tja_control = CP.carFingerprint in HONDA_BOSCH_TJA_CONTROL
+    self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
 
     self.braking = False
@@ -495,7 +494,7 @@ class CarController(CarControllerBase):
     CS.long_active = bool(CC.longActive)
     CS.plan_accel = float(actuators.accel)
 
-    if self.CP.carFingerprint in HONDA_BOSCH:
+    if self.CP.flags & HondaFlags.BOSCH:
       hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if 0 < CS.out.vCruise < 255 else 255
     else:
       hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if hud_control.speedVisible else 255
@@ -523,11 +522,11 @@ class CarController(CarControllerBase):
       self.plan_accel_delay.reset(float(CS.out.aEgo))
       accel_delayed = float(CS.out.aEgo)
     if CC.longActive:
-      if self.CP.carFingerprint in HONDA_BOSCH:
+      if self.CP.flags & HondaFlags.BOSCH:
         accel = actuators.accel
         adjust_accel = accel + hill_brake
         brake = 0.0
-        gas, brake = compute_gas_brake(adjust_accel, CS.out.vEgo, self.CP.carFingerprint)
+        gas, brake = compute_gas_brake(adjust_accel, CS.out.vEgo, self.CP)
       else:
         if (actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping)) and \
            (CS.out.vEgo > 1e-5 or actuators.accel > 1e-5) \
@@ -612,10 +611,10 @@ class CarController(CarControllerBase):
       brake = 0.0
       accel = 0.0
       gas, brake = 0.0, 0.0
-    if CC.longActive and self.CP.carFingerprint not in HONDA_BOSCH:
+    if CC.longActive and not (self.CP.flags & HondaFlags.BOSCH):
       accel = self.accel
     if CS.out.gasPressed or not CC.longActive:
-      if self.CP.carFingerprint not in HONDA_BOSCH:
+      if not (self.CP.flags & HondaFlags.BOSCH):
         self.nidec_pid.reset()
 
     # *** add the plant model's feedforward correction, then bound the wire ***
@@ -640,7 +639,7 @@ class CarController(CarControllerBase):
 
     # *** apply brake hysteresis ***
     pre_limit_brake, self.braking, self.brake_steady = actuator_hysteresis(brake, self.braking, self.brake_steady,
-                                                                           CS.out.vEgo, self.CP.carFingerprint)
+                                                                           CS.out.vEgo, self.CP)
 
     # *** rate limit after the enable check ***
     self.brake_last = rate_limit(pre_limit_brake, self.brake_last, -2., 3 * DT_CTRL)
@@ -665,8 +664,8 @@ class CarController(CarControllerBase):
     # Send CAN commands
     can_sends = []
 
-    if self.CP.carFingerprint in (HONDA_BOSCH - HONDA_BOSCH_RADARLESS) and self.CP.openpilotLongitudinalControl:
-      if self.CP.carFingerprint in HONDA_BOSCH_CANFD and CS.stock_acc_alive:
+    if (self.CP.flags & HondaFlags.BOSCH) and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS) and self.CP.openpilotLongitudinalControl:
+      if self.CP.flags & HondaFlags.BOSCH_CANFD and CS.stock_acc_alive:
         # CAN FD: the radar is still transmitting. It is silenced from here rather than from
         # CarInterface.init(), and only once the comma relay is confirmed open: init() ran while the
         # panda was still in the ELM327 safety mode, so the replacement ACC_CONTROL stream was blocked
@@ -686,7 +685,7 @@ class CarController(CarControllerBase):
           self.radar_disable_counter += 1
       elif self.frame % 10 == 0:
         # tester present - w/ no response (keeps radar disabled)
-        bus = 0 if self.CP.carFingerprint in HONDA_BOSCH_CANFD else 1
+        bus = 0 if self.CP.flags & HondaFlags.BOSCH_CANFD else 1
         can_sends.append(make_tester_present_msg(0x18DAB0F1, bus, suppress_response=True))
 
     # simulate canfd radar to prevent faults
@@ -697,7 +696,7 @@ class CarController(CarControllerBase):
     # mirrored onto both buses (re-packing would double-increment the counter and desync the buses).
     # While the stock radar is still transmitting (drive start, before the deferred disable above has
     # silenced it), it authors all of these itself: sending look-alikes too would double them up.
-    if (self.CP.carFingerprint in HONDA_BOSCH_CANFD) and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
+    if (self.CP.flags & HondaFlags.BOSCH_CANFD) and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
       if CC.enabled and not self.last_acc_enabled:
         self.radar_hud_pulse = 30  # ~3 s at 10 Hz, matching the stock 2-6 s engage burst
       self.last_acc_enabled = CC.enabled
@@ -750,7 +749,7 @@ class CarController(CarControllerBase):
     # launch governor state machine (Nidec): window from engaged standstill with a positive plan
     # until moving (>1.5 m/s) or timeout. Measurements are collected per tick, learner updates
     # happen once at a clean window exit (aborts from driver input or a negative plan learn nothing).
-    if self.CP.carFingerprint not in HONDA_BOSCH:
+    if not (self.CP.flags & HondaFlags.BOSCH):
       if not self.launch_active:
         if CC.longActive and (not CS.out.gasPressed) and (not CS.out.brakePressed) and \
              (CS.out.vEgo < 0.1) and (actuators.accel > 0.05):
@@ -840,7 +839,7 @@ class CarController(CarControllerBase):
         self.gas_recovery_ticks = 200
       self.long_active_prev = CC.longActive
 
-    if self.CP.carFingerprint not in HONDA_BOSCH:
+    if not (self.CP.flags & HondaFlags.BOSCH):
       # all of this is only relevant for HONDA NIDEC
       max_accel = np.interp(CS.out.vEgo, self.params.NIDEC_MAX_ACCEL_BP, self.params.NIDEC_MAX_ACCEL_V)
       # multi-band blends: piecewise-linear hat weights across the band nodes (the two bands
@@ -1147,20 +1146,20 @@ class CarController(CarControllerBase):
         pcm_speed = float(np.interp(gas - brake, pcm_speed_BP, pcm_speed_V))
         pcm_accel = int(np.clip((accel / 1.44) / max_accel, 0.0, 1.0) * self.params.NIDEC_GAS_MAX)
     if not self.CP.openpilotLongitudinalControl:
-      if self.frame % 2 == 0 and self.CP.carFingerprint not in HONDA_BOSCH_RADARLESS | HONDA_BOSCH_CANFD:
+      if self.frame % 2 == 0 and not (self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)):
         can_sends.append(hondacan.create_bosch_supplemental_1(self.packer, self.CAN))
       # If using stock ACC, spam cancel command to kill gas when OP disengages.
       if pcm_cancel_cmd:
-        can_sends.append(hondacan.spam_buttons_command(self.packer, self.CAN, CruiseButtons.CANCEL, 0, CS.scm_ambient_light, self.CP.carFingerprint))
+        can_sends.append(hondacan.spam_buttons_command(self.packer, self.CAN, CruiseButtons.CANCEL, 0, CS.scm_ambient_light, self.CP))
       elif CC.cruiseControl.resume:
-        can_sends.append(hondacan.spam_buttons_command(self.packer, self.CAN, CruiseButtons.RES_ACCEL, 0, CS.scm_ambient_light, self.CP.carFingerprint))
+        can_sends.append(hondacan.spam_buttons_command(self.packer, self.CAN, CruiseButtons.RES_ACCEL, 0, CS.scm_ambient_light, self.CP))
 
     else:
       # Send gas and brake commands.
       if self.frame % 2 == 0:
         ts = self.frame * DT_CTRL
 
-        if self.CP.carFingerprint in HONDA_BOSCH:
+        if self.CP.flags & HondaFlags.BOSCH:
           if (accel < 1e-3) and (CS.out.vEgo < 3.0) and not (-1e-3 < CS.out.vEgo < 1e-3):
             brake_addon = self.brake_pid.update(error = accel - CS.out.aEgo, speed = CS.out.vEgo)
             targetaccel = min(accel,accel + brake_addon)
@@ -1174,13 +1173,13 @@ class CarController(CarControllerBase):
             targetaccel = max(targetaccel, self.last_applied_brake - 0.002)
           self.last_applied_brake = targetaccel
           self.accel = float(np.clip(targetaccel, self.params.BOSCH_ACCEL_MIN, self.params.BOSCH_ACCEL_MAX))
-          if self.CP.carFingerprint not in HONDA_BOSCH_RADARLESS:
+          if not (self.CP.flags & HondaFlags.BOSCH_RADARLESS):
             gas_pedal_force = targetaccel + wind_brake_ms2 * self.windfactor + hill_brake + self.gasalpha
           else:
             gas_pedal_force = targetaccel + hill_brake
 
           # live-learn gas pedal adjustments when openpilot is controlling gas
-          if (actuators.longControlState == LongCtrlState.pid) and (not CS.out.gasPressed) and self.CP.carFingerprint not in HONDA_BOSCH_RADARLES:
+          if (actuators.longControlState == LongCtrlState.pid) and (not CS.out.gasPressed) and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS):
             gas_error = accel - CS.out.aEgo
             if self.CP.carFingerprint in (CAR.HONDA_INSIGHT, CAR.HONDA_CIVIC_BOSCH): # gas pedal reacts too slowly
               learn_speed = 150
@@ -1221,7 +1220,7 @@ class CarController(CarControllerBase):
           self.stopping_counter = self.stopping_counter + 1 if stopping else 0
           # CAN FD: never overlap the stock radar's own ACC_CONTROL stream; ours starts within a few
           # frames of the radar going silent (see the deferred radar disable above)
-          if not (self.CP.carFingerprint in HONDA_BOSCH_CANFD and CS.stock_acc_alive):
+          if not (self.CP.flags & HondaFlags.BOSCH_CANFD and CS.stock_acc_alive):
             can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
                                                           self.stopping_counter, self.CP, gas_pedal_force, CS.out.vEgo))
         else:
@@ -1329,17 +1328,17 @@ class CarController(CarControllerBase):
     # Send dashboard UI commands. On CAN FD, ACC_HUD is a radar/ADAS look-alike that openpilot only
     # owns when it has disabled the radar (op longitudinal); in stock ACC the real system sends it and
     # the non-long safety config doesn't allowlist it.
-    speed_control = 0 if self.CP.carFingerprint in HONDA_BOSCH else self.launch_active
-    if (self.CP.carFingerprint in HONDA_BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
+    speed_control = 0 if self.CP.flags & HondaFlags.BOSCH else self.launch_active
+    if (self.CP.flags & HondaFlags.BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
         can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
                                                  hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
                                                  self.CP.openpilotLongitudinalControl))
 
     if self.frame % 10 == 0:
       if self.CP.openpilotLongitudinalControl:
-        if self.CP.carFingerprint not in HONDA_BOSCH_CANFD:
+        if not (self.CP.flags & HondaFlags.BOSCH_CANFD):
           # On Nidec, this also controls longitudinal positive acceleration
-          acc_hud_pcm_accel = self.new_accel if self.CP.carFingerprint not in HONDA_BOSCH else pcm_accel
+          acc_hud_pcm_accel = self.new_accel if not (self.CP.flags & HondaFlags.BOSCH) else pcm_accel
           can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
                                                    hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
                                                    self.CP.openpilotLongitudinalControl))
@@ -1349,11 +1348,11 @@ class CarController(CarControllerBase):
       # against the bound actually in force, so the lane lines go grey when the EPS ceiling is what is
       # holding the wire, not only at STEER_MAX. int() mirrors apply_torque's truncation.
       steer_maxed = abs(apply_torque) >= int(self.steer_limit * self.params.STEER_MAX)
-      if self.CP.carFingerprint not in HONDA_BOSCH:
+      if not (self.CP.flags & HondaFlags.BOSCH):
         steer_maxed = steer_maxed or not CS.steer_control_active
 
       lkas_state_change = None
-      if self.CP.carFingerprint in (HONDA_BOSCH_RADARLESS | HONDA_BOSCH_CANFD):
+      if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
         # Hold for 3 seconds on transitions to fade in lanes
         hud_key = CC.latActive and not steer_maxed
         if hud_key != self.lkas_hud_key:
@@ -1368,27 +1367,27 @@ class CarController(CarControllerBase):
 
       if self.CP.openpilotLongitudinalControl:
         # TODO: combining with create_acc_hud block above will change message order and will need replay logs regenerated
-        if self.CP.carFingerprint in (HONDA_BOSCH - HONDA_BOSCH_RADARLESS - HONDA_BOSCH_CANFD):
+        if (self.CP.flags & HondaFlags.BOSCH) and not (self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)):
           can_sends.append(hondacan.create_radar_hud(self.packer, self.CAN.pt))
         if self.CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH:
           can_sends.append(hondacan.create_legacy_brake_command(self.packer, self.CAN.pt))
-        if self.CP.carFingerprint not in HONDA_BOSCH:
+        if not (self.CP.flags & HondaFlags.BOSCH):
           self.speed = pcm_speed
           self.gas = pcm_accel / self.params.NIDEC_GAS_MAX
 
     # Render OP's lane and lead car on the dash. On CAN FD these are radar look-alikes that only exist
     # (and are only allowed by panda safety) when the radar is disabled, i.e. openpilot longitudinal;
     # in stock ACC the real radar still owns LANE_PATH/HUD_OBJECTS, so don't author them.
-    if ((self.frame % 2 == 0 and self.CP.carFingerprint in HONDA_BOSCH_RADARLESS) or
-        (CS.radar_50hz_tick and self.CP.carFingerprint in HONDA_BOSCH_CANFD and self.CP.openpilotLongitudinalControl
+    if ((self.frame % 2 == 0 and self.CP.flags & HondaFlags.BOSCH_RADARLESS) or
+        (CS.radar_50hz_tick and self.CP.flags & HondaFlags.BOSCH_CANFD and self.CP.openpilotLongitudinalControl
          and not CS.stock_acc_alive)):
       leads = hud_objects.leads_from_model(self.model, CS.out.vEgo)
       lead = leads[0]
       lead_d = lead.dRel if lead.status else 0.0  # lane draw length is speed-based only (see dash_reach_from_speed)
-      canfd = self.CP.carFingerprint in HONDA_BOSCH_CANFD
+      canfd = self.CP.flags & HondaFlags.BOSCH_CANFD
       self.dash_lane = self.lane_path_fitter.update(self.model, CS.out.vEgo, lead_d, canfd)
       # Important: same mux for lane_path and hud_objects. Lane display freezes if muxes don't match.
-      if self.CP.carFingerprint in HONDA_BOSCH_CANFD:
+      if self.CP.flags & HondaFlags.BOSCH_CANFD:
         # self.radar_mux advances one step per 50Hz tick (above), so the mux sweep stays contiguous
         # across missed ticks, unlike a frame-derived mux.
         mux = self.radar_mux
@@ -1416,11 +1415,11 @@ class CarController(CarControllerBase):
       # On CAN FD the camera (behind the relay) also consumes these radar look-alikes, and openpilot's
       # own TX is not forwarded across the open relay. Mirror the identical packed bytes onto the camera
       # bus (packed once above, so the counter/checksum don't double-increment and both buses match).
-      if self.CP.carFingerprint in HONDA_BOSCH_CANFD:
+      if self.CP.flags & HondaFlags.BOSCH_CANFD:
         for addr, dat, _ in (lane_msg, hud_msg):
           can_sends.append((addr, dat, self.CAN.camera))
 
-    if self.frame % 20 == 0 and self.CP.carFingerprint in HONDA_BOSCH_RADARLESS:
+    if self.frame % 20 == 0 and self.CP.flags & HondaFlags.BOSCH_RADARLESS:
       # COUNTER_2 trails the packer's COUNTER (frame//20 % 4) by one. TODO: do we need the - 1 trail?
       dl = self.dash_lane
       can_sends.append(lane_path.create_lkas_hud_2(self.packer, self.CAN.lkas, (self.frame // 20 - 1) % 4,
@@ -1432,7 +1431,7 @@ class CarController(CarControllerBase):
     # driver's LKAS button from reaching the camera by taking over SCM_BUTTONS on the camera bus while engaged
     # (panda blocks the forwarded stock SCM_BUTTONS when engaged; the standard button spamming isn't reliably
     # accepted by the camera).
-    if self.CP.carFingerprint in (HONDA_BOSCH_RADARLESS | HONDA_BOSCH_CANFD) and CC.enabled and self.frame % 4 == 0 and \
+    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD) and CC.enabled and self.frame % 4 == 0 and \
         not pcm_cancel_cmd and not CC.cruiseControl.resume:
       if self.lkas_button_send_remaining == 0 and CS.lkas_hud["LKAS_READY"] and self.frame >= self.last_lkas_button_frame + 500:
         self.lkas_button_send_remaining = 3
@@ -1447,7 +1446,7 @@ class CarController(CarControllerBase):
         cruise_setting = CS.cruise_setting
 
       can_sends.append(hondacan.spam_buttons_command(self.packer, self.CAN, CS.cruise_buttons, cruise_setting,
-                                                     CS.scm_ambient_light, self.CP.carFingerprint, bus=self.CAN.camera))
+                                                     CS.scm_ambient_light, self.CP, bus=self.CAN.camera))
 
     new_actuators = actuators.as_builder()
     # request plus only the limiting that actually happened (rate limiter, steer_control_active, and the part
@@ -1466,7 +1465,7 @@ class CarController(CarControllerBase):
     steer_gas = float(self.lat_model.gain_now)
     steer_brake = float(self.lat_model.applied_correction)
     steer_speed = float(self.lat_model.ceiling) + (2.0 if self.lat_model.learning else 0.0)
-    if self.CP.carFingerprint in HONDA_BOSCH:
+    if self.CP.flags & HondaFlags.BOSCH:
       new_actuators.speed = steer_speed
       new_actuators.accel = self.accel
       new_actuators.gas = steer_gas
@@ -1480,7 +1479,7 @@ class CarController(CarControllerBase):
       new_actuators.torqueOutputCan = float(self.speed_factors["low"])
 
     if self.frame % 6000 == 0:
-      if self.CP.carFingerprint in HONDA_BOSCH:
+      if self.CP.flags & HondaFlags.BOSCH:
         self.param_writer.put_many({
           "HondaGasAlphaParams": self.gasalpha,
           "HondaGasFactorParams": self.gasfactor,
@@ -1512,7 +1511,7 @@ class CarController(CarControllerBase):
     if self.frame % 6000 == 3000:
       self.param_writer.put_many(self.lat_model.learned_values())
 
-    if self.frame % 12000 == 30 and self.CP.carFingerprint not in HONDA_BOSCH:
+    if self.frame % 12000 == 30 and not (self.CP.flags & HondaFlags.BOSCH):
       self.param_writer.put_many({
         "HondaLatAccelFactor05Params": self.latFactors["05"],
         "HondaLatAccelFactor10Params": self.latFactors["10"],
