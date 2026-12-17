@@ -184,12 +184,15 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
                     lkas_state_change=None):
   commands = []
 
+  solid_lanes = lat_active and not steer_maxed
+  dashed_lanes = hud_control.lanesVisible
+
   lkas_hud_values = {
     'LKAS_READY': 1,
     'LKAS_STATE_CHANGE': 1,
     'STEERING_REQUIRED': alert_steer_required,
-    'SOLID_LANES': lat_active and not steer_maxed,
-    'DASHED_LANES': hud_control.lanesVisible,
+    'SOLID_LANES': solid_lanes,
+    'DASHED_LANES': dashed_lanes,
     'BEEP': 0,
   }
 
