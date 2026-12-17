@@ -7,7 +7,7 @@ from opendbc.car import DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda.lateral_model import (CEILING_KEY, CEILING_MAX, DEFAULT_LAT_ACCEL_FACTOR, FF_CORRECTION_MAX,
                                              FF_SATURATION_FADE, FIT_INTERVAL, FRICTION_FIRST_INTERVAL, GAIN_BINS_MPH, GAIN_BINS_MS,
-                                             GAIN_DIFF_WINDOW,
+                                             GAIN_DIFF_WINDOW, GAIN_TORQUED_ANCHOR_MPH,
                                              GAIN_KEY_FMT, GAIN_MAX, GAIN_MAX_WIRE, GAIN_MIN, GAIN_OVER_RATIO, MAX_LAT_ACCEL,
                                              MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, PLANT_TAU, PRESS_HOLDOFF, RATE_MIN_R2,
                                              RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL, SPEED_CLASSES,
@@ -109,7 +109,7 @@ class TestHondaLateralModel(unittest.TestCase):
     model = make_model(params)
     self.assertAlmostEqual(model.gain(30 * CV.MPH_TO_MS), 1.23)
     self.assertAlmostEqual(model.gain(70 * CV.MPH_TO_MS), GAIN_MAX)
-    self.assertAlmostEqual(model.gain(5 * CV.MPH_TO_MS), GAIN_MIN)
+    self.assertAlmostEqual(model.gain(5 * CV.MPH_TO_MS), DEFAULT_LAT_ACCEL_FACTOR)
     self.assertAlmostEqual(model.gain(40 * CV.MPH_TO_MS), DEFAULT_LAT_ACCEL_FACTOR)
     # no envelope around the prior: a persisted table far from the car's tune is kept (the Civic 2022 measures 5.5-6
     # m/s^2 per unit at 60-70 mph against a tune of 3.1), the learners are what take a poisoned one back
@@ -117,7 +117,7 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertAlmostEqual(model.gain(20 * CV.MPH_TO_MS), 0.4)
     self.assertAlmostEqual(model.gain(60 * CV.MPH_TO_MS), 6.0)
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 1)
+    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 1)
     self.assertTrue(CEILING_KEY in model.learned_values())
 
   def test_shape_prior_is_neutral(self):
@@ -218,6 +218,12 @@ class TestHondaLateralModel(unittest.TestCase):
       self.assertAlmostEqual(model.applied_correction, model.ff_correction)
     step(model, 0.3, 0.0, 10.0, 0.5, 0.0, lat_active=False)
     self.assertEqual(model.applied_correction, 0.0)
+
+  def test_torqued_anchor_bin_not_learned_or_persisted(self):
+    model = make_model({GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH): 9.0})
+    drive(model, 12.0, 2.5, 200.0, lambda t: 0.5 if (t // 15.0) % 2 == 0 else -0.5)
+    self.assertAlmostEqual(model.gains[0], DEFAULT_LAT_ACCEL_FACTOR)
+    self.assertNotIn(GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH), model.learned_values())
 
   def test_identifies_plant_gain(self):
     # a plant well off the prior on both bins the speed interpolates between
@@ -642,7 +648,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     self.assertAlmostEqual(model.ceiling, 0.7)
     self.assertAlmostEqual(model.wire_limit, 0.7 + WIRE_PROBE)
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 1)
+    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 1)
     self.assertAlmostEqual(model.learned_values()[CEILING_KEY], 0.7)
     # no car-specific seed: a fresh model is linear whatever the tune, and a persisted linear shape stays so
     self.assertTrue(HondaLateralModel(1.8, {}.get).wire_linear)

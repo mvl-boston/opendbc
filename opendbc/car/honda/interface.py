@@ -21,10 +21,10 @@ class CarInterface(CarInterfaceBase):
   DRIVABLE_GEARS = (structs.CarState.GearShifter.sport,)
 
   @staticmethod
-  def _torque_lateral(ret: structs.CarParams, candidate: str, steer_actuator_delay: float | None = None):
-    """Unified torque lateral: seeds from torque_data; HondaLateralModel learners refine on the car."""
-    if steer_actuator_delay is not None:
-      ret.steerActuatorDelay = steer_actuator_delay
+  def _torque_lateral(ret: structs.CarParams, candidate: str):
+    """Unified torque lateral: seeds from torque_data; HondaLateralModel learners refine on the car.
+
+    Lateral delay: fleet steerActuatorDelay seed only; openpilot lagd learns LiveDelay on the car."""
     CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
   @staticmethod
@@ -87,7 +87,8 @@ class CarInterface(CarInterfaceBase):
 
     ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kpBP = [[0.], [0.]]
     ret.lateralTuning.pid.kf = 0.00006  # conservative feed-forward
-    ret.steerActuatorDelay = 0.1
+    # Torque Hondas: comma-class seed; lagd / LiveDelay learns the car's delay (see _torque_lateral).
+    ret.steerActuatorDelay = 0.15
 
     if ret.flags & HondaFlags.BOSCH:
       # longitudinal gas-only tuning for Bosch hondas is in carcontroller
@@ -109,10 +110,7 @@ class CarInterface(CarInterfaceBase):
       if fw.ecu == "eps" and b"," in fw.fwVersion:
         ret.dashcamOnly = True
 
-    if candidate in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA):
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
-
-    elif candidate in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA):
+    if candidate in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA):
       CarInterface._torque_lateral(ret, candidate)
       ret.wheelSpeedFactor = 1.025
 
@@ -141,48 +139,29 @@ class CarInterface(CarInterfaceBase):
         CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.HONDA_ODYSSEY_5G_MMR:
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
+      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
         ret.minSteerSpeed = 70. * CV.KPH_TO_MS
 
     elif candidate == CAR.HONDA_ACCORD_9G:  # source mlocoteta
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
+      CarInterface._torque_lateral(ret, candidate)
 
     elif candidate == CAR.ACURA_TLX_1G:  # source mlocoteta
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
+      CarInterface._torque_lateral(ret, candidate)
 
     elif candidate == CAR.ACURA_MDX_3G:
-      # Same day-one delay seed as other torque Hondas; lagd / LiveDelay and HondaLat* learn higher if needed.
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
+      CarInterface._torque_lateral(ret, candidate)
 
     elif candidate == CAR.ACURA_RLX_PRE_MMR:
       # STEERING_CONTROL is bridged to the EPS on the steer bus by a pre-flashed red panda.
       ret.autoResumeSng = True
       ret.minEnableSpeed = -1
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
-
-    elif candidate == CAR.ACURA_ADX:
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
-
-    elif candidate == CAR.HONDA_FIT_4G:
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
-
-    elif candidate == CAR.HONDA_ACCORD_11G:
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
-
-    elif candidate in (CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR, CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.3)
-
-    elif candidate == CAR.ACURA_TLX_2G_MMR:
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
-
-    elif candidate == CAR.HONDA_CRV_6G:
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
+      CarInterface._torque_lateral(ret, candidate)
 
     else:
-      CarInterface._torque_lateral(ret, candidate, steer_actuator_delay=0.15)
+      CarInterface._torque_lateral(ret, candidate)
 
     # These cars use alternate user brake msg (0x1BE)
     if 0x1BE in fingerprint[CAN.pt] and ret.flags & HondaFlags.BOSCH:
