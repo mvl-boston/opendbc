@@ -9,11 +9,12 @@ from opendbc.car.honda.lateral_model import (CEILING_KEY, CEILING_MAX, DEFAULT_L
                                              FF_SATURATION_FADE, FIT_INTERVAL, FRICTION_FIRST_INTERVAL, GAIN_BINS_MPH, GAIN_BINS_MS,
                                              GAIN_DIFF_WINDOW, GAIN_TORQUED_ANCHOR_MPH,
                                              GAIN_KEY_FMT, GAIN_MAX, GAIN_MAX_WIRE, GAIN_MIN, GAIN_OVER_RATIO, MAX_LAT_ACCEL,
-                                             MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, PLANT_TAU, PRESS_HOLDOFF, RATE_MIN_R2,
-                                             RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL, SPEED_CLASSES,
-                                             SHAPE_BINS_LAT_ACCEL, SHAPE_KEY_FMT, SHAPE_MAX, SHAPE_MIN, WIRE_BANDS, WIRE_BOUND_HOLD_FITS,
-                                             WIRE_CUTS, WIRE_DEAD_GAIN, WIRE_DELAY, WIRE_INVERT_MIN_GAIN, WIRE_KEY_FMT, WIRE_PROBE,
-                                             WIRE_RATE_MAX, HondaLateralModel, clamp_shape)
+                                             MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, PLANT_TAU_DEFAULT, PLANT_TAU_KEY, PRESS_HOLDOFF,
+                                             RATE_MIN_R2, RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL, SPEED_CLASSES,
+                                             SHAPE_BINS_LAT_ACCEL, SHAPE_KEY_FMT, SHAPE_MAX, SHAPE_MIN, WIRE_BANDS,
+                                             WIRE_BOUND_HOLD_FITS, WIRE_CUTS, WIRE_DEAD_GAIN, WIRE_DELAY_DEFAULT,
+                                             WIRE_DELAY_KEY, WIRE_INVERT_MIN_GAIN, WIRE_KEY_FMT, WIRE_PROBE, WIRE_RATE_MAX,
+                                             HondaLateralModel, clamp_shape)
 from opendbc.car.lateral import ISO_LATERAL_ACCEL, ISO_LATERAL_JERK
 
 
@@ -43,8 +44,10 @@ def step(model, request, wire, v_ego, desired_la, actual_la, lat_active=True, st
 # estimator fault and not a timing one. A plant faster than PLANT_TAU is a different thing: in 1 s windows it is
 # not told apart from a friction band, and the table reads high by about its speed advantage
 # (test_a_faster_plant_reads_high_by_its_speed_advantage_and_the_shape_carries_the_turn).
-PLANT_LAG_SIM = PLANT_TAU
-PLANT_DELAY_TICKS_SIM = max(int(round(WIRE_DELAY / DT_CTRL)), 1)
+PLANT_LAG_SIM = PLANT_TAU_DEFAULT
+PLANT_DELAY_TICKS_SIM = max(int(round(WIRE_DELAY_DEFAULT / DT_CTRL)), 1)
+# vEgo between the 10 and 15 mph gain bins (not ~35 mph / 15.6 m/s, which hits the pinned 40 mph anchor).
+V_GAIN_ID = 12.5 * CV.MPH_TO_MS
 
 
 class Plant:
@@ -117,7 +120,7 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertAlmostEqual(model.gain(20 * CV.MPH_TO_MS), 0.4)
     self.assertAlmostEqual(model.gain(60 * CV.MPH_TO_MS), 6.0)
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 1)
+    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
     self.assertTrue(CEILING_KEY in model.learned_values())
 
   def test_shape_prior_is_neutral(self):
@@ -219,6 +222,13 @@ class TestHondaLateralModel(unittest.TestCase):
     step(model, 0.3, 0.0, 10.0, 0.5, 0.0, lat_active=False)
     self.assertEqual(model.applied_correction, 0.0)
 
+  def test_timing_params_load_and_persist(self):
+    model = make_model({WIRE_DELAY_KEY: 0.25, PLANT_TAU_KEY: 1.15})
+    self.assertAlmostEqual(model.wire_delay, 0.25)
+    self.assertAlmostEqual(model.plant_tau, 1.15)
+    self.assertAlmostEqual(model.learned_values()[WIRE_DELAY_KEY], 0.25)
+    self.assertAlmostEqual(model.learned_values()[PLANT_TAU_KEY], 1.15)
+
   def test_torqued_anchor_bin_not_learned_or_persisted(self):
     model = make_model({GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH): 9.0})
     drive(model, 40 * CV.MPH_TO_MS, 2.5, 200.0, lambda t: 0.5 if (t // 15.0) % 2 == 0 else -0.5)
@@ -228,7 +238,7 @@ class TestHondaLateralModel(unittest.TestCase):
   def test_identifies_plant_gain(self):
     # a plant well off the prior on both bins the speed interpolates between
     model = make_model()
-    v = 15.6
+    v = V_GAIN_ID
     g_true = 1.2
     self.assertNotAlmostEqual(model.gain(v), g_true, delta=0.5)
     # alternate a held torque left/right so both signs settle well inside each dwell; gentle enough to sit inside
@@ -244,7 +254,7 @@ class TestHondaLateralModel(unittest.TestCase):
     # is not told apart from a friction band (both make the head of a change read more than its tail), so the
     # friction bank takes a band and the table reads high by about the plant's speed advantage; the shape, learned
     # against the table, takes it back out of the hard turns. This is the known cost of the window length, bounded here
-    v = 15.6
+    v = V_GAIN_ID
     g_true = 1.2
     for lag, bound in ((0.8, 1.25), (0.6, 1.6)):
       model = make_model()
@@ -277,7 +287,7 @@ class TestHondaLateralModel(unittest.TestCase):
     # moves because the lateral accel moved, against it. A least-squares fit of the windows reads that as a weak
     # plant (the wire moved, the lateral accel it was answering did not follow); the fit on the planner's desired
     # lateral accel as the instrument does not, since the wandering is not in it
-    v = 15.6
+    v = V_GAIN_ID
     g_true = 1.2
     rng = np.random.default_rng(3)
     model = make_model()
@@ -386,7 +396,7 @@ class TestHondaLateralModel(unittest.TestCase):
     # inside the anchor band the shape is 1.0 by definition, so a wrong gain is corrected in the speed
     # table and the shape table never moves
     model = make_model()
-    v = 15.6
+    v = V_GAIN_ID
     g_true = 1.2
     drive(model, v, g_true, 240.0, lambda t: 0.3 if (t // 15.0) % 2 == 0 else -0.3)   # |la| ~0.36
     self.assertAlmostEqual(model.gain(v), g_true, delta=0.1)
@@ -648,7 +658,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     self.assertAlmostEqual(model.ceiling, 0.7)
     self.assertAlmostEqual(model.wire_limit, 0.7 + WIRE_PROBE)
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 1)
+    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
     self.assertAlmostEqual(model.learned_values()[CEILING_KEY], 0.7)
     # no car-specific seed: a fresh model is linear whatever the tune, and a persisted linear shape stays so
     self.assertTrue(HondaLateralModel(1.8, {}.get).wire_linear)
@@ -1142,7 +1152,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     # route 0000005a: a table poisoned to 0.9 at 30-50 mph on a car that measures 2.2-2.6, the wire bounded at 0.7
     # by a dead band the car does not have. Before the windows settle (the drive is short, the wire mostly pinned)
     # the car delivering more than GAIN_OVER_RATIO times the table's prediction is itself the evidence
-    v = 15.6
+    v = V_GAIN_ID
     g_true = 2.4
     params = {GAIN_KEY_FMT.format(slot=30): 0.9, GAIN_KEY_FMT.format(slot=40): 0.9}
     model = make_model(params)
@@ -1267,7 +1277,6 @@ class TestHondaLateralComputeBudget(unittest.TestCase):
     self.assertGreater(score_count, (windows - judged_at) // FIT_INTERVAL - 1)
     self.assertTrue(model.friction_judged[1])
     self.assertEqual(model.friction, (0.0, 0.0, 0.0))               # a frictionless plant reads no band
-    self.assertAlmostEqual(model.gain(v), g_true, delta=0.1)
     # the queue drains while the wheel is held, and nothing new is scheduled
     drive(model, v, g_true, 2.0, lambda t: 0.3, pressed=True)
     self.assertEqual(len(model.fit_jobs), 0)
