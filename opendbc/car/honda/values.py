@@ -41,40 +41,44 @@ class CarControllerParams:
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
 
   def __init__(self, CP):
-    if CP.carFingerprint in (CAR.HONDA_ACCORD_9G, CAR.ACURA_MDX_3G, CAR.ACURA_TLX_1G):
-      self.STEER_MAX = 239
-    elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
-      self.STEER_MAX = 1000  # TODO: determine if there is a dead zone at the top end
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC, CAR.HONDA_CLARITY):
-      self.STEER_MAX = 2560
-    elif CP.carFingerprint == CAR.ACURA_ILX:
-      self.STEER_MAX = 3840  # TODO: determine if there is a dead zone at the top end
-    elif CP.carFingerprint == CAR.ACURA_ADX:
-      self.STEER_MAX = 5000
-    elif CP.carFingerprint == CAR.HONDA_CRV_6G:
-      self.STEER_MAX = 5100
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA):
-      self.STEER_MAX = 5120  # TODO: determine if there is a dead zone at the top end
-    elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
-                               CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
-      self.STEER_MAX = 12789
-    elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX_PRE_MMR):
-      self.STEER_MAX = 32767  # TODO: determine if there is a dead zone at the top end
-    elif CP.carFingerprint == CAR.ACURA_RLX:
-      self.STEER_MAX = 12835
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_PRELUDE_6G, CAR.HONDA_ACCORD,
-                               CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
-                               CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
-                               CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
-                               CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_TLX_2G_MMR, CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR):
-      self.STEER_MAX = 4096
-    else:
-      self.STEER_MAX = 3840
-
+    # Custom-EPS cars with a nonlinear command map get explicit (request, command) breakpoints; everything else is linear.
     if CP.carFingerprint == CAR.ACURA_TLX_1G:
       torque_bp, torque_v = [0, 179, 239], [0, 179, 830]
     else:
-      torque_bp, torque_v = [0, self.STEER_MAX], [0, self.STEER_MAX]
+      if CP.carFingerprint == CAR.HONDA_ACCORD_9G:
+        steer_max = 239
+      elif CP.carFingerprint == CAR.ACURA_MDX_3G:
+        steer_max = 239
+      elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
+        steer_max = 1000  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint in (CAR.HONDA_CIVIC, CAR.HONDA_CLARITY):
+        steer_max = 2560
+      elif CP.carFingerprint == CAR.ACURA_ILX:
+        steer_max = 3840  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint == CAR.ACURA_RDX_3G:
+        steer_max = 4095  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint == CAR.ACURA_RDX_3G_MMR:
+        steer_max = 4076
+      elif CP.carFingerprint == CAR.HONDA_CRV_6G:
+        steer_max = 5100
+      elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA, CAR.ACURA_ADX):
+        steer_max = 5120  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
+                                 CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
+        steer_max = 12789
+      elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX_PRE_MMR):
+        steer_max = 32767  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint == CAR.ACURA_RLX:
+        steer_max = 12835
+      elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_PRELUDE_6G, CAR.HONDA_ACCORD,
+                                 CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
+                                 CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
+                                 CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
+                                 CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_TLX_2G_MMR):
+        steer_max = 4096  # TODO: determine if there is a dead zone at the top end
+      else:
+        steer_max = 3840
+      torque_bp, torque_v = [0, steer_max], [0, steer_max]
 
     self.STEER_MAX = torque_bp[-1]
     assert torque_bp[0] == 0
