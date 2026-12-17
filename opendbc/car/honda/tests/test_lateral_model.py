@@ -109,7 +109,7 @@ class TestHondaLateralModel(unittest.TestCase):
     model = make_model(params)
     self.assertAlmostEqual(model.gain(30 * CV.MPH_TO_MS), 1.23)
     self.assertAlmostEqual(model.gain(70 * CV.MPH_TO_MS), GAIN_MAX)
-    self.assertAlmostEqual(model.gain(5 * CV.MPH_TO_MS), DEFAULT_LAT_ACCEL_FACTOR)
+    self.assertAlmostEqual(model.gain(5 * CV.MPH_TO_MS), GAIN_MIN)
     self.assertAlmostEqual(model.gain(40 * CV.MPH_TO_MS), DEFAULT_LAT_ACCEL_FACTOR)
     # no envelope around the prior: a persisted table far from the car's tune is kept (the Civic 2022 measures 5.5-6
     # m/s^2 per unit at 60-70 mph against a tune of 3.1), the learners are what take a poisoned one back
@@ -221,8 +221,8 @@ class TestHondaLateralModel(unittest.TestCase):
 
   def test_torqued_anchor_bin_not_learned_or_persisted(self):
     model = make_model({GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH): 9.0})
-    drive(model, 12.0, 2.5, 200.0, lambda t: 0.5 if (t // 15.0) % 2 == 0 else -0.5)
-    self.assertAlmostEqual(model.gains[0], DEFAULT_LAT_ACCEL_FACTOR)
+    drive(model, 40 * CV.MPH_TO_MS, 2.5, 200.0, lambda t: 0.5 if (t // 15.0) % 2 == 0 else -0.5)
+    self.assertAlmostEqual(model.gains[GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)], DEFAULT_LAT_ACCEL_FACTOR)
     self.assertNotIn(GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH), model.learned_values())
 
   def test_identifies_plant_gain(self):
