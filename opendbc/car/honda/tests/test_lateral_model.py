@@ -1227,20 +1227,23 @@ class TestHondaLateralComputeBudget(unittest.TestCase):
     v = 15.6
     g_true = 1.2
     model = make_model()
-    scores = {'n': 0, 'judged_at': None}
+    score_count = 0
+    judged_at: int | None = None
     per_tick = []
     orig_scores, orig_update = model._friction_scores, model.update
 
     def friction_scores(c):
-      scores['n'] += 1
+      nonlocal score_count
+      score_count += 1
       return orig_scores(c)
 
     def update(*args, **kwargs):
-      before = scores['n']
+      nonlocal judged_at
+      before = score_count
       out = orig_update(*args, **kwargs)
-      per_tick.append(scores['n'] - before)
-      if scores['judged_at'] is None and model.friction_judged[1]:   # 35 mph is the 30-40 mph class
-        scores['judged_at'] = int(model.class_gain_samples[1])
+      per_tick.append(score_count - before)
+      if judged_at is None and model.friction_judged[1]:   # 35 mph is the 30-40 mph class
+        judged_at = int(model.class_gain_samples[1])
       return out
 
     model._friction_scores, model.update = friction_scores, update
@@ -1248,22 +1251,23 @@ class TestHondaLateralComputeBudget(unittest.TestCase):
     drive(model, v, g_true, 240.0, lambda t: 0.3 * np.sin(2 * np.pi * t / 10.0) + 0.04 * np.sin(2 * np.pi * t / 4.0))
     windows = int(model.class_gain_samples[1])
     self.assertGreater(windows, 10 * FIT_INTERVAL)
-    self.assertGreater(scores['n'], 0)
+    self.assertGreater(score_count, 0)
     self.assertLessEqual(max(per_tick), 1)                          # one scoring on a tick at most
     # scored every FRICTION_FIRST_INTERVAL windows until the class was judged, every FIT_INTERVAL after
-    self.assertIsNotNone(scores['judged_at'])
-    self.assertLessEqual(scores['n'], scores['judged_at'] // FRICTION_FIRST_INTERVAL
-                         + (windows - scores['judged_at']) // FIT_INTERVAL + 2 * len(SPEED_CLASSES))
-    self.assertGreater(scores['n'], (windows - scores['judged_at']) // FIT_INTERVAL - 1)
+    self.assertIsNotNone(judged_at)
+    assert judged_at is not None
+    self.assertLessEqual(score_count, judged_at // FRICTION_FIRST_INTERVAL
+                         + (windows - judged_at) // FIT_INTERVAL + 2 * len(SPEED_CLASSES))
+    self.assertGreater(score_count, (windows - judged_at) // FIT_INTERVAL - 1)
     self.assertTrue(model.friction_judged[1])
     self.assertEqual(model.friction, (0.0, 0.0, 0.0))               # a frictionless plant reads no band
     self.assertAlmostEqual(model.gain(v), g_true, delta=0.1)
     # the queue drains while the wheel is held, and nothing new is scheduled
     drive(model, v, g_true, 2.0, lambda t: 0.3, pressed=True)
     self.assertEqual(len(model.fit_jobs), 0)
-    n = scores['n']
+    n = score_count
     drive(model, v, g_true, 5.0, lambda t: 0.3, pressed=True)
-    self.assertEqual(scores['n'], n)
+    self.assertEqual(score_count, n)
 
 
 class TestHondaLateralWireLimits(unittest.TestCase):

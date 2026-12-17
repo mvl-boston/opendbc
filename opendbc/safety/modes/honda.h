@@ -239,6 +239,8 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
         safety.honda_nidec_brake_release_grace = true;
       } else if (safety.honda_brake == 0U) {
         safety.honda_nidec_brake_release_grace = false;
+      } else {
+        // hold grace while brake is nonzero and longitudinal is not allowed
       }
     }
   }
