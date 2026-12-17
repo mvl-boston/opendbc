@@ -86,6 +86,7 @@ class CarControllerParams:
     self.STEER_LOOKUP_BP = [v * -1 for v in torque_bp][1:][::-1] + list(torque_bp)
     self.STEER_LOOKUP_V = [v * -1 for v in torque_v][1:][::-1] + list(torque_v)
 
+
 class HondaSafetyFlags(IntFlag):
   ALT_BRAKE = 1
   BOSCH_LONG = 2
