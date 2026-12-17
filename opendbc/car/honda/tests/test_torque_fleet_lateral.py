@@ -28,16 +28,11 @@ class TestHondaTorqueFleetInterface(unittest.TestCase):
       self.assertEqual(cp.lateralTuning.which(), "torque", msg=car)
       self.assertGreater(cp.lateralTuning.torque.latAccelFactor, 0.0, msg=car)
 
-  def test_fleet_default_steer_delay_seed(self):
-    for car in (CAR.ACURA_MDX_3G, CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA):
+  def test_fleet_steer_delay_stock_seed(self):
+    """lagd refines delay; no per-car hardcodes in interface."""
+    for car in (CAR.ACURA_MDX_3G, CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR, CAR.HONDA_CIVIC_2022):
       cp = self._params(car)
       self.assertAlmostEqual(cp.steerActuatorDelay, 0.15, msg=car)
-
-  def test_custom_steer_and_bridge_use_torque(self):
-    for car in (CAR.HONDA_ACCORD_9G, CAR.ACURA_TLX_1G, CAR.ACURA_RLX_PRE_MMR):
-      cp = self._params(car)
-      self.assertEqual(cp.lateralTuning.which(), "torque", msg=car)
-      self.assertAlmostEqual(cp.steerActuatorDelay, 0.3, msg=car)
 
 
 if __name__ == "__main__":
