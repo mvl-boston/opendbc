@@ -299,6 +299,14 @@ class TestHondaNidecSafetyBase(HondaBase):
             send = brake == 0
           self.assertEqual(send, self._tx(self._send_brake_msg(brake)))
 
+  def test_brake_release_grace_ignored_while_longitudinal_allowed(self):
+    # grace must not waive violations while longitudinal is still allowed
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(50)))
+    self.assertTrue(self.safety.get_longitudinal_allowed())
+    self.assertFalse(self._tx(self._send_brake_msg(256)))
+
   def test_brake_release_ramp_when_longitudinal_not_allowed(self):
     # once longitudinal is disallowed the only nonzero brake frames that pass are a ramp down from the
     # last value the bus saw, at least 32 counts per frame, matching the carcontroller release law
