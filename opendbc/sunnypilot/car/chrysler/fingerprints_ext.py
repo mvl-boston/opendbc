@@ -8,10 +8,6 @@ FW_VERSIONS_EXT = {
   CAR.RAM_1500_5TH_GEN: {
     (Ecu.combinationMeter, 0x742, None): [
       b'68453485AC',
-      b'68510283AH',
-    ],
-    (Ecu.eps, 0x75a, None): [
-      b'68552791AA',
     ],
     (Ecu.engine, 0x7e0, None): [
       b'05149390AA ',
@@ -22,6 +18,11 @@ FW_VERSIONS_EXT = {
       b'68360085AF',
       b'68360086AL',
       b'68502996AC',
+    ],
+  },
+  CAR.RAM_HD_5TH_GEN: {
+    (Ecu.engine, 0x7e0, None): [
+      b'52421332AG',
     ],
   },
 }
