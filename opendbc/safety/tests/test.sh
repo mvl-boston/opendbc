@@ -26,7 +26,7 @@ else
 fi
 
 # generate and open report
-if [ "$1" == "--report" ]; then
+if [ "${1:-}" == "--report" ]; then
   mkdir -p coverage-out
   gcovr -r ../ --gcov-executable "$GCOV_EXEC" --html-nested coverage-out/index.html
   sensible-browser coverage-out/index.html
