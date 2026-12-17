@@ -212,7 +212,7 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
     if CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
       lkas_hud_values['LKAS_PROBLEM'] = CS.out.steerFaultPermanent # CS.lkas_hud['LKAS_PROBLEM']
 
-  if (not (CP.flags & HondaFlags.BOSCH_EXT_HUD)) or CP.flags & HondaFlags.BOSCH_ALT_RADAR:
+  if (not (CP.flags & HondaFlags.BOSCH_EXT_HUD)) or (CP.flags & HondaFlags.BOSCH_ALT_RADAR):
     lkas_hud_values['RDM_OFF'] = 1
     lkas_hud_values['LANE_ASSIST_BEEP_OFF'] = 1
 
