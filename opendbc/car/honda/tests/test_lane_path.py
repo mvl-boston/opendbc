@@ -29,17 +29,6 @@ def model_at(center_y, lane_probs=(1.0, 1.0), lane_x_max=110.0, road_center_y=No
     laneLineProbs=[0.0, lane_probs[0], lane_probs[1], 0.0],
     roadEdges=[line(edge_yl, x_long), line(edge_yr, x_long)],
   )
-  m.meta = SimpleNamespace(
-    laneChangeState=lane_path.LC_STATE_OFF,
-    laneChangeDirection=lane_path.LC_DIR_NONE,
-  )
-  return m
-
-
-def model_lane_change(center_y, state, direction, **kwargs):
-  m = model_at(center_y, **kwargs)
-  m.meta.laneChangeState = state
-  m.meta.laneChangeDirection = direction
   return m
 
 
@@ -119,48 +108,32 @@ class TestLanePathSlew(unittest.TestCase):
     assert dl_with_far_lead.reach == dl_slow.reach
     assert round(dl_slow.reach * lane_path.LANE_LENGTH_MAX_VALUE) == 21
 
-  def test_lane_change_meta_snap_on_starting_edge(self):
+  def test_lane_handover_is_one_step_and_same_every_tick(self):
+    # Left lane change: the old lane slides right under the car, then the model hands the ego lane over to
+    # the next one. modelV2 is 20 Hz and the fitter 50 Hz, so the same model is fitted on repeated ticks.
     fitter = lane_path.LanePathFitter()
-    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
-    base = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0).offsets[0]
-    assert fitter._displayed_lane_width is not None
-    width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
-    shift = int(round(lane_path.GAIN_RADARLESS[0] * width_m))
-    snapped = fitter.update(
-      model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0,
-    ).offsets[0]
-    max_step = math.ceil(lane_path.SLEW_MAX_STEP)
-    assert base + shift - max_step <= snapped <= base + shift
+    for y in (0.0, 0.5, 1.0, 1.5):
+      first = fitter.update(model_at(y), V_EGO, 0.0).offsets
+      assert first == dash_offsets(y)
+      for _ in range(3):
+        assert fitter.update(model_at(y), V_EGO, 0.0).offsets == first
+    assert fitter.update(model_at(-1.8), V_EGO, 0.0).offsets == dash_offsets(-1.8)
 
-  def test_lane_change_meta_no_double_snap_while_starting(self):
+  def test_lane_cross_flags_the_boundary_under_the_car(self):
     fitter = lane_path.LanePathFitter()
-    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_PRE, lane_path.LC_DIR_RIGHT), V_EGO, 0.0)
-    o1 = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets[0]
-    o2 = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets[0]
-    assert o2 == o1
+    assert fitter.update(model_at(0.0), V_EGO, 0.0).lane_cross == 0
+    assert fitter.update(model_at(-1.0), V_EGO, 0.0).lane_cross == 0    # left line 0.65 m from the centerline
+    assert fitter.update(model_at(-1.3), V_EGO, 0.0).lane_cross == -1   # left line 0.35 m away
+    assert fitter.update(model_at(-1.05), V_EGO, 0.0).lane_cross == -1  # held inside the hysteresis band
+    assert fitter.update(model_at(1.3), V_EGO, 0.0).lane_cross == 1     # handed over: now over the right line
+    assert fitter.update(model_at(0.8), V_EGO, 0.0).lane_cross == 0
 
-  def test_lc_starting_flat_center_keeps_stripes_shifted(self):
-    # Model center not moving with LC intent: slew target stays one stripe ahead of raw center.
-    fitter = lane_path.LanePathFitter()
-    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
-    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0)
-    assert fitter._displayed_lane_width is not None
-    width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
-    shift = int(round(lane_path.GAIN_RADARLESS[0] * width_m))
-    for _ in range(8):
-      out = fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets[0]
-    assert out >= shift - math.ceil(lane_path.SLEW_MAX_STEP)
-
-  def test_lc_starting_center_with_intent_slews_to_model(self):
-    fitter = lane_path.LanePathFitter()
-    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0)
-    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0)
-    y = 0.0
-    for _ in range(80):
-      y -= 0.08
-      out = fitter.update(model_lane_change(y, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0).offsets
-    target = dash_offsets(y)
-    assert out == target
+  def test_lane_cross_packs_the_crossed_side(self):
+    packer = SimpleNamespace(make_can_msg=lambda name, bus, values: values)
+    left = lane_path.create_lkas_hud_2(packer, 0, 0, lane_cross=-1)
+    right = lane_path.create_lkas_hud_2(packer, 0, 0, lane_cross=1)
+    assert (left["LEFT_LANE_CROSSED"], left["RIGHT_LANE_CROSSED"]) == (1, 0)
+    assert (right["LEFT_LANE_CROSSED"], right["RIGHT_LANE_CROSSED"]) == (0, 1)
 
 
 class TestLaneWidth(unittest.TestCase):
@@ -250,7 +223,7 @@ class TestCenterLateralCost(unittest.TestCase):
     model = model_at(0.2)
     leads = [hud_objects.ModelLead(True, 30.0 + 20.0 * i, 0.5 + 2.0 * i, 0.0, prob=0.9) for i in range(3)]
     fitter, author = lane_path.LanePathFitter(), hud_objects.HudObjectAuthor()
-    with mock.patch.object(lane_path, "dash_center_lateral", wraps=lane_path.dash_center_lateral) as fit:
+    with mock.patch.object(lane_path, "dash_boundaries", wraps=lane_path.dash_boundaries) as fit:
       for tick in range(3):
         fitter.update(model, V_EGO, leads[0].dRel, canfd=True)
         assert fit.call_count == 2 * tick + 1
@@ -273,21 +246,6 @@ class TestLanePathGain(unittest.TestCase):
   def test_canfd_fitter_uses_canfd_gain(self):
     dl = lane_path.LanePathFitter().update(model_at(-2.0), V_EGO, 0.0, canfd=True)
     assert dl.offsets == lane_path.encode_dash_lane_path(model_at(-2.0), canfd=True)
-
-  def test_canfd_lane_change_snap_uses_canfd_gain(self):
-    fitter = lane_path.LanePathFitter()
-    fitter.update(model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0, canfd=True)
-    base = fitter.update(
-      model_lane_change(0.0, lane_path.LC_STATE_OFF, lane_path.LC_DIR_NONE), V_EGO, 0.0, canfd=True,
-    ).offsets[0]
-    assert fitter._displayed_lane_width is not None
-    width_m = lane_path.decode_lane_width(fitter._displayed_lane_width)
-    shift = int(round(lane_path.path_gain(True)[0] * width_m))
-    snapped = fitter.update(
-      model_lane_change(0.0, lane_path.LC_STATE_STARTING, lane_path.LC_DIR_RIGHT), V_EGO, 0.0, canfd=True,
-    ).offsets[0]
-    max_step = math.ceil(lane_path.SLEW_MAX_STEP)
-    assert base + shift - max_step <= snapped <= base + shift
 
 
 if __name__ == "__main__":
