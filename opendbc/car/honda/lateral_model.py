@@ -453,9 +453,12 @@ from opendbc.car.lateral import ISO_LATERAL_ACCEL, ISO_LATERAL_JERK
 # and a seed that is right for one car is a poisoned table for another.
 GAIN_BINS_MPH = (5, 10, 15, 20, 30, 40, 50, 60, 70)
 GAIN_BINS_MS = tuple(mph * CV.MPH_TO_MS for mph in GAIN_BINS_MPH)
-# 40 mph bin mirrors torqued's scalar latAccelFactor; not independently learned (HondaLatGain40Params ignored).
+# 40 mph bin tracks torqued's latAccelFactor slowly (no window learning); avoids a hard pin every tick that
+# kinks interpolation against learned neighbors. HondaLatGain40Params is not persisted.
 GAIN_TORQUED_ANCHOR_MPH = 40
 GAIN_TORQUED_ANCHOR_IDX = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
+GAIN_TORQUED_ANCHOR_TRACK_TAU = 45.0                # s, toward live latAccelFactor (torqued catches up)
+GAIN_TORQUED_ANCHOR_TRACK_ALPHA = DT_CTRL / (GAIN_TORQUED_ANCHOR_TRACK_TAU + DT_CTRL)
 GAIN_MIN = 0.10
 GAIN_MAX = 8.00                                   # above every Honda torque tune (ACURA_MDX_4G_MMR: 6.0)
 GAIN_KEY_FMT = "HondaLatGain{slot:02d}Params"
@@ -827,10 +830,9 @@ class HondaLateralModel:
     self.gain_prior = _clip(self.lat_accel_factor, GAIN_MIN, GAIN_MAX)
     self.gains = []
     for mph in GAIN_BINS_MPH:
-      if mph == GAIN_TORQUED_ANCHOR_MPH:
-        self.gains.append(self.gain_prior)
-      else:
-        self.gains.append(_clip(_load(param_get, GAIN_KEY_FMT.format(slot=mph), self.gain_prior), GAIN_MIN, GAIN_MAX))
+      default = self.gain_prior
+      self.gains.append(_clip(_load(param_get, GAIN_KEY_FMT.format(slot=mph), default), GAIN_MIN, GAIN_MAX))
+    self.gains[GAIN_TORQUED_ANCHOR_IDX] = self.gain_prior
     self.shapes = [_clip(_load(param_get, SHAPE_KEY_FMT.format(slot=_shape_slot(la)), prior), SHAPE_MIN, SHAPE_MAX)
                    for la, prior in zip(SHAPE_BINS_LAT_ACCEL, SHAPE_PRIOR, strict=True)]
     self._project_shapes()
@@ -953,12 +955,20 @@ class HondaLateralModel:
     self.ceiling_limited = False    # limit() clipped the wire at the dead band (plus probe) this tick
 
   def gain(self, v_ego):
-    self._pin_torqued_gain_anchor()
     return float(np.interp(v_ego, GAIN_BINS_MS, self.gains))
 
-  def _pin_torqued_gain_anchor(self):
-    """Keep the 40 mph bin equal to latAccelFactor so it does not compete with torqued."""
-    self.gains[GAIN_TORQUED_ANCHOR_IDX] = self.gain_prior
+  def _sync_torqued_plant(self, lat_accel_factor):
+    if lat_accel_factor is None or lat_accel_factor <= 0.1:
+      return
+    self.lat_accel_factor = float(lat_accel_factor)
+    self.gain_prior = _clip(self.lat_accel_factor, GAIN_MIN, GAIN_MAX)
+
+  def _track_torqued_gain_anchor(self):
+    """First-order move of the 40 mph bin toward torqued's latAccelFactor (not a per-tick reset)."""
+    idx = GAIN_TORQUED_ANCHOR_IDX
+    cur = self.gains[idx]
+    target = self.gain_prior
+    self.gains[idx] = _clip(cur + GAIN_TORQUED_ANCHOR_TRACK_ALPHA * (target - cur), GAIN_MIN, GAIN_MAX)
 
   @property
   def plant_alpha(self):
@@ -1141,11 +1151,16 @@ class HondaLateralModel:
     return _clip(ff_model - ff_controller, -FF_CORRECTION_MAX, FF_CORRECTION_MAX)
 
   def update(self, request_torque, wire_torque, lat_active, steer_control_active, steering_pressed, v_ego,
-             desired_curvature, current_curvature, steering_angle_deg=0.0, steering_rate_deg=0.0):
+             desired_curvature, current_curvature, steering_angle_deg=0.0, steering_rate_deg=0.0,
+             live_lat_accel_factor=None):
     """request_torque: controller output this tick; wire_torque: what went to the EPS last tick (after
     rate limiter and clips). steering_angle_deg / steering_rate_deg: the car's steering sensor, in the
     same sign convention as the wire (a positive wire turns the angle positive). Returns the corrected
-    request (effective torque), to be bounded and mapped to the wire by limit()."""
+    request (effective torque), to be bounded and mapped to the wire by limit().
+
+    live_lat_accel_factor: when set (e.g. from torqued LiveTorqueParameters), the anchor bin tracks it."""
+    self._sync_torqued_plant(live_lat_accel_factor)
+    self._track_torqued_gain_anchor()
     self._identify(wire_torque, current_curvature, v_ego, lat_active and steer_control_active, steering_pressed,
                    steering_angle_deg, steering_rate_deg, desired_curvature)
 

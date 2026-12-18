@@ -229,11 +229,31 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertAlmostEqual(model.learned_values()[WIRE_DELAY_KEY], 0.25)
     self.assertAlmostEqual(model.learned_values()[PLANT_TAU_KEY], 1.15)
 
+  def test_torqued_anchor_not_hard_pinned_on_gain(self):
+    model = make_model()
+    idx = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
+    model.gains[idx] = 4.0
+    self.assertAlmostEqual(model.gains[idx], 4.0)
+    self.assertAlmostEqual(model.gain(40 * CV.MPH_TO_MS), 4.0)
+    step(model, 0.0, 0.0, 40 * CV.MPH_TO_MS, 0.0, 0.0)
+    self.assertLess(model.gains[idx], 4.0)
+    self.assertGreater(model.gains[idx], DEFAULT_LAT_ACCEL_FACTOR)
+
   def test_torqued_anchor_bin_not_learned_or_persisted(self):
     model = make_model({GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH): 9.0})
+    idx = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
+    self.assertAlmostEqual(model.gains[idx], DEFAULT_LAT_ACCEL_FACTOR)
     drive(model, 40 * CV.MPH_TO_MS, 2.5, 200.0, lambda t: 0.5 if (t // 15.0) % 2 == 0 else -0.5)
-    self.assertAlmostEqual(model.gains[GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)], DEFAULT_LAT_ACCEL_FACTOR)
+    self.assertNotAlmostEqual(model.gains[idx], 2.5, delta=0.4)
     self.assertNotIn(GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH), model.learned_values())
+
+  def test_torqued_anchor_tracks_live_lat_accel_factor(self):
+    model = make_model()
+    idx = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
+    model.gains[idx] = 4.0
+    for _ in range(500):
+      model.update(0.0, 0.0, True, True, False, 40 * CV.MPH_TO_MS, 0.0, 0.0, live_lat_accel_factor=2.0)
+    self.assertAlmostEqual(model.gains[idx], 2.0, delta=0.25)
 
   def test_identifies_plant_gain(self):
     # a plant well off the prior on both bins the speed interpolates between
