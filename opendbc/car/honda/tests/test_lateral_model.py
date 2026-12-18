@@ -251,9 +251,9 @@ class TestHondaLateralModel(unittest.TestCase):
     model = make_model()
     idx = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
     model.gains[idx] = 4.0
-    for _ in range(500):
+    for _ in range(12000):
       model.update(0.0, 0.0, True, True, False, 40 * CV.MPH_TO_MS, 0.0, 0.0, live_lat_accel_factor=2.0)
-    self.assertAlmostEqual(model.gains[idx], 2.0, delta=0.25)
+    self.assertAlmostEqual(model.gains[idx], 2.0, delta=0.15)
 
   def test_identifies_plant_gain(self):
     # a plant well off the prior on both bins the speed interpolates between
