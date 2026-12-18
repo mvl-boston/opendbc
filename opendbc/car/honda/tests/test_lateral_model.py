@@ -34,10 +34,10 @@ def make_town_model(params=None):
 
 
 def step(model, request, wire, v_ego, desired_la, actual_la, lat_active=True, steer_control_active=True, pressed=False,
-         angle=0.0, rate=0.0):
+         angle=0.0, rate=0.0, **update_kwargs):
   v_sq = v_ego * v_ego
   return model.update(request, wire, lat_active, steer_control_active, pressed, v_ego, desired_la / v_sq, actual_la / v_sq,
-                      angle, rate)
+                      angle, rate, **update_kwargs)
 
 
 # The plant the identification tests run on has the model's own actuator delay and lag, so a fit that is off reads an
@@ -120,7 +120,7 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertAlmostEqual(model.gain(20 * CV.MPH_TO_MS), 0.4)
     self.assertAlmostEqual(model.gain(60 * CV.MPH_TO_MS), 6.0)
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
+    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
     self.assertTrue(CEILING_KEY in model.learned_values())
 
   def test_shape_prior_is_neutral(self):
@@ -229,11 +229,33 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertAlmostEqual(model.learned_values()[WIRE_DELAY_KEY], 0.25)
     self.assertAlmostEqual(model.learned_values()[PLANT_TAU_KEY], 1.15)
 
-  def test_torqued_anchor_bin_not_learned_or_persisted(self):
-    model = make_model({GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH): 9.0})
-    drive(model, 40 * CV.MPH_TO_MS, 2.5, 200.0, lambda t: 0.5 if (t // 15.0) % 2 == 0 else -0.5)
-    self.assertAlmostEqual(model.gains[GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)], DEFAULT_LAT_ACCEL_FACTOR)
-    self.assertNotIn(GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH), model.learned_values())
+  def test_torqued_anchor_not_hard_pinned_on_gain(self):
+    model = make_model()
+    idx = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
+    model.gains[idx] = 4.0
+    self.assertAlmostEqual(model.gains[idx], 4.0)
+    self.assertAlmostEqual(model.gain(40 * CV.MPH_TO_MS), 4.0)
+    step(model, 0.0, 0.0, 40 * CV.MPH_TO_MS, 0.0, 0.0, live_lat_accel_factor=DEFAULT_LAT_ACCEL_FACTOR)
+    self.assertLess(model.gains[idx], 4.0)
+    self.assertGreater(model.gains[idx], DEFAULT_LAT_ACCEL_FACTOR)
+
+  def test_torqued_anchor_bin_learned_and_persisted(self):
+    model = make_model({GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH): 7.5})
+    idx = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
+    self.assertAlmostEqual(model.gains[idx], 7.5)
+    drive(model, 40 * CV.MPH_TO_MS, 2.5, 200.0, lambda t: 0.3 if (t // 15.0) % 2 == 0 else -0.3)
+    self.assertAlmostEqual(model.gains[idx], 2.5, delta=0.25)
+    self.assertAlmostEqual(model.learned_values()[GAIN_KEY_FMT.format(slot=GAIN_TORQUED_ANCHOR_MPH)], model.gains[idx])
+
+  def test_torqued_anchor_tracks_live_lat_accel_factor(self):
+    model = make_model()
+    idx = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
+    model.gains[idx] = 4.0
+    v = 40 * CV.MPH_TO_MS
+    for _ in range(24000):
+      model.update(0.0, 0.0, False, False, False, v, 0.0, 0.0, live_lat_accel_factor=2.0)
+    self.assertLess(model.gains[idx], 3.2)
+    self.assertGreater(model.gains[idx], 2.0)
 
   def test_identifies_plant_gain(self):
     # a plant well off the prior on both bins the speed interpolates between
@@ -658,7 +680,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     self.assertAlmostEqual(model.ceiling, 0.7)
     self.assertAlmostEqual(model.wire_limit, 0.7 + WIRE_PROBE)
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
+    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
     self.assertAlmostEqual(model.learned_values()[CEILING_KEY], 0.7)
     # no car-specific seed: a fresh model is linear whatever the tune, and a persisted linear shape stays so
     self.assertTrue(HondaLateralModel(1.8, {}.get).wire_linear)
