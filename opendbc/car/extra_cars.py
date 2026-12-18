@@ -37,7 +37,6 @@ class CAR(Platforms):
 
   EXTRA_HONDA = ExtraPlatformConfig(
     [
-      CommunityCarDocs("Acura Integra 2023-25"),
       CommunityCarDocs("Acura MDX 2015-16", "Advance Package"),
       CommunityCarDocs("Acura MDX 2017-20"),
       CommunityCarDocs("Acura MDX Hybrid 2017-20"),
@@ -71,7 +70,6 @@ class CAR(Platforms):
       ToyotaSecurityCarDocs("Toyota Highlander 2025"),
       ToyotaSecurityCarDocs("Toyota RAV4 Prime 2024-25"),
       ToyotaSecurityCarDocs("Toyota Sequoia 2023-25"),
-      ToyotaSecurityCarDocs("Toyota Sienna 2024-25"),
       ToyotaSecurityCarDocs("Toyota Tundra 2022-25"),
       ToyotaSecurityCarDocs("Toyota Venza 2021-25"),
     ],
