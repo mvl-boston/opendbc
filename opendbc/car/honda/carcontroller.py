@@ -253,6 +253,7 @@ class CarController(CarControllerBase):
     self.hud_object_author = hud_objects.HudObjectAuthor()
     self.lane_path_fitter = lane_path.LanePathFitter()
     self.dash_lane = lane_path.DashLane([lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS, 0.0, False, False)
+    self.lane_tx_offsets = None
     self.lkas_hud_key = None
     self.lkas_state_change_frames = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
@@ -1397,6 +1398,11 @@ class CarController(CarControllerBase):
       else:
         mux = lane_path.MUX_CYCLE[(self.frame // 2) % len(lane_path.MUX_CYCLE)]
         lane_offsets = self.dash_lane.offsets
+      # One sweep of the path's indices takes 10 ticks: send every index of a sweep from the same fit, so a
+      # fast change (a lane handover) never leaves the dash holding two different lanes at different distances.
+      if self.lane_tx_offsets is None or (mux - 1) % 16 == 0:
+        self.lane_tx_offsets = lane_offsets
+      lane_offsets = self.lane_tx_offsets
       lane_msg = lane_path.create_lane_path(self.packer, self.CAN.lkas, lane_offsets, mux)
       can_sends.append(lane_msg)
 
