@@ -106,8 +106,8 @@ def hud_lat_scale(canfd: bool, d: float | None = None) -> float:
 
 
 def lane_center_lateral_at(model, d: float, center_lat=None) -> float | None:
-  """Dash lane-center lateral (+left, m) at look-ahead d; same source as drawn LANE_PATH.
-  `center_lat` = this model's dash_center_lateral(), for callers that already have it."""
+  """Dash lane-center lateral (m, modelV2's sign: +right) at look-ahead d.
+  `center_lat` = the lane center on the dash (DashLane.center); without it, this model's dash_center_lateral()."""
   lat = center_lat if center_lat is not None else dash_center_lateral(model)
   if lat is None:
     return None
@@ -116,9 +116,10 @@ def lane_center_lateral_at(model, d: float, center_lat=None) -> float | None:
 
 
 def lead_lateral_offset_m(y_rel: float, d_rel: float, model, center_lat=None) -> float:
-  """Lead lateral vs the lane center we draw at the lead's distance (m, +left)."""
+  """Lead lateral vs the lane center we draw at the lead's distance (m, +left).
+  `y_rel` is +left, the lane center is modelV2's +right, so the two add."""
   y0 = lane_center_lateral_at(model, d_rel, center_lat)
-  return y_rel - (y0 if y0 is not None else 0.0)
+  return y_rel + (y0 if y0 is not None else 0.0)
 
 
 def hud_lead_lateral_m(y_rel: float, d_rel: float, model, canfd: bool = False, center_lat=None) -> float:
@@ -390,6 +391,7 @@ class DashLane:
   lane_width: int = LANE_WIDTH_DEFAULT  # LKAS_HUD_2 stripe width (radarless only)
   lane_cross: int = 0  # -1 / +1 for one LKAS_HUD_2 frame as the path crosses over the left / right line
   v_ego: float = 0.0   # m/s at fit time; drives the CAN FD valid-point count (stock law is speed-only)
+  center: np.ndarray | None = None  # drawn lane center (m, modelV2's +right) at each LOOKAHEAD point
 
 
 class LanePathFitter:
@@ -492,4 +494,7 @@ class LanePathFitter:
     lane_width = self._slew_lane_width(target_width)
     lane_cross = self._cross if self._cross_ticks > 0 else 0
     self._cross_ticks = max(0, self._cross_ticks - 1)
-    return DashLane(offsets, reach, True, True, lane_width=lane_width, lane_cross=lane_cross, v_ego=v_ego)
+    # what the dash shows (held through a handover, slewed), so the lead cars are placed against that lane
+    drawn = None if self._displayed is None else -self._displayed / path_gain(canfd)
+    return DashLane(offsets, reach, True, True, lane_width=lane_width, lane_cross=lane_cross, v_ego=v_ego,
+                    center=drawn)
