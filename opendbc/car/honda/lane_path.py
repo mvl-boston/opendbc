@@ -149,14 +149,20 @@ LANE_IDX_LEFT, LANE_IDX_RIGHT = 1, 2
 EDGE_IDX_LEFT, EDGE_IDX_RIGHT = 0, 1
 # Honda dash lane-width scalar (not PATH_OFFSET gain units): 32 at a typical US lane until calibrated.
 LANE_WIDTH_TYPICAL_LANE_M = 2.0 * DASH_HALF_OFFSET
-# LEFT_LANE_CROSSED / RIGHT_LANE_CROSSED: a boundary this close to the car's centerline at the near point is
-# being driven over. Stock (dashcam route 00000074, t=152 s) raises the flag only as the line reaches the
-# centerline (model line at 0.1 m), not when a tire first touches it (0.9 m), so the band is narrow.
-LANE_CROSS_ON_M = 0.5
-LANE_CROSS_OFF_M = 0.65
-# Every point of the path moving the same way by about a lane width is the ego lane being handed to the next lane
-LANE_HANDOVER_MIN_SHIFT_M = 1.5
-LANE_HANDOVER_MAX_SHIFT_M = 5.0
+# Lane handover (lane change): the model re-labels the next lane as the ego lane. Its lane center then moves
+# sideways by most of a lane width over 0.3-0.5 s of uneven steps, several m/s, far faster than a car moves
+# across a lane. Stock (dashcam route 0000001b, right lane changes at 12:19:19 and 12:24:55) shows that as a
+# crossover: the old lane slides to about half a lane from the car, the whole path then moves one lane in a
+# single sweep, and the CROSSED flag of the side being crossed is set in one LKAS_HUD_2 frame, with that sweep.
+LANE_HANDOVER_NEAR_PTS = 8          # points (2-20 m) that measure the lane's sideways move: the far end is noisy
+LANE_LATERAL_MAX_RATE = 1.5         # m/s: fastest sideways lane motion drawn as a slide
+LANE_HOLD_ON_M = 0.3                # model lane this far ahead of the drawn one, and still leaving: hold
+LANE_HOLD_STEP_M = 0.25             # a sideways move per fit above this keeps the hold going
+LANE_HOLD_SETTLE_TICKS = 6          # fits without such a move (~2 model frames) before the hold is released
+LANE_HOLD_MAX_TICKS = 50
+LANE_HANDOVER_MIN_SHIFT_M = 1.5     # a released hold this far from the model's lane is a handover: cross over
+LANE_HANDOVER_MAX_SHIFT_M = 5.0     # wider than any lane: not a lane change, the path eases over instead
+LANE_CROSS_PULSE_TICKS = 10         # fits per LKAS_HUD_2 frame (50 Hz / 5 Hz): exactly one frame carries the flag
 # Stock radarless LKAS_HUD_2 LANE_LENGTH vs vEgo (dashcam route: ~1.08*v + 5, no lead or model-prob term in the fit.)
 DASH_LANE_LENGTH_SLOPE = 1.08    # LANE_LENGTH units per m/s
 DASH_LANE_LENGTH_INTERCEPT = 5.0
@@ -382,30 +388,38 @@ class DashLane:
   left_line: bool
   right_line: bool
   lane_width: int = LANE_WIDTH_DEFAULT  # LKAS_HUD_2 stripe width (radarless only)
-  lane_cross: int = 0
+  lane_cross: int = 0  # -1 / +1 for one LKAS_HUD_2 frame as the path crosses over the left / right line
   v_ego: float = 0.0   # m/s at fit time; drives the CAN FD valid-point count (stock law is speed-only)
 
 
 class LanePathFitter:
   """Builds OP's lane-center path from modelV2 for the radarless dash (always shown when model is valid).
   The path is the model's ego lane as it lies on the road: through a lane change it slides sideways under
-  the car, and jumps one lane width in a single step when the model hands the ego lane over to the next one."""
+  the car, and crosses over to the next lane in a single step once the model has handed the ego lane over."""
   def __init__(self):
     self._displayed = None  # slewed float copy of the 40 raw offsets currently on the dash
     self._displayed_lane_width: float | None = None
-    self._lane_cross = 0
+    self._center = None     # last fitted lane center (m) at each LOOKAHEAD point
+    self._lag = 0.0         # m the drawn lane is kept sideways of the model's
+    self._held = None       # lane center frozen on the dash while the model hands the lane over
+    self._hold_ticks = 0
+    self._settle_ticks = 0
+    self._cross = 0
+    self._cross_ticks = 0
 
   def _reset(self) -> None:
     self._displayed = None
     self._displayed_lane_width = None
-    self._lane_cross = 0
+    self._center = None
+    self._lag = 0.0
+    self._held = None
+    self._cross_ticks = 0
 
-  def _slew(self, offsets, canfd: bool = False):
+  def _slew(self, offsets):
     """Rate-limit the displayed offsets toward the new fit (SLEW_MAX_STEP per update) so the dash
     lane can't jump when the model's prediction jumps. An all-sentinel fit (path short of D_MAX)
     draws nothing, so pass it through and reset; likewise start at the fit when nothing was drawn
-    (no visible jump either way). A lane handover moves every point the same way by about a lane
-    width: that one is a real step, so it is shown as one."""
+    (no visible jump either way)."""
     if offsets[0] == OFFSET_UNAVAILABLE:
       self._reset()
       return offsets
@@ -413,14 +427,37 @@ class LanePathFitter:
     if self._displayed is None:
       self._displayed = target
     else:
-      delta = target - self._displayed
-      shift_m = np.abs(delta) / path_gain(canfd)
-      same_way = bool((delta > 0).all() or (delta < 0).all())
-      if same_way and shift_m.min() > LANE_HANDOVER_MIN_SHIFT_M and shift_m.max() < LANE_HANDOVER_MAX_SHIFT_M:
-        self._displayed = target
-      else:
-        self._displayed = self._displayed + np.clip(delta, -SLEW_MAX_STEP, SLEW_MAX_STEP)
+      self._displayed = self._displayed + np.clip(target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
     return [int(v) for v in np.round(self._displayed)]
+
+  def _hand_over(self, center):
+    """Lane center to draw. The lane follows the model sideways only as fast as a car can move. When the
+    model runs away from it the drawn lane is frozen until the model settles: about a lane width away, the
+    lane was handed over and the dash crosses over in one jump with a CROSSED pulse; closer, it slides."""
+    prev, self._center = self._center, center
+    step = 0.0 if prev is None else float((center - prev)[:LANE_HANDOVER_NEAR_PTS].mean())
+    self._lag -= step
+    if self._held is None:
+      if abs(self._lag) > LANE_HOLD_ON_M and abs(step) > LANE_HOLD_STEP_M and step * self._lag < 0.0:
+        self._held = prev + (self._lag + step)
+        self._hold_ticks = self._settle_ticks = 0
+      else:
+        max_step = LANE_LATERAL_MAX_RATE / SLEW_UPDATE_RATE_HZ
+        self._lag -= min(max(self._lag, -max_step), max_step)
+        return center + self._lag
+    self._hold_ticks += 1
+    self._settle_ticks = 0 if abs(step) > LANE_HOLD_STEP_M else self._settle_ticks + 1
+    if self._settle_ticks < LANE_HOLD_SETTLE_TICKS and self._hold_ticks < LANE_HOLD_MAX_TICKS:
+      return self._held
+    self._held = None
+    if abs(self._lag) > LANE_HANDOVER_MIN_SHIFT_M:
+      if abs(self._lag) < LANE_HANDOVER_MAX_SHIFT_M:
+        # lane lateral grows to the right: the old lane left behind on the right means the left line was crossed
+        self._cross = -1 if self._lag > 0.0 else 1
+        self._cross_ticks = LANE_CROSS_PULSE_TICKS
+        self._displayed = None
+      self._lag = 0.0   # beyond any lane width it is not a lane change: leave it to the slew
+    return center + self._lag
 
   def _slew_lane_width(self, target: int) -> int:
     """Rate-limit LKAS_HUD_2 LANE_WIDTH toward the new fit (see WIDTH_SLEW_MAX_STEP)."""
@@ -431,15 +468,6 @@ class LanePathFitter:
       step = WIDTH_SLEW_MAX_STEP
       self._displayed_lane_width += np.clip(t - self._displayed_lane_width, -step, step)
     return int(round(self._displayed_lane_width))
-
-  def _update_lane_cross(self, y_left: float, y_right: float) -> int:
-    """-1 / +1 while the car is driving over the left / right boundary, else 0 (with hysteresis)."""
-    held = {-1: y_left, 1: y_right}.get(self._lane_cross)
-    if held is not None and abs(held) < LANE_CROSS_OFF_M:
-      return self._lane_cross
-    on_left, on_right = abs(y_left) < LANE_CROSS_ON_M, abs(y_right) < LANE_CROSS_ON_M
-    self._lane_cross = 0 if on_left == on_right else (-1 if on_left else 1)
-    return self._lane_cross
 
   def update(self, model, v_ego, lead_d, canfd: bool = False) -> DashLane:
     """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` unused (speed sets draw length).
@@ -458,7 +486,8 @@ class LanePathFitter:
     if width_m is None:
       width_m = edge_width_from_model(model)
     target_width = encode_lane_width(width_m)
-    offsets = self._slew(_encode((sides[0] + sides[1]) * 0.5, canfd), canfd)
+    offsets = self._slew(_encode(self._hand_over((sides[0] + sides[1]) * 0.5), canfd))
     lane_width = self._slew_lane_width(target_width)
-    lane_cross = self._update_lane_cross(float(sides[0][0]), float(sides[1][0]))
+    lane_cross = self._cross if self._cross_ticks > 0 else 0
+    self._cross_ticks = max(0, self._cross_ticks - 1)
     return DashLane(offsets, reach, True, True, lane_width=lane_width, lane_cross=lane_cross, v_ego=v_ego)
