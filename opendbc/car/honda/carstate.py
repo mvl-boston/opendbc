@@ -131,6 +131,9 @@ class CarState(CarStateBase, CarStateExt):
       # FIXME: the stock camera stops steering on NO_TORQUE_ALERT_1
       ret.steerFaultTemporary = steer_status not in ("NORMAL", "LOW_SPEED_LOCKOUT", "TJA_LOW_SPEED_LOCKOUT", "NO_TORQUE_ALERT_2")
 
+    if (self.CP.carFingerprint == CAR.ACURA_RDX) and (steer_status == "TMP_FAULT") and ret.vEgo < (self.CP.minSteerSpeed + 0.5):
+      ret.steerFaultTemporary = False  # rdx-steer-fix: this EPS reports its low-speed cut-off as TMP_FAULT
+
     if (self.CP.carFingerprint == CAR.ACURA_MDX_4G) and (steer_status == "TJA_LOW_SPEED_LOCKOUT"):
       ret.steerFaultPermanent = False
       ret.steerFaultTemporary = False
