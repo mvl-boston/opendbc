@@ -157,7 +157,8 @@ LANE_OFF_SMOOTH_TAU = 0.45  # s
 
 
 class LeadLaneOffsetSmoother:
-  """Low-pass on lead lateral offset from lane center (m); snaps on OBJECT_ID change."""
+  """Low-pass on lead lateral offset from lane center (m); snaps on OBJECT_ID change, and when the drawn
+  lane crosses over in a lane change (the offset steps by a lane width with it)."""
 
   def __init__(self):
     self._id = 0
@@ -165,7 +166,7 @@ class LeadLaneOffsetSmoother:
     self._t = 0.0
 
   def update(self, off_m: float, object_id: int, now: float) -> float:
-    if object_id != self._id:
+    if object_id != self._id or abs(off_m - self._off) > lane_path.LANE_HANDOVER_MIN_SHIFT_M:
       self._id, self._off, self._t = object_id, off_m, now
       return off_m
     dt = max(now - self._t, 1e-3)
@@ -371,7 +372,8 @@ class HudObjectAuthor:
     self._prev_op_id = op_id
     return self._lead_id
 
-  def create(self, packer, bus, lead, tracks, mux: int, now: float, extra_leads=None, canfd: bool = False, model=None):
+  def create(self, packer, bus, lead, tracks, mux: int, now: float, extra_leads=None, canfd: bool = False, model=None,
+             center_lat=None):
     """`lead` = carControlSP.leadOne; `tracks` = the camera's HudObject snapshot (may be None); `mux` = the shared
     LANE_PATH/HUD_OBJECTS multiplexor for this frame. Returns one packed HUD_OBJECTS frame for the slot the mux lands
     on (OP's lead in slot 0, else a forwarded camera adjacent car — including in slot 0 when OP has no lead — else
@@ -391,13 +393,14 @@ class HudObjectAuthor:
     if lead.status:
       in_use.add(lead_id)
 
-    # Long: smoothed model dRel -> HUD. Lat: unslewed lane-relative offset (model yRel - lane center)
+    # Long: smoothed model dRel -> HUD. Lat: offset from the lane center on the dash
     # so the dash can pin icons to the slewed LANE_PATH (factory sends offset-from-lane, not ego y).
     d_phys, _y_phys = self._smoother.update(lead.dRel, lead.yRel, lead.vRel, lead_id, now)
     d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
     d_lat = d_phys if lead.status else lead.dRel
     # one lane-center fit per tick, shared by every lead: it is too costly for card's loop to redo per lead
-    center_lat = lane_path.dash_center_lateral(model)
+    if center_lat is None:
+      center_lat = lane_path.dash_center_lateral(model)
     raw_off = lane_path.lead_lateral_offset_m(lead.yRel, d_lat, model, center_lat)
     off_m = self._lane_off.update(raw_off, lead_id, now)
     y_rel = lane_path.hud_lat_scale(canfd, d_lat) * off_m
