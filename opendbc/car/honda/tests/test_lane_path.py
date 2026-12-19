@@ -108,25 +108,52 @@ class TestLanePathSlew(unittest.TestCase):
     assert dl_with_far_lead.reach == dl_slow.reach
     assert round(dl_slow.reach * lane_path.LANE_LENGTH_MAX_VALUE) == 21
 
-  def test_lane_handover_is_one_step_and_same_every_tick(self):
-    # Left lane change: the old lane slides right under the car, then the model hands the ego lane over to
-    # the next one. modelV2 is 20 Hz and the fitter 50 Hz, so the same model is fitted on repeated ticks.
-    fitter = lane_path.LanePathFitter()
-    for y in (0.0, 0.5, 1.0, 1.5):
-      first = fitter.update(model_at(y), V_EGO, 0.0).offsets
-      assert first == dash_offsets(y)
-      for _ in range(3):
-        assert fitter.update(model_at(y), V_EGO, 0.0).offsets == first
-    assert fitter.update(model_at(-1.8), V_EGO, 0.0).offsets == dash_offsets(-1.8)
+  @staticmethod
+  def _drive(fitter, centers, ticks=2):
+    """Feed each lane center for `ticks` fits (modelV2 is slower than the 50 Hz fitter); returns every DashLane."""
+    return [fitter.update(model_at(y), V_EGO, 0.0) for y in centers for _ in range(ticks)]
 
-  def test_lane_cross_flags_the_boundary_under_the_car(self):
+  def test_lane_slides_with_the_car(self):
+    # 1 m/s across the lane: the path follows every fit, no hold and no flag
     fitter = lane_path.LanePathFitter()
-    assert fitter.update(model_at(0.0), V_EGO, 0.0).lane_cross == 0
-    assert fitter.update(model_at(-1.0), V_EGO, 0.0).lane_cross == 0    # left line 0.65 m from the centerline
-    assert fitter.update(model_at(-1.3), V_EGO, 0.0).lane_cross == -1   # left line 0.35 m away
-    assert fitter.update(model_at(-1.05), V_EGO, 0.0).lane_cross == -1  # held inside the hysteresis band
-    assert fitter.update(model_at(1.3), V_EGO, 0.0).lane_cross == 1     # handed over: now over the right line
-    assert fitter.update(model_at(0.8), V_EGO, 0.0).lane_cross == 0
+    for y in np.arange(0.0, 1.5, 0.04):
+      dl = self._drive(fitter, [y])[-1]
+      assert dl.offsets == dash_offsets(y)
+      assert dl.lane_cross == 0
+
+  def test_lane_handover_is_one_jump(self):
+    # Left lane change as the model reports it (route 0000001a, 12:17:35): the old lane slides right under the
+    # car, then the lane center moves to the next lane in uneven steps over several model frames.
+    fitter = lane_path.LanePathFitter()
+    self._drive(fitter, [0.0, 0.05, 0.1])
+    old = dash_offsets(0.1)
+    morph = [-0.2, -0.7, -1.55, -1.85, -2.5, -2.6]
+    shown = [dl.offsets for dl in self._drive(fitter, morph + [-2.6] * 5)]
+    jump = shown.index(dash_offsets(-2.6))
+    assert jump >= 2 * len(morph)                     # not before the model has settled
+    assert all(o == old for o in shown[:jump])        # old lane held still, nothing in between
+    assert all(o == dash_offsets(-2.6) for o in shown[jump:])
+
+  def test_lane_cross_is_one_hud_frame_on_the_crossed_side(self):
+    for way, flag in ((-1.0, -1), (1.0, 1)):          # lane lateral grows to the right
+      fitter = lane_path.LanePathFitter()
+      self._drive(fitter, [0.0])
+      dls = self._drive(fitter, [way * y for y in (0.9, 1.8, 2.7)] + [way * 2.7] * 20)
+      flags = [dl.lane_cross for dl in dls]
+      first = next(i for i, dl in enumerate(dls) if dl.offsets == dash_offsets(way * 2.7))
+      assert flags[:first] == [0] * first
+      assert flags[first:first + lane_path.LANE_CROSS_PULSE_TICKS] == [flag] * lane_path.LANE_CROSS_PULSE_TICKS
+      assert not any(flags[first + lane_path.LANE_CROSS_PULSE_TICKS:])
+
+  def test_short_model_jump_is_not_a_handover(self):
+    # under a lane width: held while it moves, then slid over without a flag
+    fitter = lane_path.LanePathFitter()
+    self._drive(fitter, [0.0])
+    dls = self._drive(fitter, [0.5, 1.0] + [1.0] * 30)
+    assert not any(dl.lane_cross for dl in dls)
+    near = [dl.offsets[0] for dl in dls]
+    assert near[-1] == dash_offsets(1.0)[0]
+    assert max(abs(a - b) for a, b in zip(near, near[1:], strict=False)) <= 1
 
   def test_lane_cross_packs_the_crossed_side(self):
     packer = SimpleNamespace(make_can_msg=lambda name, bus, values: values)
