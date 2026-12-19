@@ -438,7 +438,8 @@ class LanePathFitter:
     step = 0.0 if prev is None else float((center - prev)[:LANE_HANDOVER_NEAR_PTS].mean())
     self._lag -= step
     if self._held is None:
-      if abs(self._lag) > LANE_HOLD_ON_M and abs(step) > LANE_HOLD_STEP_M and step * self._lag < 0.0:
+      if (prev is not None and abs(self._lag) > LANE_HOLD_ON_M and abs(step) > LANE_HOLD_STEP_M
+          and step * self._lag < 0.0):
         self._held = prev + (self._lag + step)
         self._hold_ticks = self._settle_ticks = 0
       else:
@@ -448,6 +449,7 @@ class LanePathFitter:
     self._hold_ticks += 1
     self._settle_ticks = 0 if abs(step) > LANE_HOLD_STEP_M else self._settle_ticks + 1
     if self._settle_ticks < LANE_HOLD_SETTLE_TICKS and self._hold_ticks < LANE_HOLD_MAX_TICKS:
+      assert self._held is not None
       return self._held
     self._held = None
     if abs(self._lag) > LANE_HANDOVER_MIN_SHIFT_M:
