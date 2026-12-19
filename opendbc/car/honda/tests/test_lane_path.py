@@ -212,9 +212,33 @@ class TestHudDashCalib(unittest.TestCase):
     assert lane_path.hud_lat_scale(False, 30.0) == lane_path.dash_calib(False).lat_scale
 
   def test_lead_on_lane_center_maps_near_zero_hud_lat(self):
-    m = model_at(2.0)  # centerline at y=2m matches lead yRel 2m at bumper
-    y = lane_path.hud_lead_lateral_m(2.0, 10.0, m, canfd=False)
+    m = model_at(2.0)  # lane center 2 m to the right (modelV2 sign) = a lead at yRel -2 m (+left)
+    y = lane_path.hud_lead_lateral_m(-2.0, 10.0, m, canfd=False)
     assert abs(y) < 0.05
+
+  def test_lead_in_next_lane_is_drawn_on_its_side(self):
+    # Right lane change (route 00000022, 13:54:50): the old lane is 2 m to the left, the lead is ahead in
+    # the lane being entered, so it belongs a lane to the right (negative) of the drawn lane, not to the left.
+    m = model_at(-2.0)
+    assert lane_path.lead_lateral_offset_m(-0.5, 30.0, m) == -2.5
+
+  def test_lead_stays_put_while_the_old_lane_is_held(self):
+    # The dash keeps the old lane while the model hands the lane over, then crosses over in one jump:
+    # the lead must move against the lane with that jump, not earlier and not gradually.
+    packer = SimpleNamespace(make_can_msg=lambda name, bus, values: values)
+    fitter, author = lane_path.LanePathFitter(), hud_objects.HudObjectAuthor()
+    lead = hud_objects.ModelLead(True, 30.0, 2.6, 0.0, prob=0.9)   # centered in the lane being entered
+    near, lat = [], []
+    for tick, y in enumerate([0.0] * 10 + [-0.2, -0.2, -0.7, -0.7, -1.55, -1.55, -2.5, -2.5] + [-2.6] * 30):
+      model = model_at(y)
+      dl = fitter.update(model, V_EGO, 0.0)
+      msg = author.create(packer, 0, lead, None, 1, 0.02 * tick, model=model, center_lat=dl.center)
+      near.append(dl.offsets[0])
+      lat.append(msg["LAT_DIST"])
+    jump = near.index(dash_offsets(-2.6)[0])
+    assert all(abs(v - lat[0]) < 0.02 for v in lat[:jump])
+    assert all(abs(v) < 0.02 for v in lat[jump:])
+    assert abs(lat[0] - lane_path.hud_lat_scale(False) * 2.6) < 0.02
 
 
 class TestCenterLateralCost(unittest.TestCase):

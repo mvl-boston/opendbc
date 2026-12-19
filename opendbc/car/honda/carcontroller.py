@@ -1412,7 +1412,8 @@ class CarController(CarControllerBase):
       if self.CP.openpilotLongitudinalControl:
         # For OP long, replace lead car and forward rest of objects
         hud_msg = self.hud_object_author.create(self.packer, self.CAN.lkas, lead, tracks, mux, now_nanos * 1e-9,
-                                                extra_leads=leads[1:], canfd=canfd, model=self.model)
+                                                extra_leads=leads[1:], canfd=canfd, model=self.model,
+                                                center_lat=self.dash_lane.center)
       else:
         # For ACC, forward objects but with our mux
         hud_msg = hud_objects.forward_hud_object(self.packer, self.CAN.lkas, mux, tracks)
