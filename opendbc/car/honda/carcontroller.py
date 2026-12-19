@@ -34,6 +34,30 @@ def compute_gb_honda_bosch(accel, speed):
   return 0.0, 0.0
 
 
+# Bosch: below this speed a brake request is never turned into gas by the hill and learned offsets (see bosch_wire_gas_force)
+BOSCH_BRAKE_HOLD_SPEED_BP = [2.0, 4.0]  # m/s: full effect below the first, none above the second
+BOSCH_BRAKE_HOLD_MARGIN = 0.2           # m/s^2: the offsets may add at most this much to a request that is not positive
+
+
+def bosch_wire_gas_force(gas_pedal_force, request, v_ego, stopping):
+  """The gas force that picks gas or brake on the wire (ACC_CONTROL GAS_COMMAND / BRAKE_REQUEST) for Bosch.
+
+  gas_pedal_force is the request plus the wind, hill and learned (gasalpha) offsets. On a believed uphill those offsets
+  can exceed a light brake request, so a request of -0.3 to -0.7 m/s^2 dropped BRAKE_REQUEST and sent gas while the car
+  was crawling to a stop: it rolled forward and stopped a second time (TLX 2G, route 00000003--0e575173b1, 370.0 s and
+  372.2 s, pitch +4.4 deg, the second one inside the stopping state).
+
+  Near a stop, with a request that is not positive, the offsets may add at most BOSCH_BRAKE_HOLD_MARGIN: a request below
+  -0.2 always keeps the brake on, and from -0.2 to 0 the gas comes in from zero. Faded out between 2 and 4 m/s so there
+  is no step at a speed threshold; always in full while stopping. A positive request (pulling away uphill) and
+  everything above 4 m/s keep the full offsets. It only ever lowers the force: it can add braking, never gas."""
+  if request > 0.0:
+    return gas_pedal_force
+  capped = min(gas_pedal_force, request + BOSCH_BRAKE_HOLD_MARGIN)
+  weight = 1.0 if stopping else float(np.interp(v_ego, BOSCH_BRAKE_HOLD_SPEED_BP, [1.0, 0.0]))
+  return gas_pedal_force - (gas_pedal_force - capped) * weight
+
+
 def compute_gb_honda_nidec(accel, speed, creep_factor):
   creep_brake = 0.0
   creep_speed = 2.3
@@ -1192,7 +1216,11 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             else:
               self.gasfactor_before_gasmax = self.gasfactor
               self.windfactor_before_gasmax = self.windfactor
-          self.gas = float(np.interp((gas_pedal_force) * self.gasfactor,
+          # what goes on the wire: near a stop the offsets never turn a brake request into gas. The learners above
+          # keep reading the uncapped force.
+          wire_gas_force = bosch_wire_gas_force(gas_pedal_force, accel, CS.out.vEgo,
+                                                actuators.longControlState == LongCtrlState.stopping)
+          self.gas = float(np.interp(wire_gas_force * self.gasfactor,
                                      [0, self.params.BOSCH_GAS_LOOKUP_BP[1]], self.params.BOSCH_GAS_LOOKUP_V))
 
           # limit gas ramp to 60 units per frame, matches stock.  Higher sometimes causes powertrain to ignore gas command.
@@ -1206,7 +1234,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           # frames of the radar going silent (see the deferred radar disable above)
           if not (self.CP.flags & HondaFlags.BOSCH_CANFD and CS.stock_acc_alive):
             can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
-                                                          self.stopping_counter, self.CP, gas_pedal_force))
+                                                          self.stopping_counter, self.CP, wire_gas_force))
         elif not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL):
           apply_brake = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
           if (apply_brake > 0) and (actuators.longControlState == LongCtrlState.pid) and (CS.out.vEgo > 1e-5) and (not CS.out.stockAeb):
