@@ -23,6 +23,11 @@ class CarInterface(CarInterfaceBase):
   DRIVABLE_GEARS = (structs.CarState.GearShifter.sport, structs.CarState.GearShifter.brake,)
 
   @staticmethod
+  def _torque_lateral(ret: structs.CarParams, candidate: str):
+    """Unified torque lateral: seeds from torque_data; HondaLateralModel learners refine on the car."""
+    CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+
+  @staticmethod
   def get_pid_accel_limits(CP, CP_SP, current_speed, cruise_speed):
     if CP.carFingerprint in HONDA_BOSCH:
       return CarControllerParams.BOSCH_ACCEL_MIN, CarControllerParams.BOSCH_ACCEL_MAX
@@ -154,7 +159,7 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate in (CAR.HONDA_CRV_6G):
       ret.steerActuatorDelay = 0.15
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate)
       ret.wheelSpeedFactor = 1.025
 
     elif candidate == CAR.HONDA_FIT:
@@ -178,7 +183,7 @@ class CarInterface(CarInterfaceBase):
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.ACURA_RDX_3G_MMR:
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
@@ -244,7 +249,7 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate == CAR.HONDA_FIT_4G:
       ret.steerActuatorDelay = 0.15
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate)
 
     elif candidate == CAR.ACURA_ADX:
       ret.steerActuatorDelay = 0.15
@@ -258,7 +263,7 @@ class CarInterface(CarInterfaceBase):
 
     else:
       ret.steerActuatorDelay = 0.15
-      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      CarInterface._torque_lateral(ret, candidate)
 
     if candidate == CAR.HONDA_PILOT_4G:
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]

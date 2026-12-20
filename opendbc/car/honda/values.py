@@ -3,7 +3,7 @@ from enum import Enum, IntFlag
 
 from opendbc.car import Bus, CarSpecs, DbcDict, PlatformConfig, Platforms, structs, uds
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column, SupportType
+from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, StdQueries, p16
 
 Ecu = structs.CarParams.Ecu
@@ -36,44 +36,55 @@ class CarControllerParams:
   BOSCH_GAS_LOOKUP_V = [0, 1600]
 
   STEER_STEP = 1  # 100 Hz
-  STEER_DELTA_UP = 3  # min/max in 0.33s for all Honda
-  STEER_DELTA_DOWN = 3
+  # No STEER_DELTA_UP/DOWN: the steer torque rate is bounded by ISO 11270 lateral jerk through the
+  # identified lateral plant model instead (opendbc/car/honda/lateral_model.py, HondaLateralModel.limit).
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
 
   def __init__(self, CP):
-    if CP.carFingerprint in (CAR.ACURA_TLX_1G, CAR.HONDA_ACCORD_9G):
-      self.STEER_MAX = 239
-    elif CP.carFingerprint == CAR.ACURA_MDX_3G:
-      self.STEER_MAX = 433
-    elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
-      self.STEER_MAX = 1000
-    elif CP.carFingerprint == CAR.ACURA_ILX:
-      self.STEER_MAX = 3840
-    elif CP.carFingerprint in (CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR):
-      self.STEER_MAX = 4096
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA, CAR.ACURA_ADX):
-      self.STEER_MAX = 5120
-    elif CP.carFingerprint == CAR.HONDA_CRV_6G:
-      self.STEER_MAX = 5100
-    elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
-                               CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
-      self.STEER_MAX = 12789
-    elif CP.carFingerprint in (CAR.ACURA_RLX_PRE_MMR, CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX):
-      self.STEER_MAX = 32767
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_ACCORD,
-                               CAR.HONDA_CRV_HYBRID, CAR.HONDA_CRV_5G, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
-                               CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
-                               CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
-                               CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.HONDA_PRELUDE_6G, CAR.ACURA_TLX_2G_MMR):
-      self.STEER_MAX = 4096
-    elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX):
-      self.STEER_MAX = 32767  # TODO: determine if there is a dead zone at the top end
-    elif CP.carFingerprint == CAR.HONDA_PILOT_4G_MMR:
-      self.STEER_MAX = 3628
+    # Custom-EPS cars with a nonlinear command map get explicit (request, command) breakpoints; everything else is linear.
+    if CP.carFingerprint == CAR.ACURA_TLX_1G:
+      torque_bp, torque_v = [0, 179, 239], [0, 179, 830]
     else:
-      # Odyssey MMR uses up to 2560 for LKA; higher RDM commands are nonlinear and also apply brake drag.
-      self.STEER_MAX = 2560
+      if CP.carFingerprint == CAR.HONDA_ACCORD_9G:
+        steer_max = 239
+      elif CP.carFingerprint == CAR.ACURA_MDX_3G:
+        steer_max = 239
+      elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
+        steer_max = 1000  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint in (CAR.HONDA_CIVIC, CAR.HONDA_CLARITY):
+        steer_max = 2560
+      elif CP.carFingerprint == CAR.ACURA_ILX:
+        steer_max = 3840  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint == CAR.ACURA_RDX_3G:
+        steer_max = 4096  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint == CAR.ACURA_RDX_3G_MMR:
+        steer_max = 4096
+      elif CP.carFingerprint == CAR.HONDA_CRV_6G:
+        steer_max = 5100
+      elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA, CAR.ACURA_ADX):
+        steer_max = 5120  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
+                                 CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
+        steer_max = 12789
+      elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX_PRE_MMR):
+        steer_max = 32767  # TODO: determine if there is a dead zone at the top end
+      elif CP.carFingerprint == CAR.ACURA_RLX:
+        steer_max = 12835
+      elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_PRELUDE_6G, CAR.HONDA_ACCORD,
+                                 CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
+                                 CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
+                                 CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
+                                 CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_TLX_2G_MMR):
+        steer_max = 4096  # TODO: determine if there is a dead zone at the top end
+      else:
+        steer_max = 3840
+      torque_bp, torque_v = [0, steer_max], [0, steer_max]
 
+    self.STEER_MAX = torque_bp[-1]
+    assert torque_bp[0] == 0
+    assert torque_v[0] == 0
+    self.STEER_LOOKUP_BP = [v * -1 for v in torque_bp][1:][::-1] + list(torque_bp)
+    self.STEER_LOOKUP_V = [v * -1 for v in torque_v][1:][::-1] + list(torque_v)
 
 class HondaSafetyFlags(IntFlag):
   ALT_BRAKE = 1
@@ -85,7 +96,6 @@ class HondaSafetyFlags(IntFlag):
   # RLX: a bridge panda relays the stock camera's LKAS_HUD from the steer bus onto the powertrain bus
   RLX_STEER_BRIDGE = 64
   NO_ENGINE_DATA_MSG = 128
-  INSIGHT_GAS = 256
 
 
 class HondaFlags(IntFlag):
@@ -146,13 +156,6 @@ class HondaCarDocs(CarDocs):
     if CP.alphaLongitudinalAvailable:
       self.footnotes.append(Footnote.HONDA_ALPHALONG)
 
-    if CP.carFingerprint in (CAR.HONDA_CLARITY,):
-      self.car_parts = CarParts.common([CarHarness.honda_clarity])
-      self.car_parts.custom_parts_url = "https://shop.retropilot.org/product/honda-clarity-proxy-board-kit"
-      self.support_type: SupportType = SupportType.COMMUNITY
-      self.support_link = "community"
-
-
 class Footnote(Enum):
   CIVIC_DIESEL = CarFootnote(
     "2019 Honda Civic 1.6L Diesel Sedan does not have ALC below 12mph.",
@@ -160,9 +163,6 @@ class Footnote(Enum):
   HONDA_ALPHALONG = CarFootnote(
     "Enabling longitudinal control (alpha) will disable all CMBS functionality, including AEB and FCW.",
     Column.LONGITUDINAL)
-  TRAFFIC_JAM_ASSIST = CarFootnote(
-    "ALC is supported below 45mph only when following a lead car.",
-    Column.FSR_STEERING)
 
 
 @dataclass
@@ -217,7 +217,7 @@ class CAR(Platforms):
   )
   HONDA_ACCORD_11G = HondaBoschCANFDPlatformConfig(
     [
-      HondaCarDocs("Honda Accord 2023-26", "All"),
+      HondaCarDocs("Honda Accord 2023-25", "All"),
       HondaCarDocs("Honda Accord Hybrid 2023-26", "All"),
   ],
     CarSpecs(wheelbase=2.83, steerRatio=16.7, centerToFrontRatio=0.39),
@@ -277,7 +277,7 @@ class CAR(Platforms):
     flags=HondaFlags.BOSCH_RADARLESS,
   )
   HONDA_CITY_7G = HondaBoschPlatformConfig(
-    [HondaCarDocs("Honda City (Brazil only) 2023-25", "All")],
+    [HondaCarDocs("Honda City (Brazil only) 2023", "All")],
     CarSpecs(wheelbase=2.6, steerRatio=19.0, centerToFrontRatio=0.41, minSteerSpeed=23. * CV.KPH_TO_MS),
     {Bus.pt: 'honda_bosch_radarless_generated'},
     flags=HondaFlags.BOSCH_RADARLESS | HondaFlags.LKAS_MINSPEED_CUTOFF
@@ -288,7 +288,7 @@ class CAR(Platforms):
     {Bus.pt: 'acura_rdx_2020_can_generated'},
   )
   ACURA_RDX_3G_MMR = HondaBoschPlatformConfig(
-    [HondaCarDocs("Acura RDX 2022-26", "All", min_steer_speed=70. * CV.KPH_TO_MS)],
+    [HondaCarDocs("Acura RDX 2022-24", "All", min_steer_speed=70. * CV.KPH_TO_MS)],
     CarSpecs(wheelbase=2.75, centerToFrontRatio=0.41, steerRatio=16.2),
     {Bus.pt: 'acura_rdx_2020_can_generated'},
     flags=HondaFlags.BOSCH_ALT_RADAR,
@@ -315,7 +315,7 @@ class CAR(Platforms):
   # Mid-Model Refresh has more powerful EPS
   HONDA_PILOT_4G_MMR = HondaBoschCANFDPlatformConfig(
     [HondaCarDocs("Honda Pilot 2026", "All")],
-    CarSpecs(wheelbase=2.89, centerToFrontRatio=0.442, steerRatio=17.5),
+    CarSpecs(wheelbase=2.89, centerToFrontRatio=0.442, steerRatio=19.2),
   )
   HONDA_PASSPORT_4G = HondaBoschCANFDPlatformConfig(
     [HondaCarDocs("Honda Passport 2026", "All")],
@@ -330,7 +330,7 @@ class CAR(Platforms):
     flags=HondaFlags.BOSCH_RADARLESS,
   )
   ACURA_MDX_4G = HondaBoschPlatformConfig(
-    [HondaCarDocs("Acura MDX 2022-24", "All", min_steer_speed=70. * CV.KPH_TO_MS)],
+    [HondaCarDocs("Acura MDX 2022-24", "All")],
     CarSpecs(wheelbase=2.89, steerRatio=15.8, centerToFrontRatio=0.428),  # as spec
     {Bus.pt: 'honda_common_canfd_generated'}, # not CANFD car but shares same dbc
     flags=HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_TJA_CONTROL,
@@ -347,19 +347,19 @@ class CAR(Platforms):
     flags=HondaFlags.BOSCH_ALT_RADAR,
   )
   ACURA_TLX_2G = HondaBoschPlatformConfig(
-    [HondaCarDocs("Acura TLX 2021-23", "All")],
+    [HondaCarDocs("Acura TLX 2021-22", "All")],
     CarSpecs(wheelbase=2.87, steerRatio=14.0, centerToFrontRatio=0.43),
     {Bus.pt: 'honda_civic_hatchback_ex_2017_can_generated'},
     flags=HondaFlags.BOSCH_ALT_RADAR,
   )
   # mid-model refresh
   ACURA_TLX_2G_MMR = HondaBoschCANFDPlatformConfig(
-    [HondaCarDocs("Acura TLX 2024-25", "All")],
+    [HondaCarDocs("Acura TLX 2025", "All")],
     CarSpecs(wheelbase=2.87, centerToFrontRatio=0.43, steerRatio=13.7),
   )
   ACURA_ADX = HondaBoschPlatformConfig(
     [HondaCarDocs("Acura ADX 2025-26", "All")],
-    CarSpecs(wheelbase=2.65, steerRatio=16.6, centerToFrontRatio=0.43),
+    CarSpecs(wheelbase=2.65, steerRatio=17.6, centerToFrontRatio=0.43),
     {Bus.pt: 'honda_bosch_radarless_generated'},
     flags=HondaFlags.BOSCH_RADARLESS
   )
@@ -375,19 +375,25 @@ class CAR(Platforms):
   )
   ACURA_INTEGRA = HondaBoschPlatformConfig(
     [HondaCarDocs("Acura Integra 2023-26", "All")],
-    CarSpecs(wheelbase=2.5, centerToFrontRatio=0.5, steerRatio=15.5),
+    CarSpecs(wheelbase=2.5, centerToFrontRatio=0.5, steerRatio=15.5,),
     {Bus.pt: 'honda_bosch_radarless_generated'},
-    flags=HondaFlags.BOSCH_RADARLESS
+    flags=HondaFlags.BOSCH_RADARLESS,
   )
 
   # Nidec Cars
   ACURA_ILX = HondaNidecPlatformConfig(
     [
       HondaCarDocs("Acura ILX 2016-18", "Technology Plus Package or AcuraWatch Plus", min_steer_speed=25. * CV.MPH_TO_MS),
-      HondaCarDocs("Acura ILX 2019-22", "All", min_steer_speed=25. * CV.MPH_TO_MS),
+      HondaCarDocs("Acura ILX 2019", "All", min_steer_speed=25. * CV.MPH_TO_MS),
     ],
     CarSpecs(wheelbase=2.67, steerRatio=18.61, centerToFrontRatio=0.37, tireStiffnessFactor=0.72),  # 15.3 is spec end-to-end
     radar_dbc_dict('acura_ilx_2016_can_generated'),
+    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
+  )
+  HONDA_ACCORD_9G = HondaNidecPlatformConfig(
+    [], # don't add to cardocs since custom steering board
+    CarSpecs(wheelbase=2.78, steerRatio=17.5, centerToFrontRatio=0.37),  # as spec
+    radar_dbc_dict('honda_accord_2017_can_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
   )
   HONDA_CRV = HondaNidecPlatformConfig(
@@ -412,7 +418,7 @@ class CAR(Platforms):
     [HondaCarDocs("Honda Fit 2018-20", min_steer_speed=12. * CV.MPH_TO_MS)],
     CarSpecs(wheelbase=2.53, steerRatio=13.06, centerToFrontRatio=0.39, tireStiffnessFactor=0.75),
     radar_dbc_dict('acura_ilx_2016_can_generated'),
-    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES
+    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
   )
   HONDA_FREED = HondaNidecPlatformConfig(
     [HondaCarDocs("Honda Freed 2020", min_steer_speed=12. * CV.MPH_TO_MS)],
@@ -447,6 +453,26 @@ class CAR(Platforms):
     radar_dbc_dict('acura_rdx_2018_can_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
   )
+  ACURA_MDX_3G = HondaNidecPlatformConfig(
+    [], # don't add to cardocs since custom steering board # TODO: find remaining fingerprints
+    CarSpecs(wheelbase=2.82, steerRatio=16.8, centerToFrontRatio=0.428),  # as spec, learned steerRatio
+    radar_dbc_dict('acura_mdx_3g_can_generated'),
+    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
+  )
+  ACURA_RLX_PRE_MMR = HondaNidecPlatformConfig(
+    # 2017 RLX Sport Hybrid. Don't add to cardocs: the EPS is on a separate steer bus; a
+    # pre-flashed red panda bridges steer messages onto the powertrain bus this code sees
+    [],
+    CarSpecs(wheelbase=2.85, centerToFrontRatio=0.43, steerRatio=18.3),
+    radar_dbc_dict('acura_rlx_2017_can_generated'),
+    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
+  )
+  ACURA_RLX = HondaNidecPlatformConfig(
+    [HondaCarDocs("Acura RLX Hybrid 2018")],
+    CarSpecs(wheelbase=2.85, steerRatio=14.35, centerToFrontRatio=0.43, tireStiffnessFactor=0.82),
+    radar_dbc_dict('honda_odyssey_twn_2018_generated'),
+    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
+  )
   HONDA_PILOT = HondaNidecPlatformConfig(
     [
       HondaCarDocs("Honda Pilot 2016-22", min_steer_speed=12. * CV.MPH_TO_MS),
@@ -468,86 +494,70 @@ class CAR(Platforms):
     radar_dbc_dict('honda_civic_touring_2016_can_generated'),
     flags=HondaFlags.HAS_ALL_DOOR_STATES
   )
-  ACURA_RLX = HondaNidecPlatformConfig(
-    [HondaCarDocs("Acura RLX Hybrid 2018")],
-    CarSpecs(wheelbase=2.85, steerRatio=18.7, centerToFrontRatio=0.43, tireStiffnessFactor=0.99),
-    radar_dbc_dict('honda_odyssey_twn_2018_generated'),
-    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
-  )
-
-  # port extensions
-  HONDA_ACCORD_9G = HondaNidecPlatformConfig(
-    [
-      HondaCarDocs("Honda Accord 2016-17"),
-      HondaCarDocs("Honda Accord Hybrid 2017", "All"),
-    ],
-    CarSpecs(wheelbase=2.78, steerRatio=17.5, centerToFrontRatio=0.37),  # as spec
-    radar_dbc_dict('honda_accord_2017_can_ext_generated'),
-    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
-  )
-  HONDA_CLARITY = HondaNidecPlatformConfig(
-    [HondaCarDocs("Honda Clarity 2018-21", "All", min_steer_speed=3. * CV.MPH_TO_MS)],
-    CarSpecs(wheelbase=2.75, centerToFrontRatio=0.4, steerRatio=16.5),
-    radar_dbc_dict('honda_clarity_hybrid_2018_can_generated'),
-    flags=HondaFlags.HAS_ALL_DOOR_STATES,
-  )
-  ACURA_MDX_3G = HondaNidecPlatformConfig(
-    [
-      HondaCarDocs("Acura MDX 2014-16", "Advance Package"),
-      HondaCarDocs("Acura MDX 2017-20", "All"),
-      HondaCarDocs("Acura MDX Hybrid 2017-20", "All"),
-    ],
-    CarSpecs(wheelbase=2.82, steerRatio=16.8, centerToFrontRatio=0.428),  # as spec, learned steerRatio
-    radar_dbc_dict('acura_mdx_3g_can_generated'),
-    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
-  )
   ACURA_TLX_1G = HondaNidecPlatformConfig(
-    [
-      HondaCarDocs("Acura TLX 2015-17", "Advance Package"),
-      HondaCarDocs("Acura TLX 2018-20", "All"),
-    ],
+    [], # don't add to cardocs since custom steering board
     CarSpecs(wheelbase=2.78, steerRatio=17.0, centerToFrontRatio=0.40, tireStiffnessFactor=0.18),
     radar_dbc_dict('acura_mdx_3g_can_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
   )
-  ACURA_RLX_PRE_MMR = HondaNidecPlatformConfig(
-    # 2017 RLX Sport Hybrid. Don't add to cardocs: the EPS is on a separate steer bus; a
-    # pre-flashed red panda bridges steer messages onto the powertrain bus this code sees
-    [],
-    CarSpecs(wheelbase=2.85, centerToFrontRatio=0.43, steerRatio=18.3),
-    radar_dbc_dict('acura_rlx_2017_can_generated'),
-    flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
+  HONDA_CLARITY = HondaNidecPlatformConfig(
+    [HondaCarDocs("Honda Clarity 2018-21", min_steer_speed=12. * CV.MPH_TO_MS)],
+    CarSpecs(wheelbase=2.75, centerToFrontRatio=0.4, steerRatio=16.5),
+    radar_dbc_dict('honda_clarity_hybrid_2018_can_generated'),
+    flags=HondaFlags.HAS_ALL_DOOR_STATES,
   )
 
 
-DBC = CAR.create_dbc_map()
-
+HONDA_NIDEC_ALT_PCM_ACCEL = frozenset(c for c in CAR if c.config.flags & HondaFlags.NIDEC_ALT_PCM_ACCEL)
+HONDA_NIDEC_ALT_SCM_MESSAGES = frozenset(c for c in CAR if c.config.flags & HondaFlags.NIDEC_ALT_SCM_MESSAGES)
 HONDA_BOSCH = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH)
-HONDA_BOSCH_ALT_RADAR = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_ALT_RADAR)
 HONDA_BOSCH_RADARLESS = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_RADARLESS)
 HONDA_BOSCH_CANFD = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_CANFD)
+HONDA_BOSCH_ALT_RADAR = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_ALT_RADAR)
+HONDA_BOSCH_TJA_CONTROL = frozenset(c for c in CAR if c.config.flags & HondaFlags.BOSCH_TJA_CONTROL)
+HONDA_LKAS_MINSPEED_CUTOFF = frozenset(c for c in CAR if c.config.flags & HondaFlags.LKAS_MINSPEED_CUTOFF)
+
+
+DBC = CAR.create_dbc_map()
 
 
 STEER_THRESHOLD = {
   # default is 1200, overrides go here
   CAR.ACURA_RDX: 400,
   CAR.HONDA_CRV_EU: 400,
-  CAR.HONDA_ACCORD_11G: 600,
-  CAR.HONDA_PILOT_4G: 600,
-  CAR.HONDA_PILOT_4G_MMR: 600,
-  CAR.HONDA_PASSPORT_4G: 600,
-  CAR.ACURA_MDX_4G_MMR: 600,
   CAR.HONDA_CRV: 600,
-  CAR.HONDA_CRV_6G: 600,
-  CAR.HONDA_CITY_7G: 600,
-  CAR.HONDA_PASSPORT_4G: 600,
-  CAR.HONDA_NBOX_2G: 600,
-  CAR.HONDA_ODYSSEY_5G_MMR: 600,
-  # port extensions
   CAR.HONDA_ACCORD_9G: 30,
-  CAR.ACURA_MDX_3G: 400,
+  CAR.ACURA_MDX_3G: 300,
   CAR.ACURA_TLX_1G: 200,
   CAR.ACURA_RLX_PRE_MMR: 2400,
+  CAR.ACURA_ADX: 600,
+  CAR.ACURA_INTEGRA: 600,
+  CAR.ACURA_MDX_4G: 600,
+  CAR.ACURA_MDX_4G_MMR: 600,
+  CAR.ACURA_RDX_3G: 600,
+  CAR.ACURA_RDX_3G_MMR: 600,
+  CAR.ACURA_TLX_2G: 600,
+  CAR.ACURA_TLX_2G_MMR: 600,
+  CAR.HONDA_ACCORD: 600,
+  CAR.HONDA_ACCORD_11G: 600,
+  CAR.HONDA_CITY_7G: 600,
+  CAR.HONDA_CIVIC_2022: 600,
+  CAR.HONDA_CIVIC_BOSCH: 600,
+  CAR.HONDA_CIVIC_BOSCH_DIESEL: 600,
+  CAR.HONDA_CRV_5G: 600,
+  CAR.HONDA_CRV_6G: 600,
+  CAR.HONDA_CRV_HYBRID: 600,
+  CAR.HONDA_E: 600,
+  CAR.HONDA_E_ADVANCE: 600,
+  CAR.HONDA_FIT_4G: 600,
+  CAR.HONDA_HRV_3G: 600,
+  CAR.HONDA_INSIGHT: 600,
+  CAR.HONDA_NBOX_2G: 600,
+  CAR.HONDA_ODYSSEY_5G_MMR: 600,
+  CAR.HONDA_PASSPORT_4G: 600,
+  CAR.HONDA_PILOT_4G: 600,
+  CAR.HONDA_PILOT_4G_MMR: 600,
+  CAR.HONDA_PRELUDE_6G: 600,
 }
 
 
@@ -558,7 +568,7 @@ HONDA_ALT_VERSION_RESPONSE = bytes([uds.SERVICE_TYPE.READ_DATA_BY_IDENTIFIER + 0
 
 
 FW_QUERY_CONFIG = FwQueryConfig(
-  fw_version_regex=br"[A-Z0-9]{5}(-|,)[A-Z0-9]{3}(-|,)[A-Z0-9]{4}(\x00){2}$",
+  fw_version_regex=br"[A-Z0-9]{5}-[A-Z0-9]{3}(-|,)[A-Z0-9]{4}(\x00){2}$",
   requests=[
     # Currently used to fingerprint
     Request(
@@ -593,11 +603,12 @@ FW_QUERY_CONFIG = FwQueryConfig(
   # Note that we still attempt to match with them when they are present
   # This is or'd with (ALL_ECUS - ESSENTIAL_ECUS) from fw_versions.py
   non_essential_ecus={
-    Ecu.eps: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_MDX_4G, CAR.HONDA_CRV_SA, CAR.ACURA_MDX_3G,
-              CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR,
+    Ecu.eps: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_MDX_4G,
+              CAR.HONDA_CRV_SA, CAR.ACURA_MDX_3G, CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
     Ecu.vsa: [CAR.ACURA_RDX_3G, CAR.HONDA_ACCORD, CAR.HONDA_CIVIC, CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_E,
-              CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G, CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR, CAR.ACURA_RLX,
+              CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G,
+              CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR, CAR.ACURA_MDX_3G, CAR.ACURA_RLX,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
   },
   extra_ecus=[
