@@ -239,13 +239,14 @@ class TestHondaNidecSafetyBase(HondaBase):
           self.assertEqual(send, self._tx(self._send_acc_hud_msg(pcm_gas, pcm_speed)))
 
   def test_fwd_hook(self):
+    base_blacklist = type(self).FWD_BLACKLISTED_ADDRS[2]
     # normal operation, not forwarding AEB
-    self.FWD_BLACKLISTED_ADDRS[2].append(0x1FA)
+    self.FWD_BLACKLISTED_ADDRS = {2: [*base_blacklist, 0x1FA]}
     self.safety.set_honda_fwd_brake(False)
     super().test_fwd_hook()
 
-    # forwarding AEB brake signal
-    self.FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x194, 0x33D, 0x30C]}
+    # forwarding AEB brake signal (blocklist matches class: no 0x30C when openpilot doesn't TX ACC_HUD)
+    self.FWD_BLACKLISTED_ADDRS = {2: list(base_blacklist)}
     self.safety.set_honda_fwd_brake(True)
     super().test_fwd_hook()
 
@@ -338,16 +339,6 @@ class TestHondaNidecNoAccHudSafety(TestHondaNidecPcmAltSafety):
   def test_acc_hud_safety_check(self):
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(self._send_acc_hud_msg(1, 1)))
-
-  def test_fwd_hook(self):
-    self.FWD_BLACKLISTED_ADDRS[2].append(0x1FA)
-    self.safety.set_honda_fwd_brake(False)
-    super(HondaBase, self).test_fwd_hook()
-
-    # Stock ACC_HUD isn't relay-blocked when openpilot doesn't TX 0x30C
-    self.FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x194, 0x33D]}
-    self.safety.set_honda_fwd_brake(True)
-    super(HondaBase, self).test_fwd_hook()
 
 
 # ********************* Honda Bosch **********************
