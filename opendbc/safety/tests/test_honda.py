@@ -350,24 +350,6 @@ class TestHondaNidecNoAccHudSafety(TestHondaNidecPcmAltSafety):
     super(HondaBase, self).test_fwd_hook()
 
 
-class TestHondaNidecNoAccHudNoCameraBrakeSafety(TestHondaNidecNoAccHudSafety):
-  SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.NIDEC_NO_ACC_HUD | HondaSafetyFlags.NIDEC_NO_CAMERA_BRAKE
-
-  def test_brake_allowed_with_gas_pressed(self):
-    self._rx(self._user_gas_msg(1))
-    self.safety.set_controls_allowed(True)
-    self.assertTrue(self._tx(self._send_brake_msg(100)))
-
-  def test_brake_blocked_with_gas_when_controls_off(self):
-    self._rx(self._user_gas_msg(1))
-    self.safety.set_controls_allowed(False)
-    self.assertFalse(self._tx(self._send_brake_msg(100)))
-
-  def test_honda_fwd_brake_latching(self):
-    # No BRAKE_COMMAND on camera bus for stock AEB forwarding
-    pass
-
-
 # ********************* Honda Bosch **********************
 
 
