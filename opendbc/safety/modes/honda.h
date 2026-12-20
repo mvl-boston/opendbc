@@ -143,12 +143,13 @@ static void honda_rx_hook(const CANPacket_t *msg) {
 static bool honda_nidec_brake_checks(int desired_brake, const LongitudinalLimits limits) {
   // Without ACC_HUD, openpilot can't command gas. Only skip the gas-interlock from
   // get_longitudinal_allowed() when the camera bus doesn't publish BRAKE_COMMAND.
+  bool violation = longitudinal_brake_checks(desired_brake, limits);
   if (safety_setup.honda_nidec_no_acc_hud && safety_setup.honda_nidec_no_camera_brake) {
     const bool inactive_brake_violation = !safety.controls_allowed && (desired_brake != 0);
     const bool brake_limit_violation = desired_brake > limits.max_brake;
-    return inactive_brake_violation || brake_limit_violation;
+    violation = inactive_brake_violation || brake_limit_violation;
   }
-  return longitudinal_brake_checks(desired_brake, limits);
+  return violation;
 }
 
 static bool honda_tx_hook(const CANPacket_t *msg) {
