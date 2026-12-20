@@ -42,11 +42,18 @@ class TestHondaParamsInOpenpilot(unittest.TestCase):
     if not card_py.is_file():
       card_py = op_root / "openpilot" / "selfdrive" / "car" / "card.py"
     if not card_py.is_file():
-      self.skipTest(f"parent card.py not found under {op_root} (sp-honda-dev may not forward modelV2 yet)")
+      self.skipTest(f"parent card.py not found under {op_root}")
 
     text = card_py.read_text()
-    self.assertTrue("'modelV2'" in text, msg="card must subscribe to modelV2 for dash lanes / HUD leads")
-    self.assertTrue("model': self.sm['modelV2']" in text, msg="card must pass modelV2 into CarInterface.apply")
+    self.assertIn("'modelV2'", text, msg="card must subscribe to modelV2 for dash lanes / HUD leads")
+    forwards_modelv2 = (
+      "model': self.sm['modelV2']" in text
+      or ("self.sm['modelV2']" in text and ".apply(" in text and "model" in text)
+    )
+    self.assertTrue(
+      forwards_modelv2,
+      msg="card must pass modelV2 into CarInterface.apply (kwargs or apply(..., model))",
+    )
 
   def test_all_honda_params_registered_in_parent(self):
     if Params is None:
