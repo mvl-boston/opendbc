@@ -179,7 +179,6 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     .inactive_gas = -30000,
   };
 
-static bool honda_tx_hook(const CANPacket_t *msg) {
   const LongitudinalLimits HONDA_INSIGHT_LONG_LIMITS = {
     .max_accel = 200,   // accel is used for brakes
     .min_accel = -350,
@@ -348,6 +347,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_setup.honda_bosch_long = false;
   safety_setup.honda_bosch_radarless = false;
   safety_setup.honda_bosch_canfd = false;
+  safety_setup.honda_insight = false;
   safety_setup.honda_no_engine_data_msg = false;
   safety.honda_op_buttons_fresh = 0;
 
