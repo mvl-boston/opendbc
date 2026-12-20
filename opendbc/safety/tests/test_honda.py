@@ -492,6 +492,7 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG
 
   NO_GAS = -30000
+  MIN_GAS = 0
   MAX_GAS = 2000
   MAX_ACCEL = 2.0  # accel is used for brakes, but openpilot can set positive values
   MIN_ACCEL = -3.5
@@ -528,8 +529,13 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
       for gas in np.arange(self.NO_GAS, self.MAX_GAS + 2000, 100):
         accel = 0 if gas < 0 else gas / 1000
         self.safety.set_controls_allowed(controls_allowed)
-        send = (controls_allowed and 0 <= gas <= self.MAX_GAS) or gas == self.NO_GAS
+        send = (controls_allowed and self.MIN_GAS <= gas <= self.MAX_GAS) or gas == self.NO_GAS
         self.assertEqual(send, self._tx(self._send_gas_brake_msg(gas, accel)), (controls_allowed, gas, accel))
+
+    if self.MIN_GAS != 0:
+      self.safety.set_controls_allowed(True)
+      self.assertTrue(self._tx(self._send_gas_brake_msg(self.MIN_GAS, 0)))
+      self.assertFalse(self._tx(self._send_gas_brake_msg(self.MIN_GAS - 1, 0)))
 
   def test_brake_safety_check(self):
     for controls_allowed in [True, False]:
@@ -554,24 +560,8 @@ class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
     Honda Insight hybrid sends negative PCM gas during regen (down to -128).
   """
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.INSIGHT_GAS
-
-  MAX_GAS = 1600
   MIN_GAS = -128
-
-  def test_gas_safety_check(self):
-    for controls_allowed in [True, False]:
-      for gas in np.arange(self.MIN_GAS - 100, self.MAX_GAS + 200, 100):
-        accel = 0 if gas < 0 else gas / 1000
-        self.safety.set_controls_allowed(controls_allowed)
-        send = (controls_allowed and self.MIN_GAS <= gas <= self.MAX_GAS) or gas == self.NO_GAS
-        self.assertEqual(send, self._tx(self._send_gas_brake_msg(gas, accel)), (controls_allowed, gas, accel))
-
-  def test_insight_regen_gas_boundary(self):
-    self.safety.set_controls_allowed(True)
-    self.assertTrue(self._tx(self._send_gas_brake_msg(self.MIN_GAS, 0)))
-    self.assertFalse(self._tx(self._send_gas_brake_msg(self.MIN_GAS - 1, 0)))
-    self.assertTrue(self._tx(self._send_gas_brake_msg(self.MAX_GAS, self.MAX_GAS / 1000)))
-    self.assertFalse(self._tx(self._send_gas_brake_msg(self.MAX_GAS + 1, (self.MAX_GAS + 1) / 1000)))
+  MAX_GAS = 1600
 
 
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
