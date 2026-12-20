@@ -283,6 +283,7 @@ class CarController(CarControllerBase):
     self.last_torque = 0.0
     self.steer_limit = 1.0                 # normalized |torque| bound in force this tick (lat_model.wire_limit)
     self.bosch_last_gas = 0
+    self.last_applied_brake = 0.0
 
     self.lkas_button_send_remaining = 0
     self.last_lkas_button_frame = 0
@@ -593,7 +594,6 @@ class CarController(CarControllerBase):
     limited_torque = float(np.clip(limited_torque, -self.steer_limit, self.steer_limit))
     self.last_torque = limited_torque if CS.steer_control_active else 0.0
 
-    # *** apply brake hysteresis ***
     # *** apply brake hysteresis ***
     pre_limit_brake, self.braking, self.brake_steady = actuator_hysteresis(brake, self.braking, self.brake_steady,
                                                                            CS.out.vEgo, self.CP.carFingerprint)
