@@ -51,16 +51,14 @@ class CarControllerParams:
       self.STEER_MAX = 3840
     elif CP.carFingerprint in (CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR):
       self.STEER_MAX = 4096
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA):
+    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA, CAR.ACURA_ADX):
       self.STEER_MAX = 5120
     elif CP.carFingerprint == CAR.HONDA_CRV_6G:
       self.STEER_MAX = 5100
     elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
                                CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
       self.STEER_MAX = 12789
-    elif CP.carFingerprint == CAR.ACURA_ADX:
-      self.STEER_MAX = 5000
-    elif CP.carFingerprint in (CAR.ACURA_RLX_PRE_MMR, CAR.HONDA_ODYSSEY_TWN):
+    elif CP.carFingerprint in (CAR.ACURA_RLX_PRE_MMR, CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX):
       self.STEER_MAX = 32767
     elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_ACCORD,
                                CAR.HONDA_CRV_HYBRID, CAR.HONDA_CRV_5G, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
@@ -87,6 +85,7 @@ class HondaSafetyFlags(IntFlag):
   # RLX: a bridge panda relays the stock camera's LKAS_HUD from the steer bus onto the powertrain bus
   RLX_STEER_BRIDGE = 64
   NO_ENGINE_DATA_MSG = 128
+  INSIGHT_GAS = 256
 
 
 class HondaFlags(IntFlag):
@@ -471,7 +470,7 @@ class CAR(Platforms):
   )
   ACURA_RLX = HondaNidecPlatformConfig(
     [HondaCarDocs("Acura RLX Hybrid 2018")],
-    CarSpecs(wheelbase=2.85, steerRatio=14.35, centerToFrontRatio=0.43, tireStiffnessFactor=0.82),
+    CarSpecs(wheelbase=2.85, steerRatio=18.7, centerToFrontRatio=0.43, tireStiffnessFactor=0.99),
     radar_dbc_dict('honda_odyssey_twn_2018_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES,
   )
