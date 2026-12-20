@@ -140,6 +140,17 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   }
 }
 
+static bool honda_nidec_brake_checks(int desired_brake, const LongitudinalLimits limits) {
+  // Without ACC_HUD, openpilot can't command gas. Only skip the gas-interlock from
+  // get_longitudinal_allowed() when the camera bus doesn't publish BRAKE_COMMAND.
+  if (safety_setup.honda_nidec_no_acc_hud && safety_setup.honda_nidec_no_camera_brake) {
+    const bool inactive_brake_violation = !safety.controls_allowed && (desired_brake != 0);
+    const bool brake_limit_violation = desired_brake > limits.max_brake;
+    return inactive_brake_violation || brake_limit_violation;
+  }
+  return longitudinal_brake_checks(desired_brake, limits);
+}
+
 static bool honda_tx_hook(const CANPacket_t *msg) {
   const LongitudinalLimits HONDA_BOSCH_LONG_LIMITS = {
     .max_accel = 200,   // accel is used for brakes
@@ -177,7 +188,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // BRAKE: safety check (nidec)
   if (msg_matches(msg, 0x1FAU, bus_pt)) {
     safety.honda_brake = GET_BYTES_BE(msg, 0, 2) >> 6;
-    if (longitudinal_brake_checks((int)safety.honda_brake, HONDA_NIDEC_LONG_LIMITS)) {
+    if (honda_nidec_brake_checks((int)safety.honda_brake, HONDA_NIDEC_LONG_LIMITS)) {
       tx = false;
     }
     if (safety.honda_fwd_brake) {
@@ -285,6 +296,7 @@ static safety_config honda_nidec_init(uint16_t param) {
 
   const uint16_t HONDA_PARAM_NIDEC_ALT = 4;
   const uint16_t HONDA_PARAM_NIDEC_NO_ACC_HUD = 32;
+  const uint16_t HONDA_PARAM_NIDEC_NO_CAMERA_BRAKE = 64;
 
   safety_setup.honda_hw = HONDA_NIDEC;
   safety_setup.honda_alt_brake_msg = false;
@@ -292,6 +304,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_setup.honda_bosch_radarless = false;
   safety_setup.honda_bosch_canfd = false;
   safety_setup.honda_nidec_no_acc_hud = GET_FLAG(param, HONDA_PARAM_NIDEC_NO_ACC_HUD);
+  safety_setup.honda_nidec_no_camera_brake = GET_FLAG(param, HONDA_PARAM_NIDEC_NO_CAMERA_BRAKE);
 
   safety_config ret;
 
@@ -303,16 +316,30 @@ static safety_config honda_nidec_init(uint16_t param) {
       HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(0)
       {.msg = {{0x1FA, 2, 8, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // BRAKE_COMMAND
     };
+    static const RxCheck honda_nidec_alt_no_camera_brake_rx_checks[] = {
+      HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(0)
+    };
 
-    SET_RX_CHECKS(honda_nidec_alt_rx_checks, ret);
+    if (safety_setup.honda_nidec_no_camera_brake) {
+      SET_RX_CHECKS(honda_nidec_alt_no_camera_brake_rx_checks, ret);
+    } else {
+      SET_RX_CHECKS(honda_nidec_alt_rx_checks, ret);
+    }
   } else {
     // Nidec includes BRAKE_COMMAND
     static const RxCheck honda_nidec_common_rx_checks[] = {
       HONDA_COMMON_RX_CHECKS(0)
       {.msg = {{0x1FA, 2, 8, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // BRAKE_COMMAND
     };
+    static const RxCheck honda_nidec_common_no_camera_brake_rx_checks[] = {
+      HONDA_COMMON_RX_CHECKS(0)
+    };
 
-    SET_RX_CHECKS(honda_nidec_common_rx_checks, ret);
+    if (safety_setup.honda_nidec_no_camera_brake) {
+      SET_RX_CHECKS(honda_nidec_common_no_camera_brake_rx_checks, ret);
+    } else {
+      SET_RX_CHECKS(honda_nidec_common_rx_checks, ret);
+    }
   }
 
   if (safety_setup.honda_nidec_no_acc_hud) {
@@ -400,6 +427,7 @@ static safety_config honda_bosch_init(uint16_t param) {
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
   safety_setup.honda_nidec_no_acc_hud = false;
+  safety_setup.honda_nidec_no_camera_brake = false;
   // Checking for alternate brake override from safety parameter
   safety_setup.honda_alt_brake_msg = GET_FLAG(param, HONDA_PARAM_ALT_BRAKE);
 

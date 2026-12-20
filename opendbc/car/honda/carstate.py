@@ -209,7 +209,7 @@ class CarState(CarStateBase):
     if not (self.CP.flags & HondaFlags.BOSCH):
       ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
       self.acc_hud = {} if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]
-      self.stock_brake = cp_cam.vl["BRAKE_COMMAND"]
+      self.stock_brake = {} if (self.CP.flags & HondaFlags.NIDEC_NO_CAMERA_BRAKE) else cp_cam.vl["BRAKE_COMMAND"]
     if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
       self.lkas_hud = cp_cam.vl["LKAS_HUD"]
 
