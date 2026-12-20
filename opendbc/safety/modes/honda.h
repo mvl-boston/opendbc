@@ -179,6 +179,16 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     .inactive_gas = -30000,
   };
 
+static bool honda_tx_hook(const CANPacket_t *msg) {
+  const LongitudinalLimits HONDA_INSIGHT_LONG_LIMITS = {
+    .max_accel = 200,   // accel is used for brakes
+    .min_accel = -350,
+
+    .max_gas = 1600,
+    .min_gas = -128, // insight gas goes to -128 during regen
+    .inactive_gas = -30000,
+  };
+
   const LongitudinalLimits HONDA_NIDEC_LONG_LIMITS = {
     .max_gas = 198,  // 0xc6
     .max_brake = 255,
@@ -230,8 +240,13 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
 
     int gas = to_signed(GET_BYTES_BE(msg, 0, 2), 16);
 
-    const bool accel_violation = longitudinal_accel_checks(accel, HONDA_BOSCH_LONG_LIMITS);
-    const bool gas_violation = longitudinal_gas_checks(gas, HONDA_BOSCH_LONG_LIMITS);
+    bool violation = false;
+    violation |= longitudinal_accel_checks(accel, HONDA_BOSCH_LONG_LIMITS);
+    if (safety_setup.honda_insight) {
+      violation |= longitudinal_gas_checks(gas, HONDA_INSIGHT_LONG_LIMITS);
+    } else {
+      violation |= longitudinal_gas_checks(gas, HONDA_BOSCH_LONG_LIMITS);
+    }
 
     // AEB: block all actuation
     const bool aeb_status = GET_BIT(msg, 33U);
