@@ -339,10 +339,14 @@ class TestHondaNidecNoAccHudSafety(TestHondaNidecPcmAltSafety):
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(self._send_acc_hud_msg(1, 1)))
 
-  def test_fwd_hook(self):
-    self.FWD_BLACKLISTED_ADDRS[2].append(0x1FA)
-    self.safety.set_honda_fwd_brake(False)
-    HondaBase.test_fwd_hook(self)
+
+class TestHondaNidecNoAccHudNoCameraBrakeSafety(TestHondaNidecNoAccHudSafety):
+  SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.NIDEC_NO_ACC_HUD | HondaSafetyFlags.NIDEC_NO_CAMERA_BRAKE
+
+  def test_brake_allowed_with_gas_pressed(self):
+    self._rx(self._user_gas_msg(1))
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._send_brake_msg(100)))
 
 
 # ********************* Honda Bosch **********************
