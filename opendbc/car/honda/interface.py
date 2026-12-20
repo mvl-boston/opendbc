@@ -196,12 +196,7 @@ class CarInterface(CarInterfaceBase):
     # Taiwan/Singapore Odyssey variants without ACC_HUD on the camera bus
     if candidate == CAR.HONDA_ODYSSEY_TWN and 0x30C not in fingerprint[CAN.camera]:
       ret.flags |= HondaFlags.NIDEC_NO_ACC_HUD.value
-      if 0x1FA not in fingerprint[CAN.camera]:
-        ret.flags |= HondaFlags.NIDEC_NO_CAMERA_BRAKE.value
-    if ret.flags & HondaFlags.NIDEC_NO_ACC_HUD:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NIDEC_NO_ACC_HUD.value
-    if ret.flags & HondaFlags.NIDEC_NO_CAMERA_BRAKE:
-      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NIDEC_NO_CAMERA_BRAKE.value
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not

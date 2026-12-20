@@ -68,7 +68,6 @@ class HondaSafetyFlags(IntFlag):
   RADARLESS = 8
   BOSCH_CANFD = 16
   NIDEC_NO_ACC_HUD = 32
-  NIDEC_NO_CAMERA_BRAKE = 64
 
 
 class HondaFlags(IntFlag):
@@ -93,7 +92,6 @@ class HondaFlags(IntFlag):
   HYBRID = 2048
   BOSCH_TJA_CONTROL = 4096
   NIDEC_NO_ACC_HUD = 8192
-  NIDEC_NO_CAMERA_BRAKE = 16384
 
 
 # Car button codes
