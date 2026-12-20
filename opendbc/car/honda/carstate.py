@@ -202,12 +202,14 @@ class CarState(CarStateBase):
       if not (self.CP.flags & HondaFlags.BOSCH_RADARLESS):
         ret.stockAeb = (not self.CP.openpilotLongitudinalControl) and bool(cp.vl["ACC_CONTROL"]["AEB_STATUS"] and cp.vl["ACC_CONTROL"]["ACCEL_COMMAND"] < -1e-5)
     else:
-      ret.stockAeb = bool(cp_cam.vl["BRAKE_COMMAND"]["AEB_REQ_1"] and cp_cam.vl["BRAKE_COMMAND"]["COMPUTER_BRAKE"] > 1e-5)
+      if not (self.CP.flags & HondaFlags.NIDEC_NO_CAMERA_BRAKE):
+        ret.stockAeb = bool(cp_cam.vl["BRAKE_COMMAND"]["AEB_REQ_1"] and cp_cam.vl["BRAKE_COMMAND"]["COMPUTER_BRAKE"] > 1e-5)
 
     self.acc_hud = False
     self.lkas_hud = False
     if not (self.CP.flags & HondaFlags.BOSCH):
-      ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
+      if not (self.CP.flags & HondaFlags.NIDEC_NO_CAMERA_BRAKE):
+        ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
       self.acc_hud = {} if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]
       self.stock_brake = {} if (self.CP.flags & HondaFlags.NIDEC_NO_CAMERA_BRAKE) else cp_cam.vl["BRAKE_COMMAND"]
     if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
