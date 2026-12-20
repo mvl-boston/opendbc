@@ -46,7 +46,8 @@ class CanBus(CanBusBase):
     return self.offset
 
 
-def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_cancel_cmd, fcw, stock_brake, CP_SP, stock_passthrough=False):
+def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_cancel_cmd, fcw, stock_brake, CP_SP,
+                         passthrough_stock_cruise_override=False):
   # TODO: do we loose pressure if we keep pump off for long?
   brakelights = apply_brake > 0
   brake_rq = apply_brake > 0
@@ -73,10 +74,9 @@ def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_ca
     values["COMPUTER_BRAKE"] = apply_brake
     values["BRAKE_PUMP_REQUEST"] = pump_on
 
-  # TEST (auto high beam): mirror the camera's idle bits while openpilot isn't holding the override
-  if stock_passthrough and not pcm_override:
+  # RLX auto high beams: stock clears CRUISE_OVERRIDE on open road; openpilot held it high while coasting.
+  if passthrough_stock_cruise_override and apply_brake == 0:
     values["CRUISE_OVERRIDE"] = stock_brake["CRUISE_OVERRIDE"]
-    values["SET_ME_X00"] = stock_brake["SET_ME_X00"]
 
   return packer.make_can_msg("BRAKE_COMMAND", CAN.pt, values)
 
@@ -154,7 +154,7 @@ def create_bosch_supplemental_1(packer, CAN):
 
 
 def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, hud_v_cruise, is_metric, acc_hud, speed_control,
-                   alphalong, stock_passthrough=False, long_active=True):
+                   alphalong):
   acc_hud_values = {
     'CRUISE_SPEED': hud_v_cruise,
     'ENABLE_MINI_CAR': 1 if enabled else 0,
@@ -185,17 +185,12 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
     acc_hud_values['FCM_OFF_2'] = acc_hud['FCM_OFF_2']
     acc_hud_values['FCM_PROBLEM'] = acc_hud['FCM_PROBLEM']
     acc_hud_values['ICONS'] = acc_hud['ICONS']
-    # TEST (auto high beam): mirror the camera's values; SET_ME_X01 also gates power, so only while not controlling
-    if stock_passthrough:
-      acc_hud_values['HUD_DISTANCE'] = acc_hud['HUD_DISTANCE']
-      if not long_active:
-        acc_hud_values['SET_ME_X01'] = acc_hud['SET_ME_X01']
 
   return packer.make_can_msg("ACC_HUD", bus, acc_hud_values)
 
 
 def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available, reduced_steering, alert_steer_required, lkas_hud, dashed_lanes,
-                    steer_maxed, CS, lkas_state_change=None, stock_passthrough=False):
+                    steer_maxed, CS, lkas_state_change=None):
   commands = []
 
   lkas_hud_values = {
@@ -226,13 +221,6 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
   if (not (CP.flags & HondaFlags.BOSCH_EXT_HUD)) or (CP.flags & (HondaFlags.BOSCH_ALT_RADAR)):
     lkas_hud_values['RDM_OFF'] = 1
     lkas_hud_values['LANE_ASSIST_BEEP_OFF'] = 1
-
-  # TEST (auto high beam): send the camera's own LKAS_HUD, keeping only openpilot's RDM bits and steering alert
-  if stock_passthrough:
-    rdm_values = {k: lkas_hud_values.get(k, 0) for k in ('RDM_ON', 'RDM_OFF')}
-    lkas_hud_values = {k: v for k, v in lkas_hud.items() if k not in ('COUNTER', 'CHECKSUM')}
-    lkas_hud_values.update(rdm_values)
-    lkas_hud_values['STEERING_REQUIRED'] = int(alert_steer_required or lkas_hud['STEERING_REQUIRED'])
 
   if CP.flags & HondaFlags.BOSCH_EXT_HUD and not CP.openpilotLongitudinalControl:
     commands.append(packer.make_can_msg('LKAS_HUD_A', bus, lkas_hud_values))
