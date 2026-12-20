@@ -263,6 +263,13 @@ class TestCarController(unittest.TestCase):
       immediate = bool(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX)
       self.assertEqual(immediate, car == CAR.ACURA_TLX_2G, car)
 
+  def test_min_steer_speed_stock_acc_bypass(self):
+    low = 0.1 * CV.MPH_TO_MS
+    tlx = 3.5 * CV.MPH_TO_MS
+    for car in (CAR.HONDA_ODYSSEY_5G_MMR, CAR.ACURA_RDX_3G_MMR, CAR.ACURA_MDX_4G):
+      self.assertEqual(self._interface(car, False).CP.minSteerSpeed, low, car)
+    self.assertEqual(self._interface(CAR.ACURA_TLX_2G, False).CP.minSteerSpeed, tlx)
+
   def test_tlx_steer_max_matches_measured_eps_ceiling(self):
     CP = self._interface(CAR.ACURA_TLX_2G, alpha_long=False).CP
     self.assertEqual(CarControllerParams(CP).STEER_MAX, 4096)
