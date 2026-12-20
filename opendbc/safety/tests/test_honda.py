@@ -339,6 +339,16 @@ class TestHondaNidecNoAccHudSafety(TestHondaNidecPcmAltSafety):
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(self._send_acc_hud_msg(1, 1)))
 
+  def test_fwd_hook(self):
+    self.FWD_BLACKLISTED_ADDRS[2].append(0x1FA)
+    self.safety.set_honda_fwd_brake(False)
+    super(HondaBase, self).test_fwd_hook()
+
+    # Stock ACC_HUD isn't relay-blocked when openpilot doesn't TX 0x30C
+    self.FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x194, 0x33D]}
+    self.safety.set_honda_fwd_brake(True)
+    super(HondaBase, self).test_fwd_hook()
+
 
 class TestHondaNidecNoAccHudNoCameraBrakeSafety(TestHondaNidecNoAccHudSafety):
   SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.NIDEC_NO_ACC_HUD | HondaSafetyFlags.NIDEC_NO_CAMERA_BRAKE
@@ -347,6 +357,15 @@ class TestHondaNidecNoAccHudNoCameraBrakeSafety(TestHondaNidecNoAccHudSafety):
     self._rx(self._user_gas_msg(1))
     self.safety.set_controls_allowed(True)
     self.assertTrue(self._tx(self._send_brake_msg(100)))
+
+  def test_brake_blocked_with_gas_when_controls_off(self):
+    self._rx(self._user_gas_msg(1))
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._send_brake_msg(100)))
+
+  def test_honda_fwd_brake_latching(self):
+    # No BRAKE_COMMAND on camera bus for stock AEB forwarding
+    pass
 
 
 # ********************* Honda Bosch **********************
