@@ -25,6 +25,27 @@ def collect_honda_param_keys_used() -> set[str]:
 
 
 class TestHondaParamsInOpenpilot(unittest.TestCase):
+  def test_car_interface_apply_accepts_model_kwarg(self):
+    """Lane HUD reads modelV2 via CarInterface.apply(model=...)."""
+    import inspect
+
+    from opendbc.car.interfaces import CarInterfaceBase
+
+    self.assertIn("model", inspect.signature(CarInterfaceBase.apply).parameters)
+
+  def test_parent_card_forwards_modelv2_when_parent_checked(self):
+    if not REQUIRE_PARENT_OPENPILOT:
+      self.skipTest("runs in mvl-boston/opendbc CI with parent openpilot checkout")
+
+    op_root = os.environ.get("PYTHONPATH", "").split(":")[0]
+    card_py = Path(op_root) / "openpilot" / "selfdrive" / "car" / "card.py"
+    if not card_py.is_file():
+      self.fail(f"parent card.py not found at {card_py}")
+
+    text = card_py.read_text()
+    self.assertIn("'modelV2'", text, "card must subscribe to modelV2 for dash lanes / HUD leads")
+    self.assertIn("model': self.sm['modelV2']", text, "card must pass modelV2 into CarInterface.apply")
+
   def test_all_honda_params_registered_in_parent(self):
     if Params is None:
       if REQUIRE_PARENT_OPENPILOT:
