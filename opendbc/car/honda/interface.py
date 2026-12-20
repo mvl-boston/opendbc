@@ -89,7 +89,7 @@ class CarInterface(CarInterfaceBase):
 
     ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kpBP = [[0.], [0.]]
     ret.lateralTuning.pid.kf = 0.00006  # conservative feed-forward
-    ret.steerActuatorDelay = 0.1
+    ret.steerActuatorDelay = 0.15
 
     if ret.flags & HondaFlags.BOSCH:
       # longitudinal gas-only tuning for Bosch hondas is in carcontroller
@@ -124,145 +124,59 @@ class CarInterface(CarInterfaceBase):
       if fw.ecu == "eps" and b"," in fw.fwVersion:
         ret.dashcamOnly = True
 
-    if candidate == CAR.HONDA_CIVIC:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[1.1], [0.33]]
-
-    elif candidate in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.ACURA_INTEGRA):
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
-
-    elif candidate in (CAR.HONDA_CIVIC_2022, CAR.HONDA_PRELUDE_6G):
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
-
-    elif candidate == CAR.HONDA_ACCORD:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]]
-
-    elif candidate == CAR.HONDA_ACCORD_11G:
-      ret.steerActuatorDelay = 0.3
-      ret.lateralTuning.pid.kf = 0.000035
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
-
-    elif candidate == CAR.ACURA_ILX:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
-
-    elif candidate in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA):
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
-      ret.wheelSpeedFactor = 1.025
-
-    elif candidate == CAR.HONDA_CRV_5G:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.64], [0.192]]
-      ret.wheelSpeedFactor = 1.025
-
-    elif candidate == CAR.HONDA_CRV_HYBRID:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]]
-      ret.wheelSpeedFactor = 1.025
-
-    elif candidate in (CAR.HONDA_CRV_6G):
-      ret.steerActuatorDelay = 0.15
+    if candidate in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA):
       CarInterface._torque_lateral(ret, candidate)
       ret.wheelSpeedFactor = 1.025
 
-    elif candidate == CAR.HONDA_FIT:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2], [0.05]]
+    elif candidate in (CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID):
+      CarInterface._torque_lateral(ret, candidate)
+      ret.wheelSpeedFactor = 1.025
 
-    elif candidate == CAR.HONDA_FREED:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2], [0.05]]
-
-    elif candidate in (CAR.HONDA_HRV, CAR.HONDA_HRV_3G):
-      if candidate == CAR.HONDA_HRV:
-        ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.16], [0.025]]
-        ret.wheelSpeedFactor = 1.025
-      else:
-        ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]  # TODO: can probably use some tuning
-
-    elif candidate == CAR.ACURA_RDX:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
+    elif candidate == CAR.HONDA_HRV:
+      CarInterface._torque_lateral(ret, candidate)
+      ret.wheelSpeedFactor = 1.025
 
     elif candidate == CAR.ACURA_RDX_3G:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2], [0.06]]
+      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.ACURA_RDX_3G_MMR:
       CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
-        # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
         ret.minSteerSpeed = 70. * CV.KPH_TO_MS
-
-    elif candidate == CAR.HONDA_ODYSSEY:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.28], [0.08]]
-
-    elif candidate == CAR.HONDA_ODYSSEY_TWN:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.28], [0.08]]
 
     elif candidate in (CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G):
-      # ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.38], [0.11]] replace w Marco tune below
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
-
-    elif candidate == CAR.ACURA_MDX_4G_MMR:
-      ret.steerActuatorDelay = 0.3
-      ret.lateralTuning.pid.kf = 0.000035
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
-
-    elif candidate == CAR.HONDA_RIDGELINE:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.38], [0.11]]
-
-    elif candidate in (CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G):
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]]
-      if candidate == CAR.HONDA_INSIGHT:
-        CarControllerParams.BOSCH_GAS_LOOKUP_V = [-128, 1600]
-
-    elif candidate in (CAR.HONDA_E, CAR.HONDA_E_ADVANCE):
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]] # TODO: can probably use some tuning
-
-    elif candidate == CAR.HONDA_ODYSSEY_5G_MMR:
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2], [0.06]]
-      ret.steerActuatorDelay = 0.15
-      CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
-      if not ret.openpilotLongitudinalControl:
-        # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
-        ret.minSteerSpeed = 70. * CV.KPH_TO_MS
-
-    elif candidate == CAR.ACURA_MDX_4G:
-      ret.steerActuatorDelay = 0.3
-      ret.lateralTuning.pid.kf = 0.000035
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
-
-    elif candidate == CAR.ACURA_TLX_2G_MMR:
-      ret.steerActuatorDelay = 0.15
-      # try Marco tune below
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
-
-    # TODO-SP: remove when https://github.com/commaai/opendbc/pull/2687 is merged
-    elif candidate in (
-        CAR.HONDA_CLARITY,
-        CAR.HONDA_ACCORD_9G,
-        CAR.ACURA_MDX_3G,
-        CAR.ACURA_TLX_1G,
-        CAR.ACURA_RLX_PRE_MMR,
-      ):
-      # lateral tuning for these lives in _get_params_sp; keep the default PID union here so it is
-      # not swapped to torque by the generic branch below
-      pass
-
-    elif candidate == CAR.HONDA_FIT_4G:
-      ret.steerActuatorDelay = 0.15
       CarInterface._torque_lateral(ret, candidate)
 
-    elif candidate == CAR.ACURA_ADX:
-      ret.steerActuatorDelay = 0.15
-      ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kpV = [[0, 10], [0.05, 0.5]]
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kiV = [[0, 10], [0.0125, 0.125]]
+    elif candidate == CAR.HONDA_ODYSSEY_5G_MMR:
+      CarInterface._torque_lateral(ret, candidate)
+      CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
+      if not ret.openpilotLongitudinalControl:
+        ret.minSteerSpeed = 70. * CV.KPH_TO_MS
 
-    elif candidate in (CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
-      ret.steerActuatorDelay = 0.3
-      ret.lateralTuning.pid.kf = 0.000035
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
+    elif candidate == CAR.HONDA_ACCORD_9G:
+      CarInterface._torque_lateral(ret, candidate)
+
+    elif candidate == CAR.ACURA_TLX_1G:
+      CarInterface._torque_lateral(ret, candidate)
+
+    elif candidate == CAR.ACURA_MDX_3G:
+      CarInterface._torque_lateral(ret, candidate)
+
+    elif candidate == CAR.ACURA_RLX_PRE_MMR:
+      ret.autoResumeSng = True
+      ret.minEnableSpeed = -1
+      CarInterface._torque_lateral(ret, candidate)
+
+    elif candidate == CAR.HONDA_CLARITY:
+      CarInterface._torque_lateral(ret, candidate)
+
+    elif candidate == CAR.HONDA_INSIGHT:
+      CarInterface._torque_lateral(ret, candidate)
+      CarControllerParams.BOSCH_GAS_LOOKUP_V = [-128, 1600]
 
     else:
-      ret.steerActuatorDelay = 0.15
       CarInterface._torque_lateral(ret, candidate)
 
     if candidate == CAR.HONDA_PILOT_4G:
