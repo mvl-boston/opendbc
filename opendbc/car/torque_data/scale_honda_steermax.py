@@ -105,10 +105,6 @@ def fmt_triple(t: list[float]) -> str:
     return f"[{fmt_num(t[0])}, {fmt_num(t[1])}, {fmt_num(t[2])}]"
 
 
-def is_honda(name: str) -> bool:
-    return name.startswith("HONDA_") or name.startswith("ACURA_")
-
-
 def scaled_value(cand: str, master_params, master_override, master_sub) -> list[float] | None:
     triple = master_torque_triple(cand, master_params, master_override, master_sub)
     if triple is None:
