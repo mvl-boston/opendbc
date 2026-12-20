@@ -230,11 +230,10 @@ class CarController(CarControllerBase):
           can_sends.append(hondacan.create_radar_hud(self.packer, self.CAN.pt))
         if self.CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH:
           can_sends.append(hondacan.create_legacy_brake_command(self.packer, self.CAN.pt))
-        if not (self.CP.flags & HondaFlags.BOSCH):
+        if not (self.CP.flags & (HondaFlags.BOSCH | HondaFlags.NIDEC_NO_ACC_HUD)):
           # No ACC_HUD: openpilot does not command PCM gas; don't log gas/speed in actuatorsOutput
-          if not (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD):
-            self.speed = pcm_speed
-            self.gas = pcm_accel / self.params.NIDEC_GAS_MAX
+          self.speed = pcm_speed
+          self.gas = pcm_accel / self.params.NIDEC_GAS_MAX
 
     new_actuators = actuators.as_builder()
     new_actuators.speed = self.speed
