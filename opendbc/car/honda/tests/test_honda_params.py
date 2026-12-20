@@ -31,7 +31,7 @@ class TestHondaParamsInOpenpilot(unittest.TestCase):
 
     from opendbc.car.interfaces import CarInterfaceBase
 
-    self.assertIn("model", inspect.signature(CarInterfaceBase.apply).parameters)
+    self.assertTrue("model" in inspect.signature(CarInterfaceBase.apply).parameters)
 
   def test_parent_card_forwards_modelv2_when_parent_checked(self):
     if not REQUIRE_PARENT_OPENPILOT:
@@ -43,8 +43,8 @@ class TestHondaParamsInOpenpilot(unittest.TestCase):
       self.fail(f"parent card.py not found at {card_py}")
 
     text = card_py.read_text()
-    self.assertIn("'modelV2'", text, "card must subscribe to modelV2 for dash lanes / HUD leads")
-    self.assertIn("model': self.sm['modelV2']", text, "card must pass modelV2 into CarInterface.apply")
+    self.assertTrue("'modelV2'" in text, msg="card must subscribe to modelV2 for dash lanes / HUD leads")
+    self.assertTrue("model': self.sm['modelV2']" in text, msg="card must pass modelV2 into CarInterface.apply")
 
   def test_all_honda_params_registered_in_parent(self):
     if Params is None:
