@@ -282,7 +282,7 @@ class CarInterface(CarInterfaceBase):
     if candidate == CAR.ACURA_RLX_PRE_MMR:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
     if candidate == CAR.HONDA_INSIGHT:
-      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.INSIGHT_GAS.value        
+      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.INSIGHT_GAS.value
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not
