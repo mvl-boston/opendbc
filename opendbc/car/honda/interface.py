@@ -198,6 +198,8 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate in (CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]]
+      if candidate == CAR.HONDA_INSIGHT:
+        CarControllerParams.BOSCH_GAS_LOOKUP_V = [-128, 1600]
 
     elif candidate in (CAR.HONDA_E, CAR.HONDA_E_ADVANCE):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]] # TODO: can probably use some tuning
