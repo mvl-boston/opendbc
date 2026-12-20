@@ -429,6 +429,7 @@ typedef struct {
   bool honda_nidec_hybrid;
   bool honda_stock_longitudinal;
   bool honda_no_engine_data_msg;
+  bool honda_insight;
 
   bool hyundai_escc;
   bool hyundai_longitudinal_main_cruise_toggleable;

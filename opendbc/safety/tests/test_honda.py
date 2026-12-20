@@ -944,6 +944,33 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
         msg = self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
         self.assertFalse(self._tx(msg), msg=aeb_signals)
       self.assertTrue(self._tx(self._send_gas_brake_msg(self.NO_GAS, 0)))
+
+
+class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
+  """
+    Honda Insight hybrid sends negative PCM gas during regen (down to -128).
+  """
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.INSIGHT_GAS
+
+  MAX_GAS = 1600
+  MIN_GAS = -128
+
+  def test_gas_safety_check(self):
+    for controls_allowed in [True, False]:
+      for gas in np.arange(self.MIN_GAS - 100, self.MAX_GAS + 200, 100):
+        accel = 0 if gas < 0 else gas / 1000
+        self.safety.set_controls_allowed(controls_allowed)
+        send = (controls_allowed and self.MIN_GAS <= gas <= self.MAX_GAS) or gas == self.NO_GAS
+        self.assertEqual(send, self._tx(self._send_gas_brake_msg(gas, accel)), (controls_allowed, gas, accel))
+
+  def test_insight_regen_gas_boundary(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._send_gas_brake_msg(self.MIN_GAS, 0)))
+    self.assertFalse(self._tx(self._send_gas_brake_msg(self.MIN_GAS - 1, 0)))
+    self.assertTrue(self._tx(self._send_gas_brake_msg(self.MAX_GAS, self.MAX_GAS / 1000)))
+    self.assertFalse(self._tx(self._send_gas_brake_msg(self.MAX_GAS + 1, (self.MAX_GAS + 1) / 1000)))
+
+
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
   """Base class for radarless Honda Bosch"""
   DBC = "honda_bosch_radarless_generated"
