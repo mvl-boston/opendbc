@@ -132,7 +132,8 @@ class CarState(CarStateBase):
 
       # Log non-critical stock ACC/LKAS faults if Nidec (camera)
       if not (self.CP.flags & HondaFlags.BOSCH):
-        ret.carFaultedNonCritical = bool(cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"] or cp_cam.vl["LKAS_HUD"]["LKAS_PROBLEM"])
+        acc_problem = False if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"]
+        ret.carFaultedNonCritical = bool(acc_problem or cp_cam.vl["LKAS_HUD"]["LKAS_PROBLEM"])
 
     ret.espDisabled = cp.vl["VSA_STATUS"]["ESP_DISABLED"] != 0
 
@@ -207,7 +208,7 @@ class CarState(CarStateBase):
     self.lkas_hud = False
     if not (self.CP.flags & HondaFlags.BOSCH):
       ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
-      self.acc_hud = cp_cam.vl["ACC_HUD"]
+      self.acc_hud = {} if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]
       self.stock_brake = cp_cam.vl["BRAKE_COMMAND"]
     if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
       self.lkas_hud = cp_cam.vl["LKAS_HUD"]

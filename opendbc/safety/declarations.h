@@ -360,6 +360,7 @@ typedef struct {
   bool honda_bosch_long;
   bool honda_bosch_radarless;
   bool honda_bosch_canfd;
+  bool honda_nidec_no_acc_hud;
   HondaHw honda_hw;
 
   bool hyundai_ev_gas_signal;
