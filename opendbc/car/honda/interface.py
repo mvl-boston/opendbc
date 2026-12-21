@@ -87,9 +87,9 @@ class CarInterface(CarInterfaceBase):
       # Traditional autos, direct-drive EVs and eCVTs, gearshift position in GEARBOX_AUTO
       ret.transmissionType = TransmissionType.automatic
 
-    ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kpBP = [[0.], [0.]]
-    ret.lateralTuning.pid.kf = 0.00006  # conservative feed-forward
+    # Torque lateral for every Honda platform (fleet torque_data seed; lagd refines delay on the car).
     ret.steerActuatorDelay = 0.15
+    CarInterface._torque_lateral(ret, candidate)
 
     if ret.flags & HondaFlags.BOSCH:
       # longitudinal gas-only tuning for Bosch hondas is in carcontroller
@@ -124,63 +124,33 @@ class CarInterface(CarInterfaceBase):
       if fw.ecu == "eps" and b"," in fw.fwVersion:
         ret.dashcamOnly = True
 
-    if candidate in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA):
-      CarInterface._torque_lateral(ret, candidate)
-      ret.wheelSpeedFactor = 1.025
-
-    elif candidate in (CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID):
-      CarInterface._torque_lateral(ret, candidate)
-      ret.wheelSpeedFactor = 1.025
-
-    elif candidate == CAR.HONDA_HRV:
-      CarInterface._torque_lateral(ret, candidate)
+    if candidate in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID,
+                     CAR.HONDA_CRV_6G, CAR.HONDA_HRV):
       ret.wheelSpeedFactor = 1.025
 
     elif candidate == CAR.ACURA_RDX_3G:
-      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.ACURA_RDX_3G_MMR:
-      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         ret.minSteerSpeed = 70. * CV.KPH_TO_MS
 
     elif candidate in (CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G):
-      CarInterface._torque_lateral(ret, candidate)
+      if candidate == CAR.HONDA_PILOT_4G:
+        CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.HONDA_ODYSSEY_5G_MMR:
-      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
         ret.minSteerSpeed = 70. * CV.KPH_TO_MS
 
-    elif candidate == CAR.HONDA_ACCORD_9G:
-      CarInterface._torque_lateral(ret, candidate)
-
-    elif candidate == CAR.ACURA_TLX_1G:
-      CarInterface._torque_lateral(ret, candidate)
-
-    elif candidate == CAR.ACURA_MDX_3G:
-      CarInterface._torque_lateral(ret, candidate)
-
     elif candidate == CAR.ACURA_RLX_PRE_MMR:
       ret.autoResumeSng = True
       ret.minEnableSpeed = -1
-      CarInterface._torque_lateral(ret, candidate)
-
-    elif candidate == CAR.HONDA_CLARITY:
-      CarInterface._torque_lateral(ret, candidate)
 
     elif candidate == CAR.HONDA_INSIGHT:
-      CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [-128, 1600]
-
-    else:
-      CarInterface._torque_lateral(ret, candidate)
-
-    if candidate == CAR.HONDA_PILOT_4G:
-      CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     # These cars use alternate user brake msg (0x1BE)
     if 0x1BE in fingerprint[CAN.pt] and ret.flags & HondaFlags.BOSCH:
@@ -246,72 +216,9 @@ class CarInterface(CarInterfaceBase):
     if 0x35E in fingerprint[CAN.pt] or 0x35E in fingerprint[CAN.camera]:
       ret.flags |= HondaFlagsSP.HAS_CAMERA_MESSAGES.value
 
-    pid = stock_cp.lateralTuning.pid if stock_cp.lateralTuning.which() == 'pid' else None
-
-    if candidate == CAR.HONDA_CIVIC:
-      if pid is not None and ret.flags & HondaFlagsSP.EPS_MODIFIED:
-        pid.kpV, pid.kiV = [[0.3], [0.1]]
-
-    elif candidate in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL):
-      if pid is not None and ret.flags & HondaFlagsSP.EPS_MODIFIED:
-        pid.kpV, pid.kiV = [[0.3], [0.09]]  # 2.5x Modded EPS
-
-    elif candidate == CAR.HONDA_CIVIC_2022:
-      if pid is not None and ret.flags & HondaFlagsSP.EPS_MODIFIED:
-        pid.kpV, pid.kiV = [[0.3], [0.09]]  # 2.5x Modded EPS
-
-    elif candidate == CAR.HONDA_ACCORD:
-      if pid is not None and ret.flags & HondaFlagsSP.EPS_MODIFIED:
-        pid.kpV, pid.kiV = [[0.3], [0.09]]
-
-    elif candidate == CAR.HONDA_CRV_5G:
-      if pid is not None and ret.flags & HondaFlagsSP.EPS_MODIFIED:
-        pid.kpV, pid.kiV = [[0.21], [0.07]]
-
-    elif candidate == CAR.HONDA_CLARITY:
+    if candidate in (CAR.HONDA_CLARITY, CAR.ACURA_MDX_3G, CAR.ACURA_TLX_1G, CAR.ACURA_RLX_PRE_MMR):
       stock_cp.autoResumeSng = True
       stock_cp.minEnableSpeed = -1
-      if pid is not None:
-        if ret.flags & HondaFlagsSP.EPS_MODIFIED:
-          for fw in car_fw:
-            if fw.ecu == "eps" and b"-" not in fw.fwVersion and b"," in fw.fwVersion:
-              pid.kf = 0.00004
-              pid.kpV, pid.kiV = [[0.1575], [0.05175]]
-            elif fw.ecu == "eps" and b"-" in fw.fwVersion and b"," in fw.fwVersion:
-              pid.kpV, pid.kiV = [[0.3], [0.1]]
-        else:
-          pid.kpV, pid.kiV = [[0.8], [0.24]]
-
-    elif candidate == CAR.ACURA_MDX_3G: # source mlocoteta
-      stock_cp.autoResumeSng = True
-      stock_cp.minEnableSpeed = -1
-      stock_cp.steerActuatorDelay = 0.3
-      if pid is not None:
-        pid.kf = 0.000035
-        pid.kpV, pid.kiV = [[0.115], [0.052]]
-
-    elif candidate == CAR.ACURA_TLX_1G:
-      stock_cp.autoResumeSng = True
-      stock_cp.minEnableSpeed = -1
-      stock_cp.steerActuatorDelay = 0.3
-      if pid is not None:
-        pid.kiBP, pid.kpBP = [[0.,20], [0.,20]]
-        pid.kpV, pid.kiV = [[0.4,0.3], [0,0]]
-
-    elif candidate == CAR.HONDA_ACCORD_9G:
-      stock_cp.steerActuatorDelay = 0.3
-      if pid is not None:
-        pid.kiBP, pid.kpBP = [[0.,20], [0.,20]]
-        pid.kpV, pid.kiV = [[0.4,0.3], [0,0]]
-
-    elif candidate == CAR.ACURA_RLX_PRE_MMR:
-      # STEERING_CONTROL is bridged to the EPS on the steer bus by a pre-flashed red panda.
-      stock_cp.autoResumeSng = True
-      stock_cp.minEnableSpeed = -1
-      stock_cp.steerActuatorDelay = 0.3
-      if pid is not None:
-        pid.kf = 0.000035
-        pid.kpV, pid.kiV = [[0.115], [0.052]]
 
     if candidate in HONDA_BOSCH:
       pass
