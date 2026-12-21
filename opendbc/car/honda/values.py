@@ -43,6 +43,7 @@ class CarControllerParams:
   def __init__(self, CP):
     if CP.carFingerprint in (CAR.HONDA_ACCORD_9G, CAR.ACURA_TLX_1G):
       steer_max = 239
+      torque_bp, torque_v = [0, steer_max], [0, steer_max]
     else:
       if CP.carFingerprint == CAR.ACURA_MDX_3G:
         steer_max = 239
