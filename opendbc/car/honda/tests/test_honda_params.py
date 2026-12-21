@@ -45,7 +45,7 @@ class TestHondaParamsInOpenpilot(unittest.TestCase):
       self.skipTest(f"parent card.py not found under {op_root}")
 
     text = card_py.read_text()
-    self.assertIn("'modelV2'", text, msg="card must subscribe to modelV2 for dash lanes / HUD leads")
+    self.assertTrue("'modelV2'" in text, msg="card must subscribe to modelV2 for dash lanes / HUD leads")
     forwards_modelv2 = (
       "model': self.sm['modelV2']" in text
       or ("self.sm['modelV2']" in text and ".apply(" in text and "model" in text)
