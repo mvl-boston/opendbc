@@ -41,13 +41,17 @@ class CarControllerParams:
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
 
   def __init__(self, CP):
+<<<<<<< HEAD
     # Custom-EPS cars with a nonlinear command map get explicit (request, command) breakpoints; everything else is linear.
     if CP.carFingerprint == CAR.ACURA_TLX_1G:
       torque_bp, torque_v = [0, 179, 239], [0, 179, 830]
+=======
+    if CP.carFingerprint in (CAR.HONDA_ACCORD_9G, CAR.ACURA_TLX_1G):
+      steer_max = 239
+      torque_bp, torque_v = [0, steer_max], [0, steer_max]
+>>>>>>> 1fa1417d1 (honda: set ACURA_TLX_1G STEER_MAX to 239 with linear lookup)
     else:
-      if CP.carFingerprint == CAR.HONDA_ACCORD_9G:
-        steer_max = 239
-      elif CP.carFingerprint == CAR.ACURA_MDX_3G:
+      if CP.carFingerprint == CAR.ACURA_MDX_3G:
         steer_max = 239
       elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
         steer_max = 1000  # TODO: determine if there is a dead zone at the top end
