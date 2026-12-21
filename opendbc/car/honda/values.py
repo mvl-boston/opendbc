@@ -71,8 +71,6 @@ class CarControllerParams:
                                  CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
                                  CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.ACURA_TLX_2G_MMR):
         steer_max = 4096
-      elif CP.carFingerprint == CAR.HONDA_PILOT_4G_MMR:
-        steer_max = 3628
       else:
         steer_max = 3840
       torque_bp, torque_v = [0, steer_max], [0, steer_max]
