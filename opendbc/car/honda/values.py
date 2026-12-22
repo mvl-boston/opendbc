@@ -59,8 +59,10 @@ class CarControllerParams:
     elif CP.carFingerprint == CAR.HONDA_CRV_6G:
       self.STEER_MAX = 5100
     elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
-                               CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
+                               CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR, CAR.ACURA_MDX_4G_TYPE_S):
       self.STEER_MAX = 12789
+    elif CP.carFingerprint == CAR.HONDA_CRV_6G_EU:
+      self.STEER_MAX = 5100
     elif CP.carFingerprint == CAR.ACURA_ADX:
       self.STEER_MAX = 5000
     elif CP.carFingerprint in (CAR.ACURA_RLX_HYBRID, CAR.HONDA_ODYSSEY_TWN):
@@ -92,6 +94,8 @@ class HondaSafetyFlags(IntFlag):
   # ACURA_TLX_2G only: transmit our bus-1 STEERING_CONTROL immediately on radar RX (0 µs delay) with
   # counter radar+1. The other BOSCH_ALT_RADAR cars keep the default 5 ms post-radar delay (Odyssey-validated).
   BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX = 512
+  # CAN-FD RadarVision stock ACC: panda buffers bus-0 0xE4 and TXes 500 µs after the RVU copy (see can_common.h)
+  BOSCH_PT_STEER_BYPASS_BUS0 = 1024
 
 
 class HondaFlags(IntFlag):
@@ -121,6 +125,8 @@ class HondaFlags(IntFlag):
   # torque below ~70 kph, so openpilot also sends it directly on the powertrain bus, racing the radar's
   # copy for the counter the EPS accepts first (see radar_steer_bypass.py)
   BOSCH_PT_STEER_BYPASS = 32768
+  # Bosch CAN-FD with a vision controller re-authoring STEERING_CONTROL on bus 0 (stock ACC): send only 0xE4
+  # on bus 0 via the panda-delayed bypass path, same race logic as radar_steer_bypass.py
   RADAR_VISION = 65536
 
 
@@ -199,6 +205,9 @@ class HondaNidecPlatformConfig(PlatformConfig):
 
 def radar_dbc_dict(pt_dict):
   return {Bus.pt: pt_dict, Bus.radar: 'acura_ilx_2016_nidec'}
+
+
+RADAR_VISION_DBC = {Bus.pt: 'radar_vision_generated', Bus.radar: 'radar_vision_generated'}
 
 
 # Certain Hondas have an extra steering sensor at the bottom of the steering rack,
@@ -390,19 +399,19 @@ class CAR(Platforms):
     {Bus.pt: 'honda_bosch_radarless_generated'},
     flags=HondaFlags.BOSCH_RADARLESS
   )
-    HONDA_CRV_6G_EU = HondaBoschCANFDPlatformConfig(
+  HONDA_CRV_6G_EU = HondaBoschCANFDPlatformConfig(
     # Don't show in docs until lateral control is proven on-car.
     [],
     HONDA_CRV_6G.specs,
-    VISION_CTRL_DBC,
-    flags=HondaFlags.VISION_CTRL | HondaFlags.BOSCH_PT_STEER_BYPASS,
+    RADAR_VISION_DBC,
+    flags=HondaFlags.RADAR_VISION,
   )
   ACURA_MDX_4G_TYPE_S = HondaBoschCANFDPlatformConfig(
     # Don't show in docs until lateral control is proven on-car.
     [],
-    CarSpecs(mass=4544 * CV.LB_TO_KG, wheelbase=2.89, centerToFrontRatio=0.428, steerRatio=16.7),
-    VISION_CTRL_DBC,
-    flags=HondaFlags.VISION_CTRL | HondaFlags.BOSCH_PT_STEER_BYPASS,
+    CarSpecs(wheelbase=2.89, centerToFrontRatio=0.428, steerRatio=16.7),
+    RADAR_VISION_DBC,
+    flags=HondaFlags.RADAR_VISION,
   )
 
   # Nidec Cars

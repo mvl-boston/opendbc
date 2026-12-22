@@ -289,7 +289,11 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
     # Only with stock ACC: with openpilot longitudinal the radar is disabled and STEERING_CONTROL already
     # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
-    if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
+    if ret.flags & HondaFlags.RADAR_VISION and not ret.openpilotLongitudinalControl:
+      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
+      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_BUS0.value
+      ret.minSteerSpeed = 0.1 * CV.MPH_TO_MS
+    elif ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
       # TLX 2G: shrink the EPS mailbox race window with immediate post-radar TX; other bypass cars unchanged.
       if candidate == CAR.ACURA_TLX_2G:

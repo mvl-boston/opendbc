@@ -53,7 +53,8 @@ class CarState(CarStateBase, CarStateExt):
 
     # Stock-ACC steering bypass (see radar_steer_bypass.py): the radar's STEERING_CONTROL stream on the
     # powertrain bus is observed so the car controller can race it with the counter it is about to use
-    self.pt_steer_bypass = bool(CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS) and not CP.openpilotLongitudinalControl
+    self.pt_steer_bypass = bool(CP.flags & (HondaFlags.BOSCH_PT_STEER_BYPASS | HondaFlags.RADAR_VISION)) and \
+      not CP.openpilotLongitudinalControl
     self.radar_steer_counters: list[int] = []
 
     self.steer_status_values = defaultdict(lambda: "UNKNOWN", can_define.dv["STEER_STATUS"]["STEER_STATUS"])
