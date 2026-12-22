@@ -5,6 +5,7 @@ from opendbc.car import Bus, DT_CTRL, CanData, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR, DBC, HondaFlags, HondaSafetyFlags, CarControllerParams
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.honda import hondacan
 from opendbc.car.honda.radar_steer_bypass import (RadarSteerBypass, COUNTER_MOD, PERIOD_MS, TX_LATENCY_MS, RADAR_STALE_TICKS,
                                                   FEEDBACK_SETTLE_TICKS, FEEDBACK_WINDOW_TICKS, MIN_WRAP_INTERVAL_TICKS)
 
@@ -328,6 +329,21 @@ class TestCarController(unittest.TestCase):
   def test_radar_vision_flag_only_on_the_two_cars(self):
     flagged = {c for c in CAR if c.config.flags & HondaFlags.RADAR_VISION}
     self.assertEqual(flagged, set(RADAR_VISION_CARS))
+
+  def test_radar_vision_steering_control_bytes(self):
+    car = RADAR_VISION_CARS[0]
+
+    class CAN:
+      pt = 0
+      lkas = 2
+
+    packer = CANPacker(DBC[car][Bus.pt])
+    idle = hondacan.create_steering_control(packer, CAN, 0, False, False, bus=CAN.pt, radar_vision=True)
+    self.assertEqual(bytes(idle[1][:4]), b"\x00\x00\x40\x00")
+    active = hondacan.create_steering_control(packer, CAN, 0, True, False, bus=CAN.pt, radar_vision=True)
+    self.assertEqual(bytes(active[1][:4]), b"\x00\x00\x80\x00")
+    torque = hondacan.create_steering_control(packer, CAN, 100, True, False, bus=CAN.pt, radar_vision=True)
+    self.assertEqual(torque[1][2], 0x80)
 
   def test_radar_vision_safety_param_stock_acc(self):
     for car in RADAR_VISION_CARS:
