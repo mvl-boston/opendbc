@@ -1508,15 +1508,18 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
   def _radar_vision_steer_can_sends(self, CC, CS, apply_torque):
     """Stock-ACC RadarVision: only bus-0 STEERING_CONTROL via the panda 500 µs delayed bypass (all speeds)."""
     can_sends = []
+    bypass = self.pt_steer_bypass
+    if bypass is None:
+      return can_sends
     pt_bypass_active = CC.latActive
     if pt_bypass_active or self.pt_steer_last_request:
       feedback_valid = CS.steer_status == "NORMAL" and not CS.out.steeringPressed and \
                        CS.out.vEgo > self.params.STEER_GLOBAL_MIN_SPEED
-      self.pt_steer_bypass.update(CS.radar_steer_counters, self.pt_steer_last_request, CS.steer_control_active, feedback_valid)
-      pt_counter = self.pt_steer_bypass.next_counter()
+      bypass.update(CS.radar_steer_counters, self.pt_steer_last_request, CS.steer_control_active, feedback_valid)
+      pt_counter = bypass.next_counter()
       can_sends.append(hondacan.create_steering_control(self.pt_steer_packer, self.CAN, apply_torque if pt_bypass_active else 0,
                                                         pt_bypass_active, self.tja_control,
                                                         bus=self.CAN.pt, counter=pt_counter, radar_vision=True))
-      self.pt_steer_bypass.sent(pt_counter)
+      bypass.sent(pt_counter)
     self.pt_steer_last_request = pt_bypass_active
     return can_sends
