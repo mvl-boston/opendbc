@@ -504,6 +504,12 @@ class TestHondaNidecNoAccHudSafety(TestHondaNidecPcmAltSafety):
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(self._send_acc_hud_msg(1, 1)))
 
+  def test_acc_hud_gas_pressed_passthrough(self):
+    # No ACC_HUD on the wire for this variant; gas override path does not apply
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(1))
+    self.assertFalse(self._tx(self._send_acc_hud_msg(self.MAX_GAS, 99)))
+
   def test_fwd_hook(self):
     # Skip TestHondaNidecSafetyBase.test_fwd_hook (hardcodes 0x30C); blocklist from FWD_BLACKLISTED_ADDRS
     relay_blocked = list(type(self).FWD_BLACKLISTED_ADDRS[2])
