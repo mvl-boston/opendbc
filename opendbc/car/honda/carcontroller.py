@@ -15,7 +15,8 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.can import CANPacker
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
 from opendbc.car.honda import hondacan
-from opendbc.car.honda.values import CAR, CruiseButtons, CruiseSettings, HondaFlags, CarControllerParams
+from opendbc.car.honda.values import CAR, CruiseButtons, CruiseSettings, HondaFlags, CarControllerParams, \
+                                     pcm_follow_distance_to_longitudinal_personality
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import lane_path
@@ -258,6 +259,7 @@ class CarController(CarControllerBase):
     self.lkas_state_change_frames = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
+    self._pcm_personality: int | None = None
 
     self.braking = False
     self.brake_steady = 0.
@@ -494,6 +496,15 @@ class CarController(CarControllerBase):
     # for premature standstill workaround
     CS.long_active = bool(CC.longActive)
     CS.plan_accel = float(actuators.accel)
+
+    if self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD:
+      personality = pcm_follow_distance_to_longitudinal_personality(CS.pcm_follow_distance)
+      if personality != self._pcm_personality:
+        self._pcm_personality = personality
+        try:
+          Params().put("LongitudinalPersonality", personality)
+        except Exception:
+          pass
 
     if self.CP.flags & HondaFlags.BOSCH:
       hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if 0 < CS.out.vCruise < 255 else 255

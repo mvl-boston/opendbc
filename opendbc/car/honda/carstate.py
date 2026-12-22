@@ -61,6 +61,7 @@ class CarState(CarStateBase):
                                                         HondaFlags.BOSCH_CANFD))
     self.cruise_setting = 0
     self.v_cruise_pcm_prev = 0
+    self.pcm_follow_distance = 0
 
     # When available we use cp.vl["CAR_SPEED"]["ROUGH_CAR_SPEED_2"] to populate vEgoCluster
     # However, on cars without a digital speedometer this is not always present (HRV, FIT, CRV 2016, ILX and RDX)
@@ -268,6 +269,8 @@ class CarState(CarStateBase):
         self.v_cruise_pcm_prev = ret.cruiseState.speed
     else:
       ret.cruiseState.speed = cp.vl["CRUISE"]["CRUISE_SPEED_PCM"] * CV.KPH_TO_MS
+      if self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD:
+        self.pcm_follow_distance = int(cp.vl["CRUISE"]["PCM_FOLLOW_DISTANCE"])
 
     if self.CP.flags & HondaFlags.BOSCH_ALT_BRAKE:
       ret.brakePressed = cp.vl["BRAKE_MODULE"]["BRAKE_PRESSED"] != 0

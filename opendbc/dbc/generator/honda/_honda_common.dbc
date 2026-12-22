@@ -157,6 +157,7 @@ BO_ 804 CRUISE: 8 PCM
  SG_ HUD_SPEED_MPH : 15|8@0+ (1,0) [0|255] "mph" EON
  SG_ TRIP_FUEL_CONSUMED : 23|16@0+ (1,0) [0|255] "" EON
  SG_ CRUISE_SPEED_PCM : 39|8@0+ (1,0) [0|255] "" EON
+ SG_ PCM_FOLLOW_DISTANCE : 45|2@0+ (1,0) [0|3] "" EON
  SG_ BOH2 : 47|8@0- (1,0) [0|255] "" EON
  SG_ BOH3 : 55|8@0+ (1,0) [0|255] "" EON
  SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" EON
@@ -215,6 +216,7 @@ CM_ SG_ 780 CRUISE_SPEED "255 = no speed";
 CM_ SG_ 780 PCM_SPEED "Used by Nidec";
 CM_ SG_ 780 PCM_GAS "Used by Nidec";
 CM_ SG_ 804 CRUISE_SPEED_PCM "255 = no speed";
+CM_ SG_ 804 PCM_FOLLOW_DISTANCE "ACC follow-distance latch (0-3) on some Nidec imports without ACC_HUD; upper nibble of BOH2 (bits 5:4)";
 
 VAL_ 450 EPB_STATE 3 "engaged" 2 "disengaging" 1 "engaging" 0 "disengaged" ;
 VAL_ 780 CRUISE_SPEED 255 "no_speed" 252 "stopped";
