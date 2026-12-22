@@ -939,7 +939,7 @@ class CarController(CarControllerBase):
         # used by the average_factor learner below (must be computed before prior_gas_average is updated)
         self.average_factor_sens = (self.new_accel - self.prior_gas_average) + (1 - effective_average_factor) * self.average_factor_sens
         self.prior_gas_average = self.prior_gas_average * (1 - effective_average_factor) + (self.new_accel * effective_average_factor)
-  
+
         if (0 < self.new_accel < self.params.NIDEC_GAS_MAX) and (not CS.out.gasPressed) and \
              (self.apply_brake_last == 0) and (not self.launch_active) and (self.gas_recovery_ticks == 0):
           gasfactor_error = (self.accel - CS.out.aEgo)
@@ -990,7 +990,7 @@ class CarController(CarControllerBase):
           # mirror, 7.5 with it from 4, 23 or 43; MDX-like plant 2.58 either way). Same remedy as
           # the positive knee: reductions only (see the ratchet below).
           in_coast = nidec_speed_channel_pinned(dv_lead, dv_sat) and not in_sat
-  
+
           # average_factor learner: direct measurement (system ID), not tracking-error integration.
           # average_factor models the PCM's one-pole smoothing of our PCM_GAS commands, and
           # prior_gas_average is that model's prediction of the PCM's response. The actual response
@@ -1020,7 +1020,7 @@ class CarController(CarControllerBase):
             if (wire_gas > 20.0) and (CS.car_gas > 5.0) and (abs(wire_gas - prior_accel) <= 1.0):
               scale_sample = CS.car_gas / wire_gas
               self.car_gas_per_pcm_gas += 0.0005 * (scale_sample - self.car_gas_per_pcm_gas)
-  
+
             self.car_gas_per_pcm_gas = max(0.00001, self.car_gas_per_pcm_gas)
             gas_measured = CS.car_gas / self.car_gas_per_pcm_gas
             averagefactor_error = (gas_measured - self.prior_gas_average) / self.params.NIDEC_GAS_MAX
@@ -1037,7 +1037,7 @@ class CarController(CarControllerBase):
             # at 0.035; replay band with both: 0.020-0.057 over the route.
             self.average_factor = float(np.clip(self.average_factor + np.clip(averagefactor_step, -0.0001, 0.0001),
                                                 0.02, 1.0))
-  
+
           # ceiling learner: identifies max accel capability, learn situation exist for a second before adjusting.
           # A ceiling is a max-type quantity, so the two directions carry different evidence and
           # run at different rates: the car demonstrably beating the estimate for a second is
@@ -1085,7 +1085,7 @@ class CarController(CarControllerBase):
           if sat_rate > 0.0:
             self.sat_accel = float(np.clip(self.sat_accel + sat_rate * (self.a_ego_filt - self.sat_accel),
                                            NIDEC_SAT_ACCEL_MIN, self.params.NIDEC_ACCEL_MAX - 0.1))
-  
+
           # recovery windows are excluded like launch windows: the undershoot there is gas-channel
           # dead time, not speed-servo response, and it was double-billed — growing/bleeding
           # sf and alpha (sf_low fell 1.27 -> 0.60 across routes 33/34, mostly in these windows).
