@@ -1412,6 +1412,31 @@ FW_VERSIONS = {
       b'77959-3BH-A830\x00\x00',
     ],
   },
+  CAR.ACURA_MDX_4G_TYPE_S: {
+    (Ecu.fwdCamera, 0x18dab5f1, None): [
+      b'8S102-TYB-A060\x00\x00',
+    ],
+  },
+  CAR.HONDA_CRV_6G_EU: {
+    (Ecu.fwdCamera, 0x18dab5f1, None): [
+      b'8S102-3E8-GA20\x00\x00',
+    ],
+    (Ecu.gateway, 0x18daeff1, None): [
+      b'38897-3E9-G120\x00\x00',
+    ],
+    (Ecu.vsa, 0x18da28f1, None): [
+      b'57114-3E8-H020\x00\x00',
+    ],
+    (Ecu.srs, 0x18da53f1, None): [
+      b'77959-3E8-G720\x00\x00',
+    ],
+    (Ecu.shiftByWire, 0x18da0bf1, None): [
+      b'54008-3E7-H520\x00\x00',
+    ],
+    (Ecu.eps, 0x18da30f1, None): [
+      b'39990-3E7-H060\x00\x00',
+    ],
+  },
 }
 
 FW_VERSIONS = merge_fw_versions(FW_VERSIONS, FW_VERSIONS_EXT)
