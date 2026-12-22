@@ -1,5 +1,6 @@
 CM_ "IMPORT _honda_common.dbc";
-CM_ "IMPORT _bosch_2018.dbc";
+CM_ "IMPORT _steering_control_radar_vision.dbc";
+CM_ "IMPORT _bosch_2018_rest.dbc";
 CM_ "IMPORT _lkas_hud_8byte.dbc";
 CM_ "IMPORT _bosch_standstill.dbc";
 CM_ "IMPORT _steering_sensors_a.dbc";
@@ -142,17 +143,6 @@ BO_ 440773156 VISION_CTRL_STATUS_1HZ: 8 XXX
  SG_ SET_ME_X01 : 23|8@0+ (1,0) [0|255] "" XXX
  SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
  SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
-
-BO_ 228 STEERING_CONTROL: 5 EON
- SG_ STEER_TORQUE : 7|16@0- (1,0) [-4096|4096] "" EPS
- SG_ DRIVER_OVERRIDE : 17|1@0+ (1,0) [0|1] "" XXX
- SG_ STEER_TORQUE_REQUEST : 23|1@0+ (1,0) [0|1] "" EPS
- SG_ CONTROL_STATE : 26|3@0+ (1,0) [0|7] "" XXX
- SG_ RADAR_VISION_IDLE : 22|1@0+ (1,0) [0|1] "" XXX
- SG_ CHECKSUM : 35|4@0+ (1,0) [0|15] "" EPS
- SG_ COUNTER : 37|2@0+ (1,0) [0|3] "" EPS
- SG_ STEER_DOWN_TO_ZERO : 38|1@0+ (1,0) [0|1] "" EPS
- SG_ HAPTIC_WARNING : 39|1@0+ (1,0) [0|1] "" XXX
 
 CM_ BO_ 457 "50 Hz companion of ACC_CONTROL (0x1C8), sent by the vision controller (RVU) right behind it (same 10 ms batch in 92-99% of frames, MDX Type S routes ad9840558640c31d/00000003, 0000000f, 00000011). The radarless Civic 2022 camera sends the same layout; driving its fields there was found to have no effect on braking";
 CM_ SG_ 457 SET_SPEED "ACC set speed in kph (0x20 = 32 kph = 20 mph before any speed was set, keeps the last value when ACC is off)";

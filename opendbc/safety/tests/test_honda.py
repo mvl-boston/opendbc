@@ -1248,10 +1248,43 @@ class TestHondaBoschCANFDRadarVisionSafety(HondaPcmEnableBase, TestHondaBoschCAN
   """
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_PT_STEER_BYPASS | HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_BUS0
   TX_MSGS = [[0xE4, 0]]
+  FWD_BLACKLISTED_ADDRS = {2: [0xE4]}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE4,)}
 
   def test_no_lkas_hud_tx(self):
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(self.packer.make_can_msg_safety("LKAS_HUD", 0, {})))
+
+  def test_buttons_fwd(self):
+    # Steer-only: OP never TXes SCM_BUTTONS, so stock forwarding on bus 0 is unchanged
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
+    self.assertFalse(self._tx(self._button_msg(Btn.NONE, bus=2)))
+
+  def test_fwd_hook_scm_block_requires_pt_bus_and_addr(self):
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x295))
+
+  def test_buttons_tx_camera_bus(self):
+    self.safety.set_controls_allowed(0)
+    self.assertFalse(self._tx(self._button_msg(Btn.CANCEL, bus=2)))
+    self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=2)))
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(self._button_msg(Btn.NONE, bus=2)))
+
+  def test_spam_cancel_safety_check(self):
+    self.safety.set_controls_allowed(0)
+    self.assertFalse(self._tx(self._button_msg(Btn.CANCEL, bus=self.BUTTONS_BUS)))
+    self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=self.BUTTONS_BUS)))
+    self.assertFalse(self._tx(self._button_msg(Btn.CANCEL, bus=2)))
+
+  def test_cancel_spam_skips_non_buttons_bus(self):
+    self.safety.set_controls_allowed(0)
+    resume = libsafety_py.make_CANPacket(0x296, 1, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertFalse(self.safety.safety_test_tx_hook(resume))
+    cancel = libsafety_py.make_CANPacket(0x296, 2, bytes([Btn.CANCEL << 5, 0, 0, 0]))
+    self.assertFalse(self.safety.safety_test_tx_hook(cancel))
 
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
