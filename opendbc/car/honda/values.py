@@ -207,7 +207,7 @@ def radar_dbc_dict(pt_dict):
   return {Bus.pt: pt_dict, Bus.radar: 'acura_ilx_2016_nidec'}
 
 
-RADAR_VISION_DBC = {Bus.pt: 'radar_vision_generated', Bus.radar: 'radar_vision_generated'}
+RADAR_VISION_DBC: DbcDict = {Bus.pt: 'radar_vision_generated', Bus.radar: 'radar_vision_generated'}
 
 
 # Certain Hondas have an extra steering sensor at the bottom of the steering rack,
