@@ -310,8 +310,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # the powertrain bus, carrying the counter the radar is about to use. That frame pins its counter, which
     # reseeds the packer's running counter for 0xE4, so it gets a packer of its own: the bus-0 stream towards the
     # radar must keep its own continuous counter or the radar rejects it.
+    self.radar_vision_steer_only = bool(CP.flags & HondaFlags.RADAR_VISION) and not CP.openpilotLongitudinalControl
     self.pt_steer_bypass = None
-    if CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not CP.openpilotLongitudinalControl:
+    if CP.flags & (HondaFlags.BOSCH_PT_STEER_BYPASS | HondaFlags.RADAR_VISION) and not CP.openpilotLongitudinalControl:
       self.pt_steer_bypass = RadarSteerBypass()
       self.pt_steer_packer = CANPacker(dbc_names[Bus.pt])
       self.pt_steer_last_request = False
@@ -660,6 +661,14 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
     # Send CAN commands
     can_sends = []
+
+    if self.radar_vision_steer_only:
+      can_sends.extend(self._radar_vision_steer_can_sends(CC, CS, apply_torque))
+      new_actuators = actuators.as_builder()
+      new_actuators.torque = self.last_torque
+      new_actuators.torqueOutputCan = apply_torque
+      self.frame += 1
+      return new_actuators, can_sends
 
     # tester present - w/ no response (keeps radar disabled)
     if self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS) and self.CP.openpilotLongitudinalControl:
@@ -1495,3 +1504,19 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
     self.frame += 1
     return new_actuators, can_sends
+
+  def _radar_vision_steer_can_sends(self, CC, CS, apply_torque):
+    """Stock-ACC RadarVision: only bus-0 STEERING_CONTROL via the panda 500 µs delayed bypass (all speeds)."""
+    can_sends = []
+    pt_bypass_active = CC.latActive
+    if pt_bypass_active or self.pt_steer_last_request:
+      feedback_valid = CS.steer_status == "NORMAL" and not CS.out.steeringPressed and \
+                       CS.out.vEgo > self.params.STEER_GLOBAL_MIN_SPEED
+      self.pt_steer_bypass.update(CS.radar_steer_counters, self.pt_steer_last_request, CS.steer_control_active, feedback_valid)
+      pt_counter = self.pt_steer_bypass.next_counter()
+      can_sends.append(hondacan.create_steering_control(self.pt_steer_packer, self.CAN, apply_torque if pt_bypass_active else 0,
+                                                        pt_bypass_active, self.tja_control,
+                                                        bus=self.CAN.pt, counter=pt_counter))
+      self.pt_steer_bypass.sent(pt_counter)
+    self.pt_steer_last_request = pt_bypass_active
+    return can_sends

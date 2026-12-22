@@ -10,6 +10,8 @@ from opendbc.car.honda.radar_steer_bypass import (RadarSteerBypass, COUNTER_MOD,
 
 STEERING_CONTROL = 0xE4
 BYPASS_CARS = (CAR.ACURA_RDX_3G_MMR, CAR.ACURA_MDX_4G, CAR.HONDA_ODYSSEY_5G_MMR, CAR.ACURA_TLX_2G)
+RADAR_VISION_CARS = (CAR.HONDA_CRV_6G_EU, CAR.ACURA_MDX_4G_TYPE_S)
+LKAS_HUD = 0x33D
 
 
 class RadarSim:
@@ -322,6 +324,40 @@ class TestCarController(unittest.TestCase):
     CI.update([])
     _, can_sends = CI.apply(CC.as_reader(), structs.CarControlSP(), 0)
     self.assertEqual(len([m for m in can_sends if m[0] == STEERING_CONTROL]), 1)
+
+  def test_radar_vision_flag_only_on_the_two_cars(self):
+    flagged = {c for c in CAR if c.config.flags & HondaFlags.RADAR_VISION}
+    self.assertEqual(flagged, set(RADAR_VISION_CARS))
+
+  def test_radar_vision_safety_param_stock_acc(self):
+    for car in RADAR_VISION_CARS:
+      param = self._interface(car, alpha_long=False).CP.safetyConfigs[-1].safetyParam
+      self.assertTrue(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS, car)
+      self.assertTrue(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_BUS0, car)
+      self.assertFalse(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX, car)
+      self.assertFalse(self._interface(car, alpha_long=True).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS, car)
+
+  def test_radar_vision_only_steering_control_on_bus_0(self):
+    for car in RADAR_VISION_CARS:
+      with self.subTest(car=car):
+        CI = self._interface(car, alpha_long=False)
+        rvu = CANPacker(DBC[car][Bus.pt])
+        CC = structs.CarControl()
+        CC.enabled = True
+        CC.latActive = True
+        CC = CC.as_reader()
+        rvu_counter = 2
+        now_nanos = 0
+        for _ in range(8):
+          rvu_frame = rvu.make_can_msg("STEERING_CONTROL", 0, {"COUNTER": rvu_counter})
+          CI.update([(now_nanos, [CanData(rvu_frame[0], rvu_frame[1], 0)])])
+          _, can_sends = CI.apply(CC, structs.CarControlSP(), now_nanos)
+          steer = [m for m in can_sends if m[0] == STEERING_CONTROL]
+          self.assertEqual([m[2] for m in steer], [0])
+          self.assertEqual(steer_counter(steer[0][1]), (rvu_counter + 1) % COUNTER_MOD)
+          self.assertFalse(any(m[0] == LKAS_HUD for m in can_sends))
+          rvu_counter = (rvu_counter + 1) % COUNTER_MOD
+          now_nanos += int(DT_CTRL * 1e9)
 
 
 if __name__ == "__main__":

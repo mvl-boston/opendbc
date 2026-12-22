@@ -1242,6 +1242,18 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.assertFalse(self.safety.safety_test_tx_hook(resume_bus2))
 
 
+class TestHondaBoschCANFDRadarVisionSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
+  """
+    Covers CAN-FD RadarVision stock ACC: only STEERING_CONTROL on bus 0 (panda-delayed bypass)
+  """
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_PT_STEER_BYPASS | HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_BUS0
+  TX_MSGS = [[0xE4, 0]]
+
+  def test_no_lkas_hud_tx(self):
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self.packer.make_can_msg_safety("LKAS_HUD", 0, {})))
+
+
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
   """
     Covers the Honda Bosch CANFD safety mode with stock longitudinal
