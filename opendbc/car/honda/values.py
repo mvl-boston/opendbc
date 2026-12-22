@@ -121,6 +121,7 @@ class HondaFlags(IntFlag):
   # torque below ~70 kph, so openpilot also sends it directly on the powertrain bus, racing the radar's
   # copy for the counter the EPS accepts first (see radar_steer_bypass.py)
   BOSCH_PT_STEER_BYPASS = 32768
+  RADAR_VISION = 65536
 
 
 # Car button codes
@@ -389,6 +390,20 @@ class CAR(Platforms):
     {Bus.pt: 'honda_bosch_radarless_generated'},
     flags=HondaFlags.BOSCH_RADARLESS
   )
+    HONDA_CRV_6G_EU = HondaBoschCANFDPlatformConfig(
+    # Don't show in docs until lateral control is proven on-car.
+    [],
+    HONDA_CRV_6G.specs,
+    VISION_CTRL_DBC,
+    flags=HondaFlags.VISION_CTRL | HondaFlags.BOSCH_PT_STEER_BYPASS,
+  )
+  ACURA_MDX_4G_TYPE_S = HondaBoschCANFDPlatformConfig(
+    # Don't show in docs until lateral control is proven on-car.
+    [],
+    CarSpecs(mass=4544 * CV.LB_TO_KG, wheelbase=2.89, centerToFrontRatio=0.428, steerRatio=16.7),
+    VISION_CTRL_DBC,
+    flags=HondaFlags.VISION_CTRL | HondaFlags.BOSCH_PT_STEER_BYPASS,
+  )
 
   # Nidec Cars
   ACURA_ILX = HondaNidecPlatformConfig(
@@ -552,6 +567,8 @@ STEER_THRESHOLD = {
   CAR.ACURA_MDX_3G: 400,
   CAR.ACURA_TLX_1G: 200,
   CAR.ACURA_RLX_HYBRID: 2400,
+  CAR.ACURA_MDX_4G_TYPE_S: 600,
+  CAR.HONDA_CRV_6G_EU: 600,
 }
 
 
