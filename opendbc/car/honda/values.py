@@ -91,9 +91,11 @@ class HondaSafetyFlags(IntFlag):
   NO_ENGINE_DATA_MSG = 128
   # Bosch stock ACC: STEERING_CONTROL is also sent directly on the powertrain bus (see radar_steer_bypass.py)
   BOSCH_PT_STEER_BYPASS = 256
-  # ACURA_TLX_2G only: transmit our bus-1 STEERING_CONTROL immediately on radar RX (0 µs delay) with
-  # counter radar+1. The other BOSCH_ALT_RADAR cars keep the default 5 ms post-radar delay (Odyssey-validated).
+  # ACURA_TLX_2G (legacy): transmit bus-1 STEERING_CONTROL immediately on radar RX (0 µs delay).
   BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX = 512
+  # ACURA_TLX_2G: Odyssey-style delayed bus-1 TX, 8 ms after each radar 0xE4 RX (counter radar+1 in panda).
+  # Other BOSCH_PT_STEER_BYPASS cars use the default 5 ms post-radar delay (Odyssey-validated).
+  BOSCH_PT_STEER_BYPASS_DELAY_8MS = 2048
   # CAN-FD RadarVision stock ACC: panda buffers bus-0 0xE4 and TXes 500 µs after the RVU copy (see can_common.h)
   BOSCH_PT_STEER_BYPASS_BUS0 = 1024
 

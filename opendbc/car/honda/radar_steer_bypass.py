@@ -62,7 +62,7 @@ FEEDBACK_MIN_INACTIVE_TICKS = 4
 
 
 class RadarSteerBypass:
-  def __init__(self):
+  def __init__(self, tx_latency_ms: float = TX_LATENCY_MS):
     self.last_radar_counter: int | None = None
     self.ticks_since_radar = RADAR_STALE_TICKS
     self.last_sent_counter: int | None = None
@@ -75,7 +75,7 @@ class RadarSteerBypass:
     self.ticks_since_wrap = 0
     # phase state saved at an empty poll, restored if the next poll shows the frame was dropped rather than slipped
     self.pre_empty_poll: tuple[int, float | None, float, int, int] | None = None
-    self.tx_latency_ms = TX_LATENCY_MS
+    self.tx_latency_ms = tx_latency_ms
     # used until the first wrap event gives the model something to work with
     self.unmodeled_offset = 1
 

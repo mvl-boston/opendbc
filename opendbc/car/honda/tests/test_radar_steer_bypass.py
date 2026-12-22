@@ -260,11 +260,12 @@ class TestCarController(unittest.TestCase):
       self.assertFalse(self._interface(car, True).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
     self.assertFalse(self._interface(CAR.HONDA_ACCORD, False).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
 
-  def test_immediate_tx_flag_only_on_tlx(self):
+  def test_delay_8ms_tx_flag_only_on_tlx(self):
     for car in BYPASS_CARS:
       param = self._interface(car, False).CP.safetyConfigs[-1].safetyParam
-      immediate = bool(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX)
-      self.assertEqual(immediate, car == CAR.ACURA_TLX_2G, car)
+      delay_8ms = bool(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_DELAY_8MS)
+      self.assertEqual(delay_8ms, car == CAR.ACURA_TLX_2G, car)
+      self.assertFalse(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX, car)
 
   def test_tlx_steer_max_matches_measured_eps_ceiling(self):
     CP = self._interface(CAR.ACURA_TLX_2G, alpha_long=False).CP

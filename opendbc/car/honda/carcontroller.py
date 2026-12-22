@@ -18,7 +18,7 @@ from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import lane_path
 from opendbc.car.honda import hud_objects
 from opendbc.car.honda.nidec_long_helpers import nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
-from opendbc.car.honda.radar_steer_bypass import RadarSteerBypass
+from opendbc.car.honda.radar_steer_bypass import RadarSteerBypass, TX_LATENCY_MS
 
 from opendbc.sunnypilot.car.honda.mads import MadsCarController
 from opendbc.sunnypilot.car.honda.gas_interceptor import GasInterceptorCarController
@@ -313,7 +313,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.radar_vision_steer_only = bool(CP.flags & HondaFlags.RADAR_VISION) and not CP.openpilotLongitudinalControl
     self.pt_steer_bypass = None
     if CP.flags & (HondaFlags.BOSCH_PT_STEER_BYPASS | HondaFlags.RADAR_VISION) and not CP.openpilotLongitudinalControl:
-      self.pt_steer_bypass = RadarSteerBypass()
+      pt_steer_tx_latency_ms = 8.0 if CP.carFingerprint == CAR.ACURA_TLX_2G else TX_LATENCY_MS
+      self.pt_steer_bypass = RadarSteerBypass(pt_steer_tx_latency_ms)
       self.pt_steer_packer = CANPacker(dbc_names[Bus.pt])
       self.pt_steer_last_request = False
 

@@ -650,6 +650,8 @@ static safety_config honda_bosch_init(uint16_t param) {
   const uint16_t HONDA_PARAM_BOSCH_CANFD = 16;
   const uint16_t HONDA_PARAM_NO_ENGINE_DATA_MSG = 128;
   const uint16_t HONDA_PARAM_PT_STEER_BYPASS = 256;
+  const uint16_t HONDA_PARAM_PT_STEER_BYPASS_IMMEDIATE_TX = 512;
+  const uint16_t HONDA_PARAM_PT_STEER_BYPASS_DELAY_8MS = 2048;
   const uint16_t HONDA_PARAM_PT_STEER_BYPASS_BUS0 = 1024;
 
   // Bosch radarless and CAN-FD have the powertrain bus on bus 0
