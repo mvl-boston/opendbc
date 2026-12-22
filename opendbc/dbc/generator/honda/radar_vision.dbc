@@ -1,6 +1,5 @@
 CM_ "IMPORT _honda_common.dbc";
-CM_ "IMPORT _steering_control_radar_vision.dbc";
-CM_ "IMPORT _bosch_2018_rest.dbc";
+CM_ "IMPORT _bosch_2018.dbc";
 CM_ "IMPORT _lkas_hud_8byte.dbc";
 CM_ "IMPORT _bosch_standstill.dbc";
 CM_ "IMPORT _steering_sensors_a.dbc";
@@ -157,4 +156,4 @@ CM_ BO_ 667 "vision controller 25 Hz status broadcast, all zero in every stock f
 CM_ BO_ 744 "vision controller 10 Hz status broadcast, sent in the same frame as ACC_HUD/LKAS_HUD; 00 00 80 00 00 00 00 in every stock frame. Bytes 0-1 went c0 04 when the relay cut the controller off from its camera (route 00000008)";
 CM_ BO_ 440773156 "vision controller 1 Hz status broadcast, XX 00 01 00 00 00 00 in every stock frame";
 CM_ SG_ 440773156 STATE_MAYBE "constant within a drive, 0x00, 0x01 or 0x02 across drives (MDX Type S stock logs)";
-CM_ SG_ 228 RADAR_VISION_IDLE "1 when STEERING_CONTROL is not requesting torque (stock RVU idle 00 00 40 00 on route ad9840558640c31d/00000003); 0 when STEER_TORQUE_REQUEST is set (00 00 80 00)";
+CM_ BO_ 228 "RadarVision RVU STEERING_CONTROL: idle 00 00 40 00 without torque request, active 00 00 80 00 with STEER_TORQUE_REQUEST (route ad9840558640c31d/00000003); uses imported _bosch_2018 layout";
