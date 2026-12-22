@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Paired mvl-boston/openpilot ref for GitHub Actions (sourced from setup.sh).
-PARENT_MVL_BRANCH=000-mdx-pedaltest
+PARENT_MVL_BRANCH=odyjdm
 
 set -euo pipefail
 [ -n "${MVL_PARENT_CI_DONE:-}" ] && return 0
