@@ -437,7 +437,7 @@ class CarState(CarStateBase, CarStateExt):
       # Both messages intentionally go silent (the radar is disabled, the camera ends up behind the
       # open relay), so subscribe with NaN frequency to skip the alive/timeout checks.
       pt_messages += [("ACC_CONTROL", float('nan')), ("STEERING_CONTROL", float('nan'))]
-    if self.pt_steer_bypass:
+    elif self.pt_steer_bypass:
       # the radar's STEERING_CONTROL on the powertrain bus, read via vl_all (which does not auto-subscribe).
       # NaN frequency: it must not gate canValid, the stock stream is the radar's to keep alive.
       pt_messages += [("STEERING_CONTROL", float('nan'))]
