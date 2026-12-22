@@ -1516,7 +1516,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       pt_counter = self.pt_steer_bypass.next_counter()
       can_sends.append(hondacan.create_steering_control(self.pt_steer_packer, self.CAN, apply_torque if pt_bypass_active else 0,
                                                         pt_bypass_active, self.tja_control,
-                                                        bus=self.CAN.pt, counter=pt_counter))
+                                                        bus=self.CAN.pt, counter=pt_counter, radar_vision=True))
       self.pt_steer_bypass.sent(pt_counter)
     self.pt_steer_last_request = pt_bypass_active
     return can_sends

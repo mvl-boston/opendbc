@@ -121,11 +121,15 @@ def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_count
   return commands
 
 
-def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control, bus=None, counter=None):
+def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control, bus=None, counter=None, radar_vision=False):
   values = {
     "STEER_TORQUE": apply_torque if lkas_active else 0,
     "STEER_TORQUE_REQUEST": lkas_active,
   }
+
+  if radar_vision:
+    # RVU STEERING_CONTROL byte 2: 0x40 idle (RADAR_VISION_IDLE), 0x80 with torque request (route ad9840558640c31d)
+    values["RADAR_VISION_IDLE"] = int(not lkas_active)
 
   if tja_control:
     values["STEER_DOWN_TO_ZERO"] = lkas_active
