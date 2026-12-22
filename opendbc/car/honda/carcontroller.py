@@ -746,11 +746,12 @@ class CarController(CarControllerBase):
     can_sends.append(hondacan.create_steering_control(self.packer, self.CAN, apply_torque, CC.latActive, self.tja_control))
 
     wind_brake_ms2 = np.interp(CS.out.vEgo, [0.0, 13.4, 22.4, 31.3, 40.2], [0.000, 0.049, 0.136, 0.267, 0.441]) # in m/s2 units
+    no_acc_hud = not (self.CP.flags & HondaFlags.BOSCH) and bool(self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD)
 
     # launch governor state machine (Nidec): window from engaged standstill with a positive plan
     # until moving (>1.5 m/s) or timeout. Measurements are collected per tick, learner updates
     # happen once at a clean window exit (aborts from driver input or a negative plan learn nothing).
-    if not (self.CP.flags & HondaFlags.BOSCH):
+    if not (self.CP.flags & HondaFlags.BOSCH) and not no_acc_hud:
       if not self.launch_active:
         if CC.longActive and (not CS.out.gasPressed) and (not CS.out.brakePressed) and \
              (CS.out.vEgo < 0.1) and (actuators.accel > 0.05):
@@ -839,6 +840,8 @@ class CarController(CarControllerBase):
       if CC.longActive and (not self.long_active_prev) and (CS.out.vEgo > 0.1) and (not self.launch_active):
         self.gas_recovery_ticks = 200
       self.long_active_prev = CC.longActive
+    elif not (self.CP.flags & HondaFlags.BOSCH):
+      self.long_active_prev = CC.longActive
 
     if not (self.CP.flags & HondaFlags.BOSCH):
       # all of this is only relevant for HONDA NIDEC
@@ -887,246 +890,251 @@ class CarController(CarControllerBase):
         pcm_accel = int(np.clip((ga_eff + gas_accel * gf_eff / 1.44) / max_accel, 0.0, 1.0) * self.params.NIDEC_GAS_MAX)
         if pcm_accel > 0:
           pcm_speed = max(pcm_speed, 1.0) # prevent fault by always sending positive speed during gas
-      max_speedcontrol = (pcm_speed > 99.999)
-      prior_speed_factors = dict(self.speed_factors)
-      prior_speed_alphas = dict(self.speed_alphas)
+      if no_acc_hud:
+        pcm_speed = 0.0
+        pcm_accel = 0
+        self.new_accel = 0
+      else:
+        max_speedcontrol = (pcm_speed > 99.999)
+        prior_speed_factors = dict(self.speed_factors)
+        prior_speed_alphas = dict(self.speed_alphas)
 
-      # feedforward for Nidec decaying-average gas pedal
-      # inside a recovery window the rise clip opens to the stock launch envelope (+70/frame vs
-      # stock's observed +74/frame): the +20/frame cruise clip is sized for smoothness around an
-      # operating point, but coming out of an override/launch/brake there is no operating point yet —
-      # holding it there spends a full second climbing 0->198 while PCM_GAS=0 gates off all power
-      # (routes 33/34: aEgo fell to -0.3 against cmd +1.25 during that second, and the PCM's
-      # pedal tracker + idle-stop restart stacked another ~1.5s on top).
-      # The wide clip only applies while the wire is still below the feedforward target: the
-      # window's job is to close the gap from the dead state to the operating point. Beyond the
-      # target the 1/average_factor lead (~30x at the learned ~0.035) already overshoots, and
-      # letting that run at +70/frame just triples the sawtooth amplitude the PCM has to smooth
-      # (bench: 0->140 in 0.2s against a target of 50) for no gain in reaching the target.
-      prior_accel = int(self.new_accel)
-      max_increase = 7 if (self.gas_recovery_ticks > 0 and prior_accel < pcm_accel) else 2  # per 100Hz tick, x10 per sent frame
-      # When GAS_PEDAL_2 is absent the direct-measurement learner cannot run; use a fixed factor so
-      # feedforward stays stable on platforms that do not report applied pedal position.
-      effective_average_factor = self.average_factor if CS.car_gas_available else 0.5
-      self.new_accel = int((pcm_accel - self.prior_gas_average * (1 - effective_average_factor)) / effective_average_factor)
-      self.new_accel = int(np.clip(self.new_accel, 0, min(prior_accel + max_increase, self.params.NIDEC_GAS_MAX)))
-      if self.launch_active:
-        # gas seed: send the learned launch gas immediately (stock jumps to 104-114 in one frame,
-        # within its observed +114/frame ramp envelope; ramping from 0 at +2/tick wastes ~0.5s of the
-        # launch just climbing, and PCM_GAS=0 gates off all power on this platform). While the brake
-        # is still applied the concurrent gas+brake protection below keeps the wire at 0; on window
-        # exit the rise clip continues from the seed via prior_accel, so there is no discontinuity.
-        # Once moving the seed follows the plan (see nidec_launch_gas).
-        launch_seed = self.gas_launch
-        if CS.out.vEgo > 0.1:
-          launch_seed = nidec_launch_gas(float(actuators.accel), self.gas_launch, self.params.NIDEC_GAS_MAX)
-        if (CS.engine_rpm < 500) and (CS.out.vEgo <= 0.1):
-          # EV breakaway: midrange gas has no pedal coupling engine-off (route 1a t=3002: gas 108
-          # held 2.6s, zero motion until the driver's pedal cranked the engine). The stock camera's
-          # own EV plateau is saturation (198/200 observed while accelerating in EV), so command
-          # the full authority band until first motion, then hand back to the learned seed.
-          launch_seed = self.params.NIDEC_GAS_MAX
-        self.new_accel = int(min(launch_seed, self.params.NIDEC_GAS_MAX))
-      # recursive sensitivity of the model prediction to average_factor, advanced with the model itself;
-      # used by the average_factor learner below (must be computed before prior_gas_average is updated)
-      self.average_factor_sens = (self.new_accel - self.prior_gas_average) + (1 - effective_average_factor) * self.average_factor_sens
-      self.prior_gas_average = self.prior_gas_average * (1 - effective_average_factor) + (self.new_accel * effective_average_factor)
-
-      if (0 < self.new_accel < self.params.NIDEC_GAS_MAX) and (not CS.out.gasPressed) and \
-           (self.apply_brake_last == 0) and (not self.launch_active) and (self.gas_recovery_ticks == 0):
-        gasfactor_error = (self.accel - CS.out.aEgo)
-        # the 0<wire<198 gate above is the gas channel's own observability condition (a pinned
-        # wire cannot show what more gasfactor would do); the clip is a runaway backstop only.
-        # 5.0 rather than the Bosch path's 3.0 because the Nidec target divides by
-        # NIDEC_MAX_ACCEL_V (2.0-2.4 at 4-10 m/s): pinning the wire at cmd 0.85 there needs
-        # gf ~3.5, which the low bands are expected to learn.
-        gf_growth = 0.0001 * gasfactor_error * gas_accel
-        # each band learns in proportion to its authority over the sent target
-        for band, w in gas_w.items():
-          self.gas_alphas[band] = float(np.clip(self.gas_alphas[band] + w * 0.0001 * gasfactor_error / 4.8, -3.0, 3.0))
-          self.gas_factors[band] = float(np.clip(self.gas_factors[band] * (1 + w * gf_growth), 0.1, 5.0))
-      # speed-channel delay line and settled-response filter run every frame, gated or not: the frame the
-      # servo is answering now must be on record even if it was a brake frame (then it teaches nothing)
-      accel_lag, gas_pinned, lag_learn_ok = self.speed_cmd_hist[0]
-      self.speed_cmd_hist.append((float(self.accel), self.new_accel >= self.params.NIDEC_GAS_MAX,
-                                  (not CS.out.gasPressed) and (self.apply_brake_last == 0) and CC.longActive and
-                                  (not self.launch_active) and (self.gas_recovery_ticks == 0)))
-      self.a_ego_filt += NIDEC_AEGO_FILTER_ALPHA * (CS.out.aEgo - self.a_ego_filt)
-      if (not CS.out.gasPressed) and (self.apply_brake_last == 0): # adjust speedfactor and average_factor
-        # errors are against the lagged command (see NIDEC_SERVO_LAG_FRAMES); the raw error drives the
-        # gradient learners (noise averages out there), the filtered one drives the ceiling gates
-        speedfactor_error = (accel_lag - CS.out.aEgo)
-        speedfactor_error_f = (accel_lag - self.a_ego_filt)
-        # The knee (dv_sat) is where the responsive line sf*accel meets the ceiling sf*sat_accel,
-        # bounded to the range a Nidec servo can plausibly saturate in. Both sides are alpha-free:
-        # with alpha inside both, dv_sent > dv_sat reduced to accel > sat_accel and the comparison
-        # carried no information about the lead actually on the wire.
-        # The unbounded knee is what collapsed the Pilot (route b29245576c122ee6/3a): a few
-        # sustained highway pulls where the car lagged the plan dragged sat_accel down (symmetric
-        # 0.002 rate, no maxed-channel evidence required), which shrank the knee, which turned
-        # every undershoot into a bleed of the speed factor (rate ~ sf*(accel - sat), so it never
-        # bottoms out), which cut the lead, which made the car undershoot more, until
-        # HondaSatAccelParams sat on its 0.1 floor and HondaSpeedFactorParams at 0.086: the wire
-        # carried PCM_SPEED = vEgo + 0.15 m/s with the plan at +0.9 m/s2, and with dv_sent > dv_sat
-        # still true (0.15 > 0.1) the reductions-only ratchet made that state absorbing.
-        dv_lead = sf_eff * accel_lag
-        dv_sat = float(np.clip(sf_eff * self.sat_accel, NIDEC_DV_SAT_MIN, NIDEC_DV_SAT_MAX))
-        in_sat = dv_lead > dv_sat
-        # The knee has a mirror image: below -NIDEC_DV_SAT_MIN of lead the servo is at its coast
-        # floor (PCM_SPEED has no brake authority), so a negative command that the coast cannot
-        # deliver undershoots forever and err*accel_lag, both negative, is POSITIVE speed-factor
-        # growth with nothing to falsify it. On the MDX the servo is linear to -2.5 m/s and the
-        # error changes sign, so this never bound there; on the CR-V 2015 the coast floor is
-        # -0.4 m/s2 for every lead from -1 to -40 m/s and the lead-following decels at -0.3..-0.7
-        # were the largest growth term (closed-loop bench on that plant: 4 -> 20-52 without the
-        # mirror, 7.5 with it from 4, 23 or 43; MDX-like plant 2.58 either way). Same remedy as
-        # the positive knee: reductions only (see the ratchet below).
-        in_coast = nidec_speed_channel_pinned(dv_lead, dv_sat) and not in_sat
-
-        # average_factor learner: direct measurement (system ID), not tracking-error integration.
-        # average_factor models the PCM's one-pole smoothing of our PCM_GAS commands, and
-        # prior_gas_average is that model's prediction of the PCM's response. The actual response
-        # is observable as the applied pedal (CAR_GAS ~= car_gas_per_pcm_gas * PCM_GAS), so move average_factor
-        # along the model-fit gradient: prediction error times the recursive sensitivity computed
-        # alongside the model above. The update sign flips around the PCM's true smoothing
-        # constant, making the learner self-bounding: tracking error can't poison it, and at a
-        # steady command rail the sensitivity decays away, so clipped/saturated frames teach it
-        # nothing instead of teaching it the wrong direction. The per-tick step cap bounds noise
-        # spikes; the range clip only protects the 1/average_factor feedforward division — the
-        # equilibrium is interior (route 250 replay settles ~0.06-0.10, consistent with the PCM's
-        # ~100ms pedal-apply lag), so it never binds.
-        # gated on engine running (rpm>500): in EV mode the pedal is decoupled from PCM_GAS
-        # (route 015: steady ratio 0.19 EV vs 0.47 engine-on, xcorr ~0), so EV frames would teach
-        # both the scale EMA and the average_factor fit from an unrelated signal. Launch windows
-        # are excluded too: the pedal applies seconds late there, which is not the smoothing
-        # constant this model represents.
-        if CC.longActive and (CS.out.vEgo > 1e-5) and CS.car_gas_available and \
-             (CS.engine_rpm > 500) and (not self.launch_active) and (self.gas_recovery_ticks == 0):
-          # car_gas_per_pcm_gas learner: direct ratio CAR_GAS / sent PCM_GAS (wire units).
-          # Must use the wire command, NOT prior_gas_average: average_factor already nudges
-          # prior_gas_average toward CAR_GAS/scale, so CAR_GAS/prior == scale at that joint
-          # equilibrium and the scale learner never moves off its boot default (route 3b:
-          # HondaCarGasScaleParams stuck at 0.3 for a full drive). Steady-wire gate skips
-          # transients where the pedal lags the command.
-          wire_gas = float(self.new_accel)
-          if (wire_gas > 20.0) and (CS.car_gas > 5.0) and (abs(wire_gas - prior_accel) <= 1.0):
-            scale_sample = CS.car_gas / wire_gas
-            self.car_gas_per_pcm_gas += 0.0005 * (scale_sample - self.car_gas_per_pcm_gas)
-
-          self.car_gas_per_pcm_gas = max(0.00001, self.car_gas_per_pcm_gas)
-          gas_measured = CS.car_gas / self.car_gas_per_pcm_gas
-          averagefactor_error = (gas_measured - self.prior_gas_average) / self.params.NIDEC_GAS_MAX
-          averagefactor_step = 0.005 * averagefactor_error * self.average_factor_sens / self.params.NIDEC_GAS_MAX
-          # This learner had been frozen since the rpm gate was added (CS.engine_rpm read 0 on the
-          # MDX, see carstate), so the per-tick cap was never exercised on this car. Replaying it
-          # on route 48 wire/pedal with the gate open: at +-0.001/tick it swings 0.001 <-> 0.10 on
-          # a minute timescale from any start (a full-range move every second on a pedal signal
-          # with ~0.01 wire correlation) and sits on the floor 157s of a 22min engaged drive. At
-          # 0.001 the 1/average_factor lead is 1000x and prior_gas_average has a 10s memory, i.e.
-          # the rail-to-rail bang-bang of failure mode #10. A 10x slower cap needs >=10s of
-          # consistent evidence for a full-range move, and the 0.02 floor (50x lead, 0.5s
-          # memory) keeps the feedforward in the sawtooth-tracking regime it has been driving in
-          # at 0.035; replay band with both: 0.020-0.057 over the route.
-          self.average_factor = float(np.clip(self.average_factor + np.clip(averagefactor_step, -0.0001, 0.0001),
-                                              0.02, 1.0))
-
-        # ceiling learner: identifies max accel capability, learn situation exist for a second before adjusting.
-        # A ceiling is a max-type quantity, so the two directions carry different evidence and
-        # run at different rates: the car demonstrably beating the estimate for a second is
-        # direct proof (fast), while a deficit is only ceiling evidence when the channel is
-        # provably maxed. Two tiers of "maxed":
-        #  - lead at or past the DV_SAT_MAX clip with the wire pinned: surplus lead there
-        #    provably does nothing (the same premise as the bleed below), so whatever the car
-        #    settles at IS the ceiling, undershoot or not. Direct proof, same rate as excess.
-        #  - lead at or past the DV_SAT_MIN knee floor, wire pinned, and a settled undershoot
-        #    > 0.1: the servo is being pushed well beyond hold-speed and is not delivering. This
-        #    can still be a soft servo the speed factor has yet to learn, so it runs 10x slower
-        #    and the fast excess branch takes the estimate back up as soon as the factor catches up.
-        # Neither tier is gated on in_sat: in_sat = dv_lead > min(sf*sat, DV_SAT_MAX) reduces to
-        # accel > sat_accel whenever sat_accel is over-estimated, which the planner never asks
-        # for, so a too-high ceiling could only be falsified by first inflating the speed factor
-        # to the DV_SAT_MAX clip (bench: 3x overshoot at low commands for several drives).
-        if (self.a_ego_filt > self.sat_accel) and (not CS.out.gasPressed) and (CC.longActive) and (not self.launch_active):
-          self.sat_excess_frames += 1
-        else:
-          self.sat_excess_frames = 0
-        # deficit samples are only ceiling evidence when the gas channel is in a settled state:
-        # inside launch/recovery windows the pedal is provably lagging the wire (routes 33/34:
-        # aEgo < 0 against cmd +1.25 while the wire ramped and the pedal applied ~2s late), so
-        # counting those ticks drags sat_accel down for a gas-transient it does not own
-        # (sat_accel fell 1.01 -> 0.86 between routes 33 and 34 while cruise tracking was clean).
-        # lag_learn_ok / gas_pinned are the lagged frame's: a brake or launch frame a lag ago is
-        # what the car is answering now, whatever this frame looks like.
-        # The set-speed governor is the one place where a pinned wire plus a settled undershoot is
-        # NOT the ceiling: the PCM holds ~3% under the displayed CRUISE_SPEED whatever the lead
-        # (CR-V route 25: dv +11, gas 198, plan +0.7, aEgo 0.0 for 20 s at 116-117 kph / 120 set).
-        # That stretch read as lead_maxed direct proof and took sat_accel 0.69 -> 0.37.
-        lead_maxed = dv_lead > NIDEC_DV_SAT_MAX
-        if lag_learn_ok and gas_pinned and (self.a_ego_filt < self.sat_accel) and (not set_speed_governed) and \
-             (lead_maxed or ((dv_lead >= NIDEC_DV_SAT_MIN) and (speedfactor_error_f > 0.1))) and \
-             (not CS.out.gasPressed) and (CC.longActive) and (not self.launch_active) and (self.gas_recovery_ticks == 0):
-          self.sat_deficit_frames += 1
-        else:
-          self.sat_deficit_frames = 0
-        if self.sat_excess_frames > 100:
-          sat_rate = 0.002
-        elif self.sat_deficit_frames > 150:
-          sat_rate = 0.002 if lead_maxed else 0.0002
-        else:
-          sat_rate = 0.0
-        if sat_rate > 0.0:
-          self.sat_accel = float(np.clip(self.sat_accel + sat_rate * (self.a_ego_filt - self.sat_accel),
-                                         NIDEC_SAT_ACCEL_MIN, self.params.NIDEC_ACCEL_MAX - 0.1))
-
-        # recovery windows are excluded like launch windows: the undershoot there is gas-channel
-        # dead time, not speed-servo response, and it was double-billed — growing/bleeding
-        # sf and alpha (sf_low fell 1.27 -> 0.60 across routes 33/34, mostly in these windows).
-        # Both the frame being answered (lag_learn_ok) and this one have to be clean. Near the set
-        # speed the PCM's governor answers, not the servo (alpha rode to its cap there on CR-V
-        # route 25 while the plan asked +0.7 against a car the PCM was holding at 0).
-        if lag_learn_ok and CC.longActive and (CS.out.vEgo > 1e-5) and (not self.launch_active) and (self.gas_recovery_ticks == 0) and \
-             (not set_speed_governed):
-          if (speedfactor_error > 0) and (dv_lead > NIDEC_DV_SAT_MAX):
-            # beyond DV_SAT_MAX surplus lead provably does nothing, so undershoot there is not
-            # growth fuel (that loop is what rode speedfactor to ~511): bleed toward the clip
-            # instead (min-norm: prefer the smallest lead with the same output), rate-limited
-            # to 0.5%/tick. The ratchet below only prevents growth; this is the convergence
-            # force that actually deflates a poisoned-high state.
-            # The bleed used to run whenever dv_sent > dv_sat, i.e. whenever accel > sat_accel:
-            # there its rate scales with sf itself, so it is a multiplicative decay with no
-            # floor, and it is exactly what ground the Pilot's speed factor from 4.0 to 0.086.
-            # Below the clip, a ceiling-limited pull is the ceiling learner's information and
-            # the ratchet alone keeps it from being growth fuel.
-            sf_growth = -min(0.0005 * (dv_lead - NIDEC_DV_SAT_MAX), 0.005)
+        # feedforward for Nidec decaying-average gas pedal
+        # inside a recovery window the rise clip opens to the stock launch envelope (+70/frame vs
+        # stock's observed +74/frame): the +20/frame cruise clip is sized for smoothness around an
+        # operating point, but coming out of an override/launch/brake there is no operating point yet —
+        # holding it there spends a full second climbing 0->198 while PCM_GAS=0 gates off all power
+        # (routes 33/34: aEgo fell to -0.3 against cmd +1.25 during that second, and the PCM's
+        # pedal tracker + idle-stop restart stacked another ~1.5s on top).
+        # The wide clip only applies while the wire is still below the feedforward target: the
+        # window's job is to close the gap from the dead state to the operating point. Beyond the
+        # target the 1/average_factor lead (~30x at the learned ~0.035) already overshoots, and
+        # letting that run at +70/frame just triples the sawtooth amplitude the PCM has to smooth
+        # (bench: 0->140 in 0.2s against a target of 50) for no gain in reaching the target.
+        prior_accel = int(self.new_accel)
+        max_increase = 7 if (self.gas_recovery_ticks > 0 and prior_accel < pcm_accel) else 2  # per 100Hz tick, x10 per sent frame
+        # When GAS_PEDAL_2 is absent the direct-measurement learner cannot run; use a fixed factor so
+        # feedforward stays stable on platforms that do not report applied pedal position.
+        effective_average_factor = self.average_factor if CS.car_gas_available else 0.5
+        self.new_accel = int((pcm_accel - self.prior_gas_average * (1 - effective_average_factor)) / effective_average_factor)
+        self.new_accel = int(np.clip(self.new_accel, 0, min(prior_accel + max_increase, self.params.NIDEC_GAS_MAX)))
+        if self.launch_active:
+          # gas seed: send the learned launch gas immediately (stock jumps to 104-114 in one frame,
+          # within its observed +114/frame ramp envelope; ramping from 0 at +2/tick wastes ~0.5s of the
+          # launch just climbing, and PCM_GAS=0 gates off all power on this platform). While the brake
+          # is still applied the concurrent gas+brake protection below keeps the wire at 0; on window
+          # exit the rise clip continues from the seed via prior_accel, so there is no discontinuity.
+          # Once moving the seed follows the plan (see nidec_launch_gas).
+          launch_seed = self.gas_launch
+          if CS.out.vEgo > 0.1:
+            launch_seed = nidec_launch_gas(float(actuators.accel), self.gas_launch, self.params.NIDEC_GAS_MAX)
+          if (CS.engine_rpm < 500) and (CS.out.vEgo <= 0.1):
+            # EV breakaway: midrange gas has no pedal coupling engine-off (route 1a t=3002: gas 108
+            # held 2.6s, zero motion until the driver's pedal cranked the engine). The stock camera's
+            # own EV plateau is saturation (198/200 observed while accelerating in EV), so command
+            # the full authority band until first motion, then hand back to the learned seed.
+            launch_seed = self.params.NIDEC_GAS_MAX
+          self.new_accel = int(min(launch_seed, self.params.NIDEC_GAS_MAX))
+        # recursive sensitivity of the model prediction to average_factor, advanced with the model itself;
+        # used by the average_factor learner below (must be computed before prior_gas_average is updated)
+        self.average_factor_sens = (self.new_accel - self.prior_gas_average) + (1 - effective_average_factor) * self.average_factor_sens
+        self.prior_gas_average = self.prior_gas_average * (1 - effective_average_factor) + (self.new_accel * effective_average_factor)
+  
+        if (0 < self.new_accel < self.params.NIDEC_GAS_MAX) and (not CS.out.gasPressed) and \
+             (self.apply_brake_last == 0) and (not self.launch_active) and (self.gas_recovery_ticks == 0):
+          gasfactor_error = (self.accel - CS.out.aEgo)
+          # the 0<wire<198 gate above is the gas channel's own observability condition (a pinned
+          # wire cannot show what more gasfactor would do); the clip is a runaway backstop only.
+          # 5.0 rather than the Bosch path's 3.0 because the Nidec target divides by
+          # NIDEC_MAX_ACCEL_V (2.0-2.4 at 4-10 m/s): pinning the wire at cmd 0.85 there needs
+          # gf ~3.5, which the low bands are expected to learn.
+          gf_growth = 0.0001 * gasfactor_error * gas_accel
+          # each band learns in proportion to its authority over the sent target
+          for band, w in gas_w.items():
+            self.gas_alphas[band] = float(np.clip(self.gas_alphas[band] + w * 0.0001 * gasfactor_error / 4.8, -3.0, 3.0))
+            self.gas_factors[band] = float(np.clip(self.gas_factors[band] * (1 + w * gf_growth), 0.1, 5.0))
+        # speed-channel delay line and settled-response filter run every frame, gated or not: the frame the
+        # servo is answering now must be on record even if it was a brake frame (then it teaches nothing)
+        accel_lag, gas_pinned, lag_learn_ok = self.speed_cmd_hist[0]
+        self.speed_cmd_hist.append((float(self.accel), self.new_accel >= self.params.NIDEC_GAS_MAX,
+                                    (not CS.out.gasPressed) and (self.apply_brake_last == 0) and CC.longActive and
+                                    (not self.launch_active) and (self.gas_recovery_ticks == 0)))
+        self.a_ego_filt += NIDEC_AEGO_FILTER_ALPHA * (CS.out.aEgo - self.a_ego_filt)
+        if (not CS.out.gasPressed) and (self.apply_brake_last == 0): # adjust speedfactor and average_factor
+          # errors are against the lagged command (see NIDEC_SERVO_LAG_FRAMES); the raw error drives the
+          # gradient learners (noise averages out there), the filtered one drives the ceiling gates
+          speedfactor_error = (accel_lag - CS.out.aEgo)
+          speedfactor_error_f = (accel_lag - self.a_ego_filt)
+          # The knee (dv_sat) is where the responsive line sf*accel meets the ceiling sf*sat_accel,
+          # bounded to the range a Nidec servo can plausibly saturate in. Both sides are alpha-free:
+          # with alpha inside both, dv_sent > dv_sat reduced to accel > sat_accel and the comparison
+          # carried no information about the lead actually on the wire.
+          # The unbounded knee is what collapsed the Pilot (route b29245576c122ee6/3a): a few
+          # sustained highway pulls where the car lagged the plan dragged sat_accel down (symmetric
+          # 0.002 rate, no maxed-channel evidence required), which shrank the knee, which turned
+          # every undershoot into a bleed of the speed factor (rate ~ sf*(accel - sat), so it never
+          # bottoms out), which cut the lead, which made the car undershoot more, until
+          # HondaSatAccelParams sat on its 0.1 floor and HondaSpeedFactorParams at 0.086: the wire
+          # carried PCM_SPEED = vEgo + 0.15 m/s with the plan at +0.9 m/s2, and with dv_sent > dv_sat
+          # still true (0.15 > 0.1) the reductions-only ratchet made that state absorbing.
+          dv_lead = sf_eff * accel_lag
+          dv_sat = float(np.clip(sf_eff * self.sat_accel, NIDEC_DV_SAT_MIN, NIDEC_DV_SAT_MAX))
+          in_sat = dv_lead > dv_sat
+          # The knee has a mirror image: below -NIDEC_DV_SAT_MIN of lead the servo is at its coast
+          # floor (PCM_SPEED has no brake authority), so a negative command that the coast cannot
+          # deliver undershoots forever and err*accel_lag, both negative, is POSITIVE speed-factor
+          # growth with nothing to falsify it. On the MDX the servo is linear to -2.5 m/s and the
+          # error changes sign, so this never bound there; on the CR-V 2015 the coast floor is
+          # -0.4 m/s2 for every lead from -1 to -40 m/s and the lead-following decels at -0.3..-0.7
+          # were the largest growth term (closed-loop bench on that plant: 4 -> 20-52 without the
+          # mirror, 7.5 with it from 4, 23 or 43; MDX-like plant 2.58 either way). Same remedy as
+          # the positive knee: reductions only (see the ratchet below).
+          in_coast = nidec_speed_channel_pinned(dv_lead, dv_sat) and not in_sat
+  
+          # average_factor learner: direct measurement (system ID), not tracking-error integration.
+          # average_factor models the PCM's one-pole smoothing of our PCM_GAS commands, and
+          # prior_gas_average is that model's prediction of the PCM's response. The actual response
+          # is observable as the applied pedal (CAR_GAS ~= car_gas_per_pcm_gas * PCM_GAS), so move average_factor
+          # along the model-fit gradient: prediction error times the recursive sensitivity computed
+          # alongside the model above. The update sign flips around the PCM's true smoothing
+          # constant, making the learner self-bounding: tracking error can't poison it, and at a
+          # steady command rail the sensitivity decays away, so clipped/saturated frames teach it
+          # nothing instead of teaching it the wrong direction. The per-tick step cap bounds noise
+          # spikes; the range clip only protects the 1/average_factor feedforward division — the
+          # equilibrium is interior (route 250 replay settles ~0.06-0.10, consistent with the PCM's
+          # ~100ms pedal-apply lag), so it never binds.
+          # gated on engine running (rpm>500): in EV mode the pedal is decoupled from PCM_GAS
+          # (route 015: steady ratio 0.19 EV vs 0.47 engine-on, xcorr ~0), so EV frames would teach
+          # both the scale EMA and the average_factor fit from an unrelated signal. Launch windows
+          # are excluded too: the pedal applies seconds late there, which is not the smoothing
+          # constant this model represents.
+          if CC.longActive and (CS.out.vEgo > 1e-5) and CS.car_gas_available and \
+               (CS.engine_rpm > 500) and (not self.launch_active) and (self.gas_recovery_ticks == 0):
+            # car_gas_per_pcm_gas learner: direct ratio CAR_GAS / sent PCM_GAS (wire units).
+            # Must use the wire command, NOT prior_gas_average: average_factor already nudges
+            # prior_gas_average toward CAR_GAS/scale, so CAR_GAS/prior == scale at that joint
+            # equilibrium and the scale learner never moves off its boot default (route 3b:
+            # HondaCarGasScaleParams stuck at 0.3 for a full drive). Steady-wire gate skips
+            # transients where the pedal lags the command.
+            wire_gas = float(self.new_accel)
+            if (wire_gas > 20.0) and (CS.car_gas > 5.0) and (abs(wire_gas - prior_accel) <= 1.0):
+              scale_sample = CS.car_gas / wire_gas
+              self.car_gas_per_pcm_gas += 0.0005 * (scale_sample - self.car_gas_per_pcm_gas)
+  
+            self.car_gas_per_pcm_gas = max(0.00001, self.car_gas_per_pcm_gas)
+            gas_measured = CS.car_gas / self.car_gas_per_pcm_gas
+            averagefactor_error = (gas_measured - self.prior_gas_average) / self.params.NIDEC_GAS_MAX
+            averagefactor_step = 0.005 * averagefactor_error * self.average_factor_sens / self.params.NIDEC_GAS_MAX
+            # This learner had been frozen since the rpm gate was added (CS.engine_rpm read 0 on the
+            # MDX, see carstate), so the per-tick cap was never exercised on this car. Replaying it
+            # on route 48 wire/pedal with the gate open: at +-0.001/tick it swings 0.001 <-> 0.10 on
+            # a minute timescale from any start (a full-range move every second on a pedal signal
+            # with ~0.01 wire correlation) and sits on the floor 157s of a 22min engaged drive. At
+            # 0.001 the 1/average_factor lead is 1000x and prior_gas_average has a 10s memory, i.e.
+            # the rail-to-rail bang-bang of failure mode #10. A 10x slower cap needs >=10s of
+            # consistent evidence for a full-range move, and the 0.02 floor (50x lead, 0.5s
+            # memory) keeps the feedforward in the sawtooth-tracking regime it has been driving in
+            # at 0.035; replay band with both: 0.020-0.057 over the route.
+            self.average_factor = float(np.clip(self.average_factor + np.clip(averagefactor_step, -0.0001, 0.0001),
+                                                0.02, 1.0))
+  
+          # ceiling learner: identifies max accel capability, learn situation exist for a second before adjusting.
+          # A ceiling is a max-type quantity, so the two directions carry different evidence and
+          # run at different rates: the car demonstrably beating the estimate for a second is
+          # direct proof (fast), while a deficit is only ceiling evidence when the channel is
+          # provably maxed. Two tiers of "maxed":
+          #  - lead at or past the DV_SAT_MAX clip with the wire pinned: surplus lead there
+          #    provably does nothing (the same premise as the bleed below), so whatever the car
+          #    settles at IS the ceiling, undershoot or not. Direct proof, same rate as excess.
+          #  - lead at or past the DV_SAT_MIN knee floor, wire pinned, and a settled undershoot
+          #    > 0.1: the servo is being pushed well beyond hold-speed and is not delivering. This
+          #    can still be a soft servo the speed factor has yet to learn, so it runs 10x slower
+          #    and the fast excess branch takes the estimate back up as soon as the factor catches up.
+          # Neither tier is gated on in_sat: in_sat = dv_lead > min(sf*sat, DV_SAT_MAX) reduces to
+          # accel > sat_accel whenever sat_accel is over-estimated, which the planner never asks
+          # for, so a too-high ceiling could only be falsified by first inflating the speed factor
+          # to the DV_SAT_MAX clip (bench: 3x overshoot at low commands for several drives).
+          if (self.a_ego_filt > self.sat_accel) and (not CS.out.gasPressed) and (CC.longActive) and (not self.launch_active):
+            self.sat_excess_frames += 1
           else:
-            sf_growth = 0.001 * speedfactor_error * accel_lag
-          # each band learns in proportion to its authority over the sent lead
-          for band, w in speed_w.items():
-            self.speed_factors[band] = float(np.clip(self.speed_factors[band] * (1 + w * sf_growth),
-                                                     NIDEC_SPEED_FACTOR_MIN, NIDEC_SPEED_FACTOR_MAX))
-            # alpha's cap used to be dv_sat itself, which is self-referential (alpha was inside
-            # dv_sat) and pinned alpha at 0.1 on the Pilot once the knee had collapsed
-            alpha_delta = w * 0.001 * speedfactor_error
-            # Do not drag alpha down while the current plan is already asking for acceleration:
-            # after lead/brake the lagged error is still negative for ~1 s and was poisoning alpha
-            # into the absorbing hold-speed state described above.
-            if self.accel > 0.05 and alpha_delta < 0.0:
-              alpha_delta = 0.0
-            self.speed_alphas[band] = float(np.clip(self.speed_alphas[band] + alpha_delta,
-                                                    -NIDEC_SPEED_ALPHA_MAX, NIDEC_SPEED_ALPHA_MAX))
-        if max_speedcontrol or in_sat or in_coast: # only allow learning reductions
-          # speed-channel saturation is a speed-channel condition. gasfactor/gas_alpha used to
-          # be ratcheted here too, which made "pcm_speed at its clip" (68% of low-speed accel
-          # frames on route 51, with speedfactor_low pinned at its clamp) forbid the gas target
-          # from ever growing on exactly the frames that undershoot most: the ratchet was
-          # active on 10% of the gas-learner's gated ticks but those ran err +0.45 vs +0.045
-          # on the rest, and it discarded +0.14 of +0.18 total ln-growth over the drive. The
-          # gas learners keep their own observability gate (0 < wire < 198) above; windfactor
-          # has no saturation gate of its own, so it stays.
-          for band in self.speed_factors:
-            self.speed_factors[band] = min(prior_speed_factors[band], self.speed_factors[band])
-            self.speed_alphas[band] = min(prior_speed_alphas[band], self.speed_alphas[band])
-          self.windfactor = min(prior_windfactor, self.windfactor)
+            self.sat_excess_frames = 0
+          # deficit samples are only ceiling evidence when the gas channel is in a settled state:
+          # inside launch/recovery windows the pedal is provably lagging the wire (routes 33/34:
+          # aEgo < 0 against cmd +1.25 while the wire ramped and the pedal applied ~2s late), so
+          # counting those ticks drags sat_accel down for a gas-transient it does not own
+          # (sat_accel fell 1.01 -> 0.86 between routes 33 and 34 while cruise tracking was clean).
+          # lag_learn_ok / gas_pinned are the lagged frame's: a brake or launch frame a lag ago is
+          # what the car is answering now, whatever this frame looks like.
+          # The set-speed governor is the one place where a pinned wire plus a settled undershoot is
+          # NOT the ceiling: the PCM holds ~3% under the displayed CRUISE_SPEED whatever the lead
+          # (CR-V route 25: dv +11, gas 198, plan +0.7, aEgo 0.0 for 20 s at 116-117 kph / 120 set).
+          # That stretch read as lead_maxed direct proof and took sat_accel 0.69 -> 0.37.
+          lead_maxed = dv_lead > NIDEC_DV_SAT_MAX
+          if lag_learn_ok and gas_pinned and (self.a_ego_filt < self.sat_accel) and (not set_speed_governed) and \
+               (lead_maxed or ((dv_lead >= NIDEC_DV_SAT_MIN) and (speedfactor_error_f > 0.1))) and \
+               (not CS.out.gasPressed) and (CC.longActive) and (not self.launch_active) and (self.gas_recovery_ticks == 0):
+            self.sat_deficit_frames += 1
+          else:
+            self.sat_deficit_frames = 0
+          if self.sat_excess_frames > 100:
+            sat_rate = 0.002
+          elif self.sat_deficit_frames > 150:
+            sat_rate = 0.002 if lead_maxed else 0.0002
+          else:
+            sat_rate = 0.0
+          if sat_rate > 0.0:
+            self.sat_accel = float(np.clip(self.sat_accel + sat_rate * (self.a_ego_filt - self.sat_accel),
+                                           NIDEC_SAT_ACCEL_MIN, self.params.NIDEC_ACCEL_MAX - 0.1))
+  
+          # recovery windows are excluded like launch windows: the undershoot there is gas-channel
+          # dead time, not speed-servo response, and it was double-billed — growing/bleeding
+          # sf and alpha (sf_low fell 1.27 -> 0.60 across routes 33/34, mostly in these windows).
+          # Both the frame being answered (lag_learn_ok) and this one have to be clean. Near the set
+          # speed the PCM's governor answers, not the servo (alpha rode to its cap there on CR-V
+          # route 25 while the plan asked +0.7 against a car the PCM was holding at 0).
+          if lag_learn_ok and CC.longActive and (CS.out.vEgo > 1e-5) and (not self.launch_active) and (self.gas_recovery_ticks == 0) and \
+               (not set_speed_governed):
+            if (speedfactor_error > 0) and (dv_lead > NIDEC_DV_SAT_MAX):
+              # beyond DV_SAT_MAX surplus lead provably does nothing, so undershoot there is not
+              # growth fuel (that loop is what rode speedfactor to ~511): bleed toward the clip
+              # instead (min-norm: prefer the smallest lead with the same output), rate-limited
+              # to 0.5%/tick. The ratchet below only prevents growth; this is the convergence
+              # force that actually deflates a poisoned-high state.
+              # The bleed used to run whenever dv_sent > dv_sat, i.e. whenever accel > sat_accel:
+              # there its rate scales with sf itself, so it is a multiplicative decay with no
+              # floor, and it is exactly what ground the Pilot's speed factor from 4.0 to 0.086.
+              # Below the clip, a ceiling-limited pull is the ceiling learner's information and
+              # the ratchet alone keeps it from being growth fuel.
+              sf_growth = -min(0.0005 * (dv_lead - NIDEC_DV_SAT_MAX), 0.005)
+            else:
+              sf_growth = 0.001 * speedfactor_error * accel_lag
+            # each band learns in proportion to its authority over the sent lead
+            for band, w in speed_w.items():
+              self.speed_factors[band] = float(np.clip(self.speed_factors[band] * (1 + w * sf_growth),
+                                                       NIDEC_SPEED_FACTOR_MIN, NIDEC_SPEED_FACTOR_MAX))
+              # alpha's cap used to be dv_sat itself, which is self-referential (alpha was inside
+              # dv_sat) and pinned alpha at 0.1 on the Pilot once the knee had collapsed
+              alpha_delta = w * 0.001 * speedfactor_error
+              # Do not drag alpha down while the current plan is already asking for acceleration:
+              # after lead/brake the lagged error is still negative for ~1 s and was poisoning alpha
+              # into the absorbing hold-speed state described above.
+              if self.accel > 0.05 and alpha_delta < 0.0:
+                alpha_delta = 0.0
+              self.speed_alphas[band] = float(np.clip(self.speed_alphas[band] + alpha_delta,
+                                                      -NIDEC_SPEED_ALPHA_MAX, NIDEC_SPEED_ALPHA_MAX))
+          if max_speedcontrol or in_sat or in_coast: # only allow learning reductions
+            # speed-channel saturation is a speed-channel condition. gasfactor/gas_alpha used to
+            # be ratcheted here too, which made "pcm_speed at its clip" (68% of low-speed accel
+            # frames on route 51, with speedfactor_low pinned at its clamp) forbid the gas target
+            # from ever growing on exactly the frames that undershoot most: the ratchet was
+            # active on 10% of the gas-learner's gated ticks but those ran err +0.45 vs +0.045
+            # on the rest, and it discarded +0.14 of +0.18 total ln-growth over the drive. The
+            # gas learners keep their own observability gate (0 < wire < 198) above; windfactor
+            # has no saturation gate of its own, so it stays.
+            for band in self.speed_factors:
+              self.speed_factors[band] = min(prior_speed_factors[band], self.speed_factors[band])
+              self.speed_alphas[band] = min(prior_speed_alphas[band], self.speed_alphas[band])
+            self.windfactor = min(prior_windfactor, self.windfactor)
 
     else:
       # Bosch (0111): pcm_speed/pcm_accel for ACC_HUD only; gas/brake commands use separate path below
@@ -1290,13 +1298,13 @@ class CarController(CarControllerBase):
           # speedfactor_low growth fuel came from the 13% of ticks in these windows; the
           # average_factor learner saw 3.5x its usual downward per-tick pressure there).
           # Launch windows own their own release and open the window at exit.
-          if (self.apply_brake_last > 0) and (apply_brake == 0) and CC.longActive and (not self.launch_active):
+          if (self.apply_brake_last > 0) and (apply_brake == 0) and CC.longActive and (not self.launch_active) and not no_acc_hud:
             self.gas_recovery_ticks = 200
 
-          if not set_speed_governed:
+          if not set_speed_governed and not no_acc_hud:
             self.gas_factors_nomaxspeed = dict(self.gas_factors)
             self.gas_alphas_nomaxspeed = dict(self.gas_alphas)
-          else:
+          elif not no_acc_hud:
             # store lower than low max speed or current
             for band in self.gas_factors:
               self.gas_factors_nomaxspeed[band] = min(self.gas_factors_nomaxspeed[band], self.gas_factors[band])
@@ -1313,15 +1321,16 @@ class CarController(CarControllerBase):
               self.plan_accel_negative = (plan_accel < -1e-5)
               self.plan_accel = plan_accel
 
-          if nidec_plan_boost_trigger(self.plan_accel, self.plan_accel_rising, apply_brake, CS.out.standstill):
-            self.nidec_gas_boost = True
-          if (not CC.longActive) or ((CS.out.aEgo >= actuators.accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
-              self.plan_accel_negative:
-            self.nidec_gas_boost = False
-          if self.nidec_gas_boost:
-            self.new_accel = 198
-            if pcm_speed > 0:
-              pcm_speed = 100.0
+          if not no_acc_hud:
+            if nidec_plan_boost_trigger(self.plan_accel, self.plan_accel_rising, apply_brake, CS.out.standstill):
+              self.nidec_gas_boost = True
+            if (not CC.longActive) or ((CS.out.aEgo >= actuators.accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
+                self.plan_accel_negative:
+              self.nidec_gas_boost = False
+            if self.nidec_gas_boost:
+              self.new_accel = 198
+              if pcm_speed > 0:
+                pcm_speed = 100.0
 
           self.apply_brake_last = apply_brake
           self.brake = apply_brake / self.params.NIDEC_BRAKE_MAX
@@ -1494,25 +1503,28 @@ class CarController(CarControllerBase):
         })
       else:
         learned_values = {
-          "HondaFeedForwardParams": self.average_factor,
           "HondaBrakePIDParams": max(self.brake_gain.values[NIDEC_BRAKE_GAIN_LEGACY_BAND], 0.0),
           "HondaCreepFactorParams": self.creep_factor,
-          "HondaWindFactorParams": self.windfactor,
-          "HondaSatAccelParams": self.sat_accel,
-          "HondaCarGasScaleParams": self.car_gas_per_pcm_gas,
-          "HondaLaunchDvParams": self.dv_launch,
-          "HondaLaunchGasParams": self.gas_launch,
-          "HondaLaunchDvBreakParams": self.dv_break,
         }
         for band, _ in NIDEC_BRAKE_BANDS:
           learned_values[NIDEC_BRAKE_GAIN_KEYS[band]] = self.brake_gain.values[band]
           learned_values[NIDEC_BRAKE_COAST_KEYS[band]] = self.brake_coast.values[band]
-        for band, _ in NIDEC_GAS_BANDS:
-          learned_values[NIDEC_GAS_FACTOR_KEYS[band]] = self.gas_factors_nomaxspeed[band]
-          learned_values[NIDEC_GAS_ALPHA_KEYS[band]] = self.gas_alphas_nomaxspeed[band]
-        for band, _ in NIDEC_SPEED_BANDS:
-          learned_values[NIDEC_SPEED_FACTOR_KEYS[band]] = self.speed_factors[band]
-          learned_values[NIDEC_SPEED_ALPHA_KEYS[band]] = self.speed_alphas[band]
+        if not no_acc_hud:
+          learned_values.update({
+            "HondaFeedForwardParams": self.average_factor,
+            "HondaWindFactorParams": self.windfactor,
+            "HondaSatAccelParams": self.sat_accel,
+            "HondaCarGasScaleParams": self.car_gas_per_pcm_gas,
+            "HondaLaunchDvParams": self.dv_launch,
+            "HondaLaunchGasParams": self.gas_launch,
+            "HondaLaunchDvBreakParams": self.dv_break,
+          })
+          for band, _ in NIDEC_GAS_BANDS:
+            learned_values[NIDEC_GAS_FACTOR_KEYS[band]] = self.gas_factors_nomaxspeed[band]
+            learned_values[NIDEC_GAS_ALPHA_KEYS[band]] = self.gas_alphas_nomaxspeed[band]
+          for band, _ in NIDEC_SPEED_BANDS:
+            learned_values[NIDEC_SPEED_FACTOR_KEYS[band]] = self.speed_factors[band]
+            learned_values[NIDEC_SPEED_ALPHA_KEYS[band]] = self.speed_alphas[band]
         self.param_writer.put_many(learned_values)
 
     if self.frame % 6000 == 3000:
