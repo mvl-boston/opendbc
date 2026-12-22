@@ -1336,7 +1336,7 @@ class CarController(CarControllerBase):
                                                  self.CP.openpilotLongitudinalControl))
 
     if self.frame % 10 == 0:
-      if self.CP.openpilotLongitudinalControl:
+      if self.CP.openpilotLongitudinalControl and not (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD):
         if not (self.CP.flags & HondaFlags.BOSCH_CANFD):
           # On Nidec, this also controls longitudinal positive acceleration
           acc_hud_pcm_accel = self.new_accel if not (self.CP.flags & HondaFlags.BOSCH) else pcm_accel
@@ -1372,7 +1372,7 @@ class CarController(CarControllerBase):
           can_sends.append(hondacan.create_radar_hud(self.packer, self.CAN.pt))
         if self.CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH:
           can_sends.append(hondacan.create_legacy_brake_command(self.packer, self.CAN.pt))
-        if not (self.CP.flags & HondaFlags.BOSCH):
+        if not (self.CP.flags & (HondaFlags.BOSCH | HondaFlags.NIDEC_NO_ACC_HUD)):
           self.speed = pcm_speed
           self.gas = pcm_accel / self.params.NIDEC_GAS_MAX
 

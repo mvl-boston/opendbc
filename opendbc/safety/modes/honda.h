@@ -192,7 +192,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   unsigned int bus_buttons = (safety_setup.honda_bosch_radarless) ? 2U : bus_pt;  // the camera controls ACC on radarless Bosch cars
 
   // ACC_HUD: safety check (nidec w/o pedal)
-  if (msg_matches(msg, 0x30CU, bus_pt)) {
+  if (!safety_setup.honda_nidec_no_acc_hud && msg_matches(msg, 0x30CU, bus_pt)) {
     uint32_t pcm_speed = GET_BYTES_BE(msg, 0, 2);
     int pcm_gas = (int)msg->data[2];
 
@@ -345,9 +345,17 @@ static safety_config honda_nidec_init(uint16_t param) {
   static const CanMsg HONDA_N_RLX_BRIDGE_TX_MSGS[] = {{0xE4, 0, 5, .check_relay = true}, {0x194, 0, 4, .check_relay = true}, {0x1FA, 0, 8, .check_relay = false},
                                                 {0x30C, 0, 8, .check_relay = true}, {0x33D, 0, 5, .check_relay = false}};
 
+  static const CanMsg HONDA_N_NO_ACC_HUD_TX_MSGS[] = {
+    {0xE4, 0, 5, .check_relay = true},
+    {0x194, 0, 4, .check_relay = true},
+    {0x1FA, 0, 8, .check_relay = false},
+    {0x33D, 0, 5, .check_relay = true},
+  };
+
   const uint16_t HONDA_PARAM_NIDEC_ALT = 4;
   const uint16_t HONDA_PARAM_NIDEC_HYBRID = 32;
   const uint16_t HONDA_PARAM_RLX_STEER_BRIDGE = 64;
+  const uint16_t HONDA_PARAM_NIDEC_NO_ACC_HUD = 256;
 
   safety_setup.honda_hw = HONDA_NIDEC;
   safety_setup.honda_alt_brake_msg = false;
@@ -355,6 +363,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_setup.honda_bosch_radarless = false;
   safety_setup.honda_bosch_canfd = false;
   safety_setup.honda_no_engine_data_msg = false;
+  safety_setup.honda_nidec_no_acc_hud = GET_FLAG(param, HONDA_PARAM_NIDEC_NO_ACC_HUD);
   safety.honda_op_buttons_fresh = 0;
   safety.honda_nidec_brake_tx_prev = 0;
   safety.honda_nidec_brake_release_grace = false;
@@ -394,6 +403,8 @@ static safety_config honda_nidec_init(uint16_t param) {
 
   if (rlx_steer_bridge) {
     SET_TX_MSGS(HONDA_N_RLX_BRIDGE_TX_MSGS, ret);
+  } else if (safety_setup.honda_nidec_no_acc_hud) {
+    SET_TX_MSGS(HONDA_N_NO_ACC_HUD_TX_MSGS, ret);
   } else {
     SET_TX_MSGS(HONDA_N_TX_MSGS, ret);
   }
@@ -515,6 +526,7 @@ static safety_config honda_bosch_init(uint16_t param) {
   safety.honda_nidec_brake_release_grace = false;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
+  safety_setup.honda_nidec_no_acc_hud = false;
   safety_setup.honda_no_engine_data_msg = GET_FLAG(param, HONDA_PARAM_NO_ENGINE_DATA_MSG);
   safety.honda_abs_prev_fl = 0U;
   safety.honda_abs_prev_fr = 0U;

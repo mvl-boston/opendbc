@@ -184,6 +184,12 @@ class CarInterface(CarInterfaceBase):
     if candidate == CAR.ACURA_RLX_PRE_MMR:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
 
+    # Taiwan/Singapore Odyssey variants without ACC_HUD on the camera bus
+    if candidate == CAR.HONDA_ODYSSEY_TWN and 0x30C not in fingerprint[CAN.camera]:
+      ret.flags |= HondaFlags.NIDEC_NO_ACC_HUD.value
+    if ret.flags & HondaFlags.NIDEC_NO_ACC_HUD:
+      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NIDEC_NO_ACC_HUD.value
+
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not
     # conflict with PCM acc
