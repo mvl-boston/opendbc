@@ -1280,11 +1280,17 @@ class TestHondaBoschCANFDRadarVisionSafety(HondaPcmEnableBase, TestHondaBoschCAN
     self.assertFalse(self._tx(self._button_msg(Btn.CANCEL, bus=2)))
 
   def test_cancel_spam_skips_non_buttons_bus(self):
+    # Hook-only (mutation baseline): same cancel-spam rules as stock CAN-FD on the buttons buses.
     self.safety.set_controls_allowed(0)
     resume = libsafety_py.make_CANPacket(0x296, 1, bytes([Btn.RESUME << 5, 0, 0, 0]))
-    self.assertFalse(self.safety.safety_test_tx_hook(resume))
+    self.assertTrue(self.safety.safety_test_tx_hook(resume))
     cancel = libsafety_py.make_CANPacket(0x296, 2, bytes([Btn.CANCEL << 5, 0, 0, 0]))
-    self.assertFalse(self.safety.safety_test_tx_hook(cancel))
+    self.assertTrue(self.safety.safety_test_tx_hook(cancel))
+    resume_bus2 = libsafety_py.make_CANPacket(0x296, 2, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertFalse(self.safety.safety_test_tx_hook(resume_bus2))
+    # Allowlist: steer-only mode never TXes SCM_BUTTONS on any bus.
+    self.assertFalse(self._tx(self._button_msg(Btn.CANCEL, bus=1)))
+    self.assertFalse(self._tx(self._button_msg(Btn.CANCEL, bus=2)))
 
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
