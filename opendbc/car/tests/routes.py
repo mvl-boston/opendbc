@@ -35,6 +35,8 @@ non_tested_cars = [
   HONDA.HONDA_CRV_SA, # need new route - expired
   HONDA.ACURA_TLX_2G_MMR, # need to fix Integra bug causing error
   HONDA.HONDA_PILOT_4G_MMR, # awaiting driver for testroute
+  HONDA.HONDA_CRV_6G_EU,  # Radar vision
+  HONDA.ACURA_MDX_4G_TYPE_S,  # Radar vision
 
   # These had their DSUs unplugged, need new routes
   # TOYOTA.LEXUS_ES  # hybrid
