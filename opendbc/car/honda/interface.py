@@ -295,9 +295,9 @@ class CarInterface(CarInterfaceBase):
       ret.minSteerSpeed = 0.1 * CV.MPH_TO_MS
     elif ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
-      # TLX 2G: shrink the EPS mailbox race window with immediate post-radar TX; other bypass cars unchanged.
+      # TLX 2G: Odyssey-class delayed PT bypass, 8 ms after radar RX (see HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_DELAY_8MS).
       if candidate == CAR.ACURA_TLX_2G:
-        ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX.value
+        ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_DELAY_8MS.value
         # Stock-ACC TLX: align low-speed alert with EPS usable range (~3.5 mph); other bypass cars use 0.1 mph.
         ret.minSteerSpeed = 3.5 * CV.MPH_TO_MS
 
