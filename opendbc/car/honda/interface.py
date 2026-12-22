@@ -198,8 +198,9 @@ class CarInterface(CarInterfaceBase):
     elif (ret.transmissionType == TransmissionType.manual) and (not ret.openpilotLongitudinalControl):
       ret.autoResumeSng = False
     else:
-      ret.autoResumeSng = bool(ret.flags & HondaFlags.BOSCH) or candidate in (CAR.HONDA_CIVIC, CAR.ACURA_MDX_3G, CAR.ACURA_RLX_PRE_MMR,
-                                                                             CAR.ACURA_RLX, CAR.ACURA_TLX_1G, CAR.HONDA_CLARITY)
+      ret.autoResumeSng = bool(ret.flags & HondaFlags.BOSCH) or bool(ret.flags & HondaFlags.NIDEC_NO_ACC_HUD) or \
+        candidate in (CAR.HONDA_CIVIC, CAR.ACURA_MDX_3G, CAR.ACURA_RLX_PRE_MMR,
+                      CAR.ACURA_RLX, CAR.ACURA_TLX_1G, CAR.HONDA_CLARITY)
     if ret.autoResumeSng:
       ret.minEnableSpeed = -1.
     elif candidate == CAR.HONDA_ODYSSEY_TWN:

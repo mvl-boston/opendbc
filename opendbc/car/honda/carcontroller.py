@@ -1165,6 +1165,8 @@ class CarController(CarControllerBase):
 
     else:
       # Send gas and brake commands.
+      if no_acc_hud and CC.cruiseControl.resume:
+        can_sends.append(hondacan.spam_buttons_command(self.packer, self.CAN, CruiseButtons.RES_ACCEL, 0, CS.scm_ambient_light, self.CP))
       if self.frame % 2 == 0:
         ts = self.frame * DT_CTRL
 
