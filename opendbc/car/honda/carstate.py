@@ -218,7 +218,8 @@ class CarState(CarStateBase):
     if not (self.CP.flags & HondaFlags.BOSCH):
       # RLX: the stock LKAS camera is on the steer bus; the bridge panda relays its LKAS_HUD onto the powertrain bus
       lkas_hud_cp = cp if self.CP.carFingerprint == CAR.ACURA_RLX_PRE_MMR else cp_cam
-      ret.carFaultedNonCritical = bool(cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"] or lkas_hud_cp.vl["LKAS_HUD"]["LKAS_PROBLEM"])
+      acc_problem = False if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"]
+      ret.carFaultedNonCritical = bool(acc_problem or lkas_hud_cp.vl["LKAS_HUD"]["LKAS_PROBLEM"])
 
     ret.espDisabled = cp.vl["VSA_STATUS"]["ESP_DISABLED"] != 0
 
@@ -312,7 +313,7 @@ class CarState(CarStateBase):
     self.lkas_hud = False
     if not (self.CP.flags & HondaFlags.BOSCH):
       ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
-      self.acc_hud = cp_cam.vl["ACC_HUD"]
+      self.acc_hud = {} if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]
       self.stock_brake = cp_cam.vl["BRAKE_COMMAND"]
       # ENGINE_DATA and POWERTRAIN_DATA both carry an ENGINE_RPM field at the same bits, but the
       # MDX 3G hybrid only populates the POWERTRAIN_DATA copy (route 48: 0x158 rpm was 0 for all

@@ -97,6 +97,7 @@ class HondaSafetyFlags(IntFlag):
   # RLX: a bridge panda relays the stock camera's LKAS_HUD from the steer bus onto the powertrain bus
   RLX_STEER_BRIDGE = 64
   NO_ENGINE_DATA_MSG = 128
+  NIDEC_NO_ACC_HUD = 256
 
 
 class HondaFlags(IntFlag):
@@ -122,6 +123,7 @@ class HondaFlags(IntFlag):
   BOSCH_TJA_CONTROL = 4096
   LKAS_MINSPEED_CUTOFF = 8192
   HYBRID_ALT_BRAKEHOLD = 16384  # Some Nidec Hybrids use a different brakehold
+  NIDEC_NO_ACC_HUD = 32768
 
 
 # Car button codes
@@ -599,6 +601,8 @@ FW_QUERY_CONFIG = FwQueryConfig(
               CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G,
               CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR, CAR.ACURA_MDX_3G, CAR.ACURA_RLX,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
+    # fwdRadar UDS often missing on bus 0-only setups (e.g. TW/SG Odyssey)
+    Ecu.fwdRadar: [CAR.HONDA_ODYSSEY_TWN],
   },
   extra_ecus=[
     (Ecu.combinationMeter, 0x18da60f1, None),

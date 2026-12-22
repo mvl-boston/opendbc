@@ -9,6 +9,7 @@ import opendbc.safety.tests.common as common
 from opendbc.car.structs import CarParams
 
 HONDA_N_COMMON_TX_MSGS = [[0xE4, 0], [0x194, 0], [0x1FA, 0], [0x30C, 0], [0x33D, 0]]
+HONDA_N_NO_ACC_HUD_TX_MSGS = [[0xE4, 0], [0x194, 0], [0x1FA, 0], [0x33D, 0]]
 
 
 class Btn:
@@ -487,6 +488,32 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmHybridSafety):
     msg = self.packer.make_can_msg_safety("LKAS_HUD", 0, {"LKAS_PROBLEM": False})
     self.assertTrue(self._rx(msg))
     self.assertFalse(self.safety.get_relay_malfunction())
+
+
+class TestHondaNidecNoAccHudSafety(TestHondaNidecPcmAltSafety):
+  """
+    Covers Nidec cars without ACC_HUD on the camera bus (e.g. Odyssey TW/SG)
+  """
+  TX_MSGS = HONDA_N_NO_ACC_HUD_TX_MSGS
+  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x194, 0x33D]}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x194, 0x33D)}
+
+  SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.NIDEC_NO_ACC_HUD
+
+  def test_acc_hud_safety_check(self):
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._send_acc_hud_msg(1, 1)))
+
+  def test_fwd_hook(self):
+    # Skip TestHondaNidecSafetyBase.test_fwd_hook (hardcodes 0x30C); blocklist from FWD_BLACKLISTED_ADDRS
+    relay_blocked = list(type(self).FWD_BLACKLISTED_ADDRS[2])
+    self.FWD_BLACKLISTED_ADDRS = {2: [*relay_blocked, 0x1FA]}
+    self.safety.set_honda_fwd_brake(False)
+    super(HondaBase, self).test_fwd_hook()
+
+    self.FWD_BLACKLISTED_ADDRS = {2: relay_blocked}
+    self.safety.set_honda_fwd_brake(True)
+    super(HondaBase, self).test_fwd_hook()
 
 
 # ********************* Honda Bosch **********************
