@@ -495,6 +495,17 @@ class CarController(CarControllerBase):
     CS.long_active = bool(CC.longActive)
     CS.plan_accel = float(actuators.accel)
 
+    if self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD and self.frame % 100 == 0:
+      # PCM gap 0-3 → LongitudinalPersonality 0-2 (factory far slots map to relaxed)
+      target_personality = min(2, int(CS.pcm_follow_distance))
+      raw = Params().get("LongitudinalPersonality")
+      current_personality = 0 if raw is None else min(2, max(0, int(raw)))
+      if current_personality != target_personality:
+        try:
+          Params().put("LongitudinalPersonality", target_personality)
+        except Exception:
+          pass
+
     if self.CP.flags & HondaFlags.BOSCH:
       hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if 0 < CS.out.vCruise < 255 else 255
     else:
