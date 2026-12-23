@@ -260,7 +260,6 @@ class CarController(CarControllerBase):
     self.lkas_state_change_frames = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
-    self._pcm_personality_sync_ts = 0.0
 
     self.braking = False
     self.brake_steady = 0.
@@ -499,9 +498,7 @@ class CarController(CarControllerBase):
     CS.plan_accel = float(actuators.accel)
 
     if self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD:
-      now = time.monotonic()
-      if now - self._pcm_personality_sync_ts >= PCM_PERSONALITY_SYNC_DT:
-        self._pcm_personality_sync_ts = now
+      if self.frame % 100 == 0:
         target_personality = pcm_follow_distance_to_longitudinal_personality(CS.pcm_follow_distance)
         current_personality = longitudinal_personality_value(Params().get("LongitudinalPersonality"))
         if current_personality != target_personality:
