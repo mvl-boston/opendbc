@@ -139,17 +139,6 @@ class CruiseSettings:
   LKAS = 1
 
 
-def longitudinal_personality_value(raw) -> int:
-  # cereal::LongitudinalPersonality: aggressive @0, standard @1, relaxed @2
-  if raw is None:
-    return 0
-  return min(2, max(0, int(raw)))
-
-
-def pcm_follow_distance_to_longitudinal_personality(distance: int) -> int:
-  return longitudinal_personality_value(distance)
-
-
 @dataclass
 class HondaCarDocs(CarDocs):
   package: str = "Honda Sensing"

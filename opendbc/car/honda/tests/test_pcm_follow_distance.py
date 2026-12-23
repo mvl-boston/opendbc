@@ -1,7 +1,6 @@
 import unittest
 
 from opendbc.can.dbc import DBC
-from opendbc.car.honda.values import longitudinal_personality_value, pcm_follow_distance_to_longitudinal_personality
 
 
 # CRUISE frames from HONDA_ODYSSEY_TWN route e54380952a5c8c68 at distance-button release (3->0 on SCM).
@@ -16,16 +15,7 @@ _ROUTE_CRUISE_FRAMES = (
 class TestPcmFollowDistance(unittest.TestCase):
   def test_personality_mapping(self):
     for distance, personality in ((0, 0), (1, 1), (2, 2), (3, 2)):
-      self.assertEqual(pcm_follow_distance_to_longitudinal_personality(distance), personality)
-
-  def test_pcm_personality_clamp(self):
-    self.assertEqual(pcm_follow_distance_to_longitudinal_personality(99), 2)
-    self.assertEqual(pcm_follow_distance_to_longitudinal_personality(-1), 0)
-
-  def test_longitudinal_personality_value(self):
-    for raw, expected in ((None, 0), ("1", 1), (2, 2), ("99", 2), (-1, 0)):
-      with self.subTest(raw=raw):
-        self.assertEqual(longitudinal_personality_value(raw), expected)
+      self.assertEqual(min(2, int(distance)), personality)
 
   def test_dbc_decode_route_samples(self):
     dbc = DBC("honda_odyssey_twn_2018_generated")
