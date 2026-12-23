@@ -139,15 +139,6 @@ class CruiseSettings:
   LKAS = 1
 
 
-def pcm_follow_distance_to_longitudinal_personality(distance: int) -> int:
-  # cereal::LongitudinalPersonality: aggressive @0, standard @1, relaxed @2
-  if distance in (2, 3):
-    return 2
-  if distance == 1:
-    return 1
-  return 0
-
-
 @dataclass
 class HondaCarDocs(CarDocs):
   package: str = "Honda Sensing"
