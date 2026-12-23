@@ -331,6 +331,8 @@ typedef struct {
   uint8_t honda_abs_prev_rr;
   uint8_t honda_abs_prev_counter;
   int honda_op_buttons_fresh;
+  int honda_nidec_brake_tx_prev;
+  bool honda_nidec_brake_release_grace;
 
   uint8_t hyundai_last_button_interaction;  // button messages since the user pressed an enable button
 
@@ -366,6 +368,7 @@ typedef struct {
   bool honda_bosch_long;
   bool honda_bosch_radarless;
   bool honda_bosch_canfd;
+  bool honda_nidec_no_acc_hud;
   HondaHw honda_hw;
   bool honda_nidec_hybrid;
   bool honda_no_engine_data_msg;

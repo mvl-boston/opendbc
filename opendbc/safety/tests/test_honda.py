@@ -9,6 +9,7 @@ import opendbc.safety.tests.common as common
 from opendbc.car.structs import CarParams
 
 HONDA_N_COMMON_TX_MSGS = [[0xE4, 0], [0x194, 0], [0x1FA, 0], [0x30C, 0], [0x33D, 0]]
+HONDA_N_NO_ACC_HUD_TX_MSGS = [[0xE4, 0], [0x194, 0], [0x1FA, 0], [0x33D, 0]]
 
 
 class Btn:
@@ -289,6 +290,8 @@ class TestHondaNidecSafetyBase(HondaBase):
       for brake in np.arange(0, self.MAX_BRAKE + 10, 1):
         for controls_allowed in [True, False]:
           self.safety.set_controls_allowed(controls_allowed)
+          if (not controls_allowed) and (brake != 0):
+            self._tx(self._send_brake_msg(0))  # drop one-shot grace from the engaged sample
           if fwd_brake:
             send = False  # block openpilot brake msg when fwd'ing stock msg
           elif controls_allowed:
@@ -296,6 +299,120 @@ class TestHondaNidecSafetyBase(HondaBase):
           else:
             send = brake == 0
           self.assertEqual(send, self._tx(self._send_brake_msg(brake)))
+
+  def test_brake_release_grace_ignored_while_longitudinal_allowed(self):
+    # grace must not waive violations while longitudinal is still allowed
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(50)))
+    self.assertTrue(self.safety.get_longitudinal_allowed())
+    self.assertFalse(self._tx(self._send_brake_msg(256)))
+
+  def test_brake_release_ramp_when_longitudinal_not_allowed(self):
+    # once longitudinal is disallowed the only nonzero brake frames that pass are a ramp down from the
+    # last value the bus saw, at least 32 counts per frame, matching the carcontroller release law
+    def disallow(by_gas):
+      if by_gas:
+        self._rx(self._user_gas_msg(1))
+        self.assertTrue(self.safety.get_controls_allowed())
+      else:
+        self.safety.set_controls_allowed(False)
+      self.assertFalse(self.safety.get_longitudinal_allowed())
+
+    for by_gas in (True, False):
+      self.safety.set_controls_allowed(True)
+      self._rx(self._user_gas_msg(0))
+      self.assertTrue(self._tx(self._send_brake_msg(148)))
+      disallow(by_gas)
+
+      if by_gas:
+        # one grace frame at the pre-override level, then holding or raising is blocked
+        self.assertTrue(self._tx(self._send_brake_msg(148)))
+        self.assertFalse(self._tx(self._send_brake_msg(148)))
+      else:
+        self.assertTrue(self._tx(self._send_brake_msg(148)))
+        self.assertFalse(self._tx(self._send_brake_msg(148)))
+      self.assertFalse(self._tx(self._send_brake_msg(150)))
+      # a rejected frame does not move the reference: this is still a 32 step from 148
+      self.assertTrue(self._tx(self._send_brake_msg(116)))
+      self.assertTrue(self._tx(self._send_brake_msg(84)))
+      # too small a step is blocked, and does not move the reference
+      self.assertFalse(self._tx(self._send_brake_msg(70)))
+      self.assertFalse(self._tx(self._send_brake_msg(68)))
+      self.assertTrue(self._tx(self._send_brake_msg(52)))
+      self.assertTrue(self._tx(self._send_brake_msg(20)))
+      self.assertTrue(self._tx(self._send_brake_msg(0)))
+      # the ramp is over: nothing nonzero passes until longitudinal is allowed again
+      self.assertFalse(self._tx(self._send_brake_msg(16)))
+      self.assertFalse(self._tx(self._send_brake_msg(1)))
+      self.assertTrue(self._tx(self._send_brake_msg(0)))
+
+      # the ramp can go straight to 0 too
+      self.safety.set_controls_allowed(True)
+      self._rx(self._user_gas_msg(0))
+      self.assertTrue(self._tx(self._send_brake_msg(100)))
+      disallow(by_gas)
+      self.assertTrue(self._tx(self._send_brake_msg(0)))
+      self.assertFalse(self._tx(self._send_brake_msg(84)))
+
+    # forwarding stock AEB still blocks the ramp
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(100)))
+    self.safety.set_controls_allowed(False)
+    self.safety.set_honda_fwd_brake(True)
+    self.assertFalse(self._tx(self._send_brake_msg(68)))
+    self.safety.set_honda_fwd_brake(False)
+    self.assertTrue(self._tx(self._send_brake_msg(68)))
+
+  def test_brake_release_grace_one_frame(self):
+    # gas reaches the panda one tick before carState; a hold at the pre-override level may repeat once
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(121)))
+    self._rx(self._user_gas_msg(1))
+    self.assertFalse(self.safety.get_longitudinal_allowed())
+    self.assertTrue(self._tx(self._send_brake_msg(121)))
+    self.assertFalse(self._tx(self._send_brake_msg(122)))
+    self.assertTrue(self._tx(self._send_brake_msg(89)))
+
+  def test_brake_release_grace_unrestricted_one_frame(self):
+    # panda drops longitudinal before carcontroller: one violating frame at any brake count may pass
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(50)))
+    self._rx(self._user_gas_msg(1))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self.safety.get_longitudinal_allowed())
+    self.assertTrue(self._tx(self._send_brake_msg(51)))
+    self.assertFalse(self._tx(self._send_brake_msg(52)))
+    self.assertTrue(self._tx(self._send_brake_msg(19)))
+    # cancel/disengage: controls_allowed already false on panda (route 239 event 6 class)
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(50)))
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self.safety.get_longitudinal_allowed())
+    self.assertTrue(self._tx(self._send_brake_msg(51)))
+    self.assertFalse(self._tx(self._send_brake_msg(52)))
+    self.assertTrue(self._tx(self._send_brake_msg(19)))
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(30)))
+    self._rx(self._user_gas_msg(1))
+    self.assertTrue(self._tx(self._send_brake_msg(29)))
+    self.assertFalse(self._tx(self._send_brake_msg(31)))
+    # grace never lifts the magnitude bound, and is not re-armed by the rejected frame
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self._tx(self._send_brake_msg(100)))
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._send_brake_msg(self.MAX_BRAKE + 1)))
+    self.assertTrue(self._tx(self._send_brake_msg(self.MAX_BRAKE)))
+    self.assertFalse(self._tx(self._send_brake_msg(self.MAX_BRAKE)))
+    # grace is armed by a pass while allowed, not by the ramp: 0 while disallowed does not re-arm
+    self.assertTrue(self._tx(self._send_brake_msg(0)))
+    self.assertFalse(self._tx(self._send_brake_msg(10)))
 
   def test_block_aeb(self):
     for controls_allowed in [True, False]:
@@ -371,6 +488,38 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmHybridSafety):
     msg = self.packer.make_can_msg_safety("LKAS_HUD", 0, {"LKAS_PROBLEM": False})
     self.assertTrue(self._rx(msg))
     self.assertFalse(self.safety.get_relay_malfunction())
+
+
+class TestHondaNidecNoAccHudSafety(TestHondaNidecPcmAltSafety):
+  """
+    Covers Nidec cars without ACC_HUD on the camera bus (e.g. Odyssey TW/SG)
+  """
+  TX_MSGS = HONDA_N_NO_ACC_HUD_TX_MSGS
+  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x194, 0x33D]}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x194, 0x33D)}
+
+  SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.NIDEC_NO_ACC_HUD
+
+  def test_acc_hud_safety_check(self):
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._send_acc_hud_msg(1, 1)))
+
+  def test_acc_hud_gas_pressed_passthrough(self):
+    # No ACC_HUD on the wire for this variant; gas override path does not apply
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(1))
+    self.assertFalse(self._tx(self._send_acc_hud_msg(self.MAX_GAS, 99)))
+
+  def test_fwd_hook(self):
+    # Skip TestHondaNidecSafetyBase.test_fwd_hook (hardcodes 0x30C); blocklist from FWD_BLACKLISTED_ADDRS
+    relay_blocked = list(type(self).FWD_BLACKLISTED_ADDRS[2])
+    self.FWD_BLACKLISTED_ADDRS = {2: [*relay_blocked, 0x1FA]}
+    self.safety.set_honda_fwd_brake(False)
+    super(HondaBase, self).test_fwd_hook()
+
+    self.FWD_BLACKLISTED_ADDRS = {2: relay_blocked}
+    self.safety.set_honda_fwd_brake(True)
+    super(HondaBase, self).test_fwd_hook()
 
 
 # ********************* Honda Bosch **********************

@@ -36,12 +36,11 @@ class CarControllerParams:
   BOSCH_GAS_LOOKUP_V = [0, 1600]
 
   STEER_STEP = 1  # 100 Hz
-  STEER_DELTA_UP = 3  # min/max in 0.33s for all Honda
-  STEER_DELTA_DOWN = 3
+  # No STEER_DELTA_UP/DOWN: the steer torque rate is bounded by ISO 11270 lateral jerk through the
+  # identified lateral plant model instead (opendbc/car/honda/lateral_model.py, HondaLateralModel.limit).
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
 
   def __init__(self, CP):
-    # CarParams.lateralParams is deprecated upstream, so the per-platform torque command range lives here.
     # Custom-EPS cars with a nonlinear command map get explicit (request, command) breakpoints; everything else is linear.
     if CP.carFingerprint == CAR.ACURA_TLX_1G:
       torque_bp, torque_v = [0, 179, 239], [0, 179, 830]
@@ -49,7 +48,7 @@ class CarControllerParams:
       if CP.carFingerprint == CAR.HONDA_ACCORD_9G:
         steer_max = 239
       elif CP.carFingerprint == CAR.ACURA_MDX_3G:
-        steer_max = 433
+        steer_max = 239
       elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
         steer_max = 1000  # TODO: determine if there is a dead zone at the top end
       elif CP.carFingerprint in (CAR.HONDA_CIVIC, CAR.HONDA_CLARITY):
@@ -82,8 +81,6 @@ class CarControllerParams:
       torque_bp, torque_v = [0, steer_max], [0, steer_max]
 
     self.STEER_MAX = torque_bp[-1]
-    # mirror of list (assuming first item is zero) for interp of signed request
-    # values and verify that both arrays begin at zero
     assert torque_bp[0] == 0
     assert torque_v[0] == 0
     self.STEER_LOOKUP_BP = [v * -1 for v in torque_bp][1:][::-1] + list(torque_bp)
@@ -100,6 +97,7 @@ class HondaSafetyFlags(IntFlag):
   # RLX: a bridge panda relays the stock camera's LKAS_HUD from the steer bus onto the powertrain bus
   RLX_STEER_BRIDGE = 64
   NO_ENGINE_DATA_MSG = 128
+  NIDEC_NO_ACC_HUD = 256
 
 
 class HondaFlags(IntFlag):
@@ -125,6 +123,7 @@ class HondaFlags(IntFlag):
   BOSCH_TJA_CONTROL = 4096
   LKAS_MINSPEED_CUTOFF = 8192
   HYBRID_ALT_BRAKEHOLD = 16384  # Some Nidec Hybrids use a different brakehold
+  NIDEC_NO_ACC_HUD = 32768
 
 
 # Car button codes
@@ -517,21 +516,39 @@ STEER_THRESHOLD = {
   # default is 1200, overrides go here
   CAR.ACURA_RDX: 400,
   CAR.HONDA_CRV_EU: 400,
-  CAR.HONDA_ACCORD_11G: 600,
-  CAR.HONDA_PILOT_4G: 600,
-  CAR.HONDA_PILOT_4G_MMR: 600,
-  CAR.HONDA_PASSPORT_4G: 600,
-  CAR.ACURA_MDX_4G_MMR: 600,
   CAR.HONDA_CRV: 600,
-  CAR.HONDA_CRV_6G: 600,
-  CAR.HONDA_CITY_7G: 600,
-  CAR.HONDA_NBOX_2G: 600,
-  CAR.HONDA_PASSPORT_4G: 600,
-  CAR.HONDA_ODYSSEY_5G_MMR: 600,
   CAR.HONDA_ACCORD_9G: 30,
-  CAR.ACURA_MDX_3G: 400,
+  CAR.ACURA_MDX_3G: 300,
   CAR.ACURA_TLX_1G: 200,
   CAR.ACURA_RLX_PRE_MMR: 2400,
+  CAR.ACURA_ADX: 600,
+  CAR.ACURA_INTEGRA: 600,
+  CAR.ACURA_MDX_4G: 600,
+  CAR.ACURA_MDX_4G_MMR: 600,
+  CAR.ACURA_RDX_3G: 600,
+  CAR.ACURA_RDX_3G_MMR: 600,
+  CAR.ACURA_TLX_2G: 600,
+  CAR.ACURA_TLX_2G_MMR: 600,
+  CAR.HONDA_ACCORD: 600,
+  CAR.HONDA_ACCORD_11G: 600,
+  CAR.HONDA_CITY_7G: 600,
+  CAR.HONDA_CIVIC_2022: 600,
+  CAR.HONDA_CIVIC_BOSCH: 600,
+  CAR.HONDA_CIVIC_BOSCH_DIESEL: 600,
+  CAR.HONDA_CRV_5G: 600,
+  CAR.HONDA_CRV_6G: 600,
+  CAR.HONDA_CRV_HYBRID: 600,
+  CAR.HONDA_E: 600,
+  CAR.HONDA_E_ADVANCE: 600,
+  CAR.HONDA_FIT_4G: 600,
+  CAR.HONDA_HRV_3G: 600,
+  CAR.HONDA_INSIGHT: 600,
+  CAR.HONDA_NBOX_2G: 600,
+  CAR.HONDA_ODYSSEY_5G_MMR: 600,
+  CAR.HONDA_PASSPORT_4G: 600,
+  CAR.HONDA_PILOT_4G: 600,
+  CAR.HONDA_PILOT_4G_MMR: 600,
+  CAR.HONDA_PRELUDE_6G: 600,
 }
 
 
@@ -584,6 +601,8 @@ FW_QUERY_CONFIG = FwQueryConfig(
               CAR.HONDA_E_ADVANCE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G, CAR.ACURA_MDX_4G,
               CAR.HONDA_ACCORD_9G, CAR.ACURA_RLX_PRE_MMR, CAR.ACURA_MDX_3G, CAR.ACURA_RLX,
               *[c for c in CAR if c.config.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)]],
+    # fwdRadar UDS often missing on bus 0-only setups (e.g. TW/SG Odyssey)
+    Ecu.fwdRadar: [CAR.HONDA_ODYSSEY_TWN],
   },
   extra_ecus=[
     (Ecu.combinationMeter, 0x18da60f1, None),

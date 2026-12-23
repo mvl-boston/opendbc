@@ -1,4 +1,5 @@
 import math
+import time
 import numpy as np
 from collections import defaultdict
 
@@ -6,10 +7,12 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda.hondacan import CanBus
+from openpilot.common.params import Params
 from opendbc.car.honda.values import CAR, DBC, STEER_THRESHOLD, HondaFlags, CruiseButtons, CruiseSettings, \
                                                  GearShifter, CarControllerParams
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.honda.hud_objects import HudObjectTracker
+from opendbc.car.honda.steer_threshold_learner import HondaSteerThresholdLearner
 
 TransmissionType = structs.CarParams.TransmissionType
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -23,6 +26,10 @@ class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
+
+    self.long_active = False
+    self.plan_accel = 0.0
+    self.v_ego_prev = 0.0
 
     if CP.transmissionType != TransmissionType.manual:
       self.gearbox_msg = "GEARBOX_AUTO"
@@ -54,6 +61,7 @@ class CarState(CarStateBase):
                                                         HondaFlags.BOSCH_CANFD))
     self.cruise_setting = 0
     self.v_cruise_pcm_prev = 0
+    self.pcm_follow_distance = 0
 
     # When available we use cp.vl["CAR_SPEED"]["ROUGH_CAR_SPEED_2"] to populate vEgoCluster
     # However, on cars without a digital speedometer this is not always present (HRV, FIT, CRV 2016, ILX and RDX)
@@ -100,6 +108,10 @@ class CarState(CarStateBase):
     self.abs_counter_prev = self.abs_checksum_prev = None
     self.lowspeed_source = 0.0
 
+    params = Params()
+    self.steer_threshold_learner = HondaSteerThresholdLearner(params.get, params.put)
+    self._steer_base_threshold = STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
+
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
@@ -145,8 +157,15 @@ class CarState(CarStateBase):
     v_wheel = sum([cp.vl["WHEEL_SPEEDS"][f"WHEEL_SPEED_{s}"] for s in ("FL", "FR", "RL", "RR")]) / 4.0 * CV.KPH_TO_MS
     v_weight = float(np.interp(v_wheel, v_weight_bp, v_weight_v))
     ret.vEgoRaw = (1. - v_weight) * self.lowspeed_source * CV.KPH_TO_MS * self.CP.wheelSpeedFactor + v_weight * v_wheel
-    ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
-    ret.standstill = self.lowspeed_source < 1e-5
+
+    # workaround Honda snap to zero-speed, by presuming it follows plan accel
+    if ret.vEgoRaw < 1e-5 and self.plan_accel < 1e-3 and self.long_active:
+      self.v_ego_prev = max(self.v_ego_prev + self.plan_accel * DT_CTRL, 0.0)
+    else:
+      self.v_ego_prev = ret.vEgoRaw
+
+    ret.vEgo, ret.aEgo = self.update_speed_kf(self.v_ego_prev)
+    ret.standstill = self.v_ego_prev < 1e-5
 
     # doorOpen is true if we can find any door open, but signal locations vary, and we may only see the driver's door
     # TODO: Test the eight Nidec cars without SCM signals for driver's door state, may be able to consolidate further
@@ -200,7 +219,8 @@ class CarState(CarStateBase):
     if not (self.CP.flags & HondaFlags.BOSCH):
       # RLX: the stock LKAS camera is on the steer bus; the bridge panda relays its LKAS_HUD onto the powertrain bus
       lkas_hud_cp = cp if self.CP.carFingerprint == CAR.ACURA_RLX_PRE_MMR else cp_cam
-      ret.carFaultedNonCritical = bool(cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"] or lkas_hud_cp.vl["LKAS_HUD"]["LKAS_PROBLEM"])
+      acc_problem = False if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"]
+      ret.carFaultedNonCritical = bool(acc_problem or lkas_hud_cp.vl["LKAS_HUD"]["LKAS_PROBLEM"])
 
     ret.espDisabled = cp.vl["VSA_STATUS"]["ESP_DISABLED"] != 0
 
@@ -230,7 +250,8 @@ class CarState(CarStateBase):
     ret.gasPressed = cp.vl["POWERTRAIN_DATA"]["PEDAL_GAS"] > 1e-5
 
     ret.steeringTorque = cp.vl[self.steer_status_msg]["STEER_TORQUE_SENSOR"]
-    ret.steeringPressed = abs(ret.steeringTorque) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
+    self.steer_threshold_learner.update(ret.steeringTorque, self._steer_base_threshold, self.steer_control_active, time.monotonic())
+    ret.steeringPressed = abs(ret.steeringTorque) > self.steer_threshold_learner.effective_threshold(self._steer_base_threshold)
 
     if self.CP.flags & HondaFlags.BOSCH:
       # The PCM always manages its own cruise control state, but doesn't publish it
@@ -248,6 +269,8 @@ class CarState(CarStateBase):
         self.v_cruise_pcm_prev = ret.cruiseState.speed
     else:
       ret.cruiseState.speed = cp.vl["CRUISE"]["CRUISE_SPEED_PCM"] * CV.KPH_TO_MS
+      if self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD:
+        self.pcm_follow_distance = int(cp.vl["CRUISE"]["PCM_FOLLOW_DISTANCE"])
 
     if self.CP.flags & HondaFlags.BOSCH_ALT_BRAKE:
       ret.brakePressed = cp.vl["BRAKE_MODULE"]["BRAKE_PRESSED"] != 0
@@ -293,7 +316,7 @@ class CarState(CarStateBase):
     self.lkas_hud = False
     if not (self.CP.flags & HondaFlags.BOSCH):
       ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
-      self.acc_hud = cp_cam.vl["ACC_HUD"]
+      self.acc_hud = {} if (self.CP.flags & HondaFlags.NIDEC_NO_ACC_HUD) else cp_cam.vl["ACC_HUD"]
       self.stock_brake = cp_cam.vl["BRAKE_COMMAND"]
       # ENGINE_DATA and POWERTRAIN_DATA both carry an ENGINE_RPM field at the same bits, but the
       # MDX 3G hybrid only populates the POWERTRAIN_DATA copy (route 48: 0x158 rpm was 0 for all
