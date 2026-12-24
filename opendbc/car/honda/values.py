@@ -69,8 +69,7 @@ class CarControllerParams:
                                CAR.HONDA_CRV_HYBRID, CAR.HONDA_CRV_5G, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
                                CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
                                CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G, CAR.HONDA_RIDGELINE, CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G,
-                               CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.HONDA_PRELUDE_6G, CAR.ACURA_TLX_2G,
-                               CAR.ACURA_TLX_2G_MMR):
+                               CAR.HONDA_E, CAR.HONDA_E_ADVANCE, CAR.HONDA_PRELUDE_6G, CAR.ACURA_TLX_2G_MMR):
       self.STEER_MAX = 4096
     else:
       # Odyssey MMR uses up to 2560 for LKA; higher RDM commands are nonlinear and also apply brake drag.
