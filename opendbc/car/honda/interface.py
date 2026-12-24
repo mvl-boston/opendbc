@@ -291,11 +291,6 @@ class CarInterface(CarInterfaceBase):
     # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
     if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
-      # TLX 2G: shrink the EPS mailbox race window with immediate post-radar TX; other bypass cars unchanged.
-      if candidate == CAR.ACURA_TLX_2G:
-        ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX.value
-        # Stock-ACC TLX: align low-speed alert with EPS usable range (~3.5 mph); other bypass cars use 0.1 mph.
-        ret.minSteerSpeed = 3.5 * CV.MPH_TO_MS
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not
