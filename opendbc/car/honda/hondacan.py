@@ -45,7 +45,8 @@ class CanBus(CanBusBase):
     return self.offset
 
 
-def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_cancel_cmd, fcw, CP, stock_brake):
+def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_cancel_cmd, fcw, CP, stock_brake,
+                         cruise_states: int = 0, set_me_x00: int = 0, set_me_x00_2: int = 0):
   # TODO: do we loose pressure if we keep pump off for long?
   brakelights = apply_brake > 0
   brake_rq = apply_brake > 0
@@ -63,6 +64,9 @@ def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_ca
     "AEB_REQ_1": 0,
     "AEB_REQ_2": 0,
     "AEB_STATUS": 0,
+    "CRUISE_STATES": cruise_states,
+    "SET_ME_X00": set_me_x00,
+    "SET_ME_X00_2": set_me_x00_2,
   }
   if (CP.flags & HondaFlags.HYBRID):
     values.update({
