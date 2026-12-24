@@ -1,24 +1,51 @@
 import unittest
 
-from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_LAUNCH_GAS_FULL_ACCEL, NIDEC_LAUNCH_LEAD_MIN_ACCEL, NIDEC_LAUNCH_TEMPLATE_ACCEL, \
-                                                nidec_launch_gas, nidec_launch_lead, nidec_plan_boost_trigger, nidec_speed_lead_mps, \
-                                                nidec_speed_channel_pinned, nidec_set_speed_governed
+from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_GAS_FULL_ACCEL, NIDEC_LAUNCH_LEAD_MIN_ACCEL, \
+                                                NIDEC_LAUNCH_TEMPLATE_ACCEL, nidec_launch_gas, nidec_launch_lead, nidec_plan_boost_trigger, \
+                                                nidec_sng_cruise_states, nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 
 
 class TestNidecPlanBoostTrigger(unittest.TestCase):
-  def test_rising_positive_plan_under_the_stop_hold_arms(self):
-    self.assertTrue(nidec_plan_boost_trigger(0.04, True, 300, True))
+  def test_rising_positive_plan_in_brake_tail_arms(self):
+    self.assertTrue(nidec_plan_boost_trigger(0.04, True, 40, True))
+
+  def test_mid_hold_never_arms(self):
+    self.assertFalse(nidec_plan_boost_trigger(0.04, True, NIDEC_HOLD_BRAKE_LO, True))
+    self.assertFalse(nidec_plan_boost_trigger(-0.01, True, NIDEC_HOLD_BRAKE_LO, True))
 
   def test_stop_hold_needs_a_positive_plan(self):
-    self.assertFalse(nidec_plan_boost_trigger(-0.01, True, 300, True))
-    self.assertFalse(nidec_plan_boost_trigger(0.0, True, 300, True))
+    self.assertFalse(nidec_plan_boost_trigger(-0.01, True, 40, True))
+    self.assertFalse(nidec_plan_boost_trigger(0.0, True, 40, True))
 
   def test_rolling_brake_release_arms_while_the_plan_is_still_negative(self):
-    self.assertTrue(nidec_plan_boost_trigger(-0.4, True, 80, False))
+    self.assertTrue(nidec_plan_boost_trigger(-0.4, True, 40, False))
 
   def test_never_without_brake_or_a_rising_plan(self):
     self.assertFalse(nidec_plan_boost_trigger(0.5, True, 0, False))
-    self.assertFalse(nidec_plan_boost_trigger(0.5, False, 300, True))
+    self.assertFalse(nidec_plan_boost_trigger(0.5, False, 40, True))
+
+
+class TestNidecSngCruiseStates(unittest.TestCase):
+  def test_hold_sets_b3(self):
+    st, x0, ramp = nidec_sng_cruise_states(NIDEC_HOLD_BRAKE_LO, 0, 0.0, True, False, 0)
+    self.assertEqual(st, 8)
+    self.assertEqual(x0, 0)
+    self.assertEqual(ramp, 0)
+
+  def test_launch_after_hold_ramps_then_48(self):
+    st, x0, ramp = nidec_sng_cruise_states(0, NIDEC_HOLD_BRAKE_LO, 0.5, True, True, 0)
+    self.assertEqual(st, 56)
+    self.assertEqual(x0, 4)
+    self.assertEqual(ramp, 1)
+    st2, _, ramp2 = nidec_sng_cruise_states(0, 0, 0.6, True, True, ramp)
+    self.assertEqual(st2, 56)
+    st3, _, ramp3 = nidec_sng_cruise_states(0, 0, 0.7, True, True, ramp2)
+    self.assertEqual(st3, 48)
+    self.assertEqual(ramp3, 0)
+
+  def test_moving_cruise_clears(self):
+    st, _, _ = nidec_sng_cruise_states(0, 0, 3.0, True, False, 0)
+    self.assertEqual(st, 0)
 
 
 class TestNidecLaunchFollowsPlan(unittest.TestCase):

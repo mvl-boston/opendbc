@@ -25,7 +25,9 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 NidecAccelValid, NidecBrakeCoast, NidecBrakeGain, nidec_band_weights as band_weights, \
                                                 nidec_brake_coast_error, nidec_brake_floor, nidec_brake_gain_error, nidec_brake_guard, nidec_brake_low_speed, \
                                                 nidec_brake_no_release, nidec_brake_scale, \
-                                                nidec_launch_gas, nidec_launch_lead, nidec_plan_boost_trigger, nidec_stopping_brake, nidec_stopping_hold, \
+                                                nidec_launch_gas, nidec_launch_lead, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_PCM_SPEED_MS, \
+                                                NIDEC_SNG_CRUISE_V_EGO, \
+                                                nidec_plan_boost_trigger, nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
                                                 nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.lateral_model import HondaLateralModel
 
@@ -264,6 +266,7 @@ class CarController(CarControllerBase):
     self.brake_last = 0.
     self.apply_brake_last = 0
     self.nidec_gas_boost = False
+    self.nidec_sng_ramp_frames = 0
     # The boost is triggered from the planner's own accels[0]: actuators.accel is pinned at
     # stopAccel while longcontrol sits in its stopping state, so it trails the plan by up to ~1s.
     self.plan_sm = messaging.SubMaster(['longitudinalPlan']) if messaging is not None else None
@@ -1266,20 +1269,31 @@ class CarController(CarControllerBase):
           apply_brake = max(self.apply_brake_last - 32, apply_brake)
 
           pcm_override = CC.longActive or CS.out.stockAeb
-          if apply_brake > 0: # prevent fault from concurrent gas + brake
-            pcm_speed = 0.0
-            self.new_accel = 0
+          sng_cruise_states = 0
+          sng_set_me_x00 = 0
+          sng_set_me_x00_2 = 0
+          if self.CP.flags & HondaFlags.HYBRID:
+            sng_cruise_states, sng_set_me_x00, self.nidec_sng_ramp_frames = nidec_sng_cruise_states(
+              float(apply_brake), float(self.apply_brake_last), CS.out.vEgo, CC.longActive,
+              self.launch_active, self.nidec_sng_ramp_frames)
+            if sng_cruise_states == 0 and CC.longActive:
+              sng_set_me_x00_2 = 1
 
           can_sends.append(hondacan.create_brake_command(self.packer, self.CAN, apply_brake, pump_on,
                                                          pcm_override, pcm_cancel_cmd, alert_fcw,
-                                                         self.CP, CS.stock_brake))
+                                                         self.CP, CS.stock_brake,
+                                                         cruise_states=sng_cruise_states,
+                                                         set_me_x00=sng_set_me_x00,
+                                                         set_me_x00_2=sng_set_me_x00_2))
           # during a driver-gas override the wire now carries the pedal mirror set above, so
           # the PCM tracker (and the feedforward state) stay wound to the true operating
           # point; platforms without GAS_PEDAL_2 keep the old zeroing since there is nothing
           # to mirror. (A previous branch here set 198 during gasPressed and was immediately
           # overwritten by the zeroing below — dead code, removed.)
-          if (apply_brake > 0) or (CS.out.gasPressed and not CS.car_gas_available):
+          if (apply_brake >= NIDEC_HOLD_BRAKE_LO) or (CS.out.gasPressed and not CS.car_gas_available):
             self.new_accel = 0
+          if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO:
+            pcm_speed = 0.0
 
           # openpilot brake release: the guard above held the wire at 0 for the whole brake
           # period, so the gas channel restarts from a dead state exactly like an override
@@ -1315,18 +1329,19 @@ class CarController(CarControllerBase):
 
           if nidec_plan_boost_trigger(self.plan_accel, self.plan_accel_rising, apply_brake, CS.out.standstill):
             self.nidec_gas_boost = True
-          if (not CC.longActive) or ((CS.out.aEgo >= actuators.accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
+          if (not CC.longActive) or self.launch_active or (apply_brake >= NIDEC_HOLD_BRAKE_LO) or \
+              ((CS.out.aEgo >= actuators.accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
               self.plan_accel_negative:
             self.nidec_gas_boost = False
           if self.nidec_gas_boost:
             self.new_accel = 198
-            if pcm_speed > 0:
-              pcm_speed = 100.0
+            if pcm_speed > 0 and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO:
+              pcm_speed = min(pcm_speed, max(CS.out.vEgo, NIDEC_LAUNCH_PCM_SPEED_MS))
 
           self.apply_brake_last = apply_brake
           self.brake = apply_brake / self.params.NIDEC_BRAKE_MAX
 
-          if (apply_brake > 0) and (CS.out.vEgo < 2.0): # prevent fault from concurrent gas + brake
+          if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO:
             pcm_speed = 0.0
             self.new_accel = 0
 

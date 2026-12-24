@@ -8,6 +8,12 @@ NIDEC_DV_SAT_MIN = 2.5
 # m/s below the displayed set speed where the PCM's own set-speed governor takes over (see
 # nidec_set_speed_governed); the gas-channel learners have always used this margin
 NIDEC_SET_SPEED_MARGIN = 2.0
+# Hybrid brake counts on 0x1FA at which the stock camera asserts CRUISE_STATES b3 (hold).
+NIDEC_HOLD_BRAKE_LO = 80
+# Above this speed the stock camera keeps CRUISE_STATES clear during brake/gas handoffs.
+NIDEC_SNG_CRUISE_V_EGO = 2.0
+# Stock launch-shaped PCM_SPEED (~9.99 kph) as m/s for standstill resume caps.
+NIDEC_LAUNCH_PCM_SPEED_MS = 2.775
 
 # Speed nodes (m/s) of the brake gain (see NidecBrakeGain). Dense at the bottom, where the decel a
 # unit of brake command delivers changes fastest.
@@ -86,12 +92,42 @@ def nidec_launch_lead(accel: float, dv_launch: float, general_lead: float) -> fl
 def nidec_plan_boost_trigger(plan_accel: float, plan_accel_rising: bool, apply_brake: float, standstill: bool) -> bool:
   """Arm the release gas boost from the planner's accels[0] instead of the brake command.
 
-  Only while openpilot is still braking, so a rising plan in ordinary cruise never asks for
-  full gas. At standstill the plan must also be positive: plan noise under a stopped lead
-  would otherwise latch the boost for the whole hold."""
-  if not plan_accel_rising or apply_brake <= 0:
+  Never while the hybrid is in a mid hold (stock keeps gas off there). Only in the brake
+  release tail or at zero brake during SNG — not during CRUISE_STATES hold."""
+  if not plan_accel_rising:
     return False
-  return plan_accel > 0.0 or not standstill
+  if apply_brake >= NIDEC_HOLD_BRAKE_LO:
+    return False
+  if apply_brake <= 0:
+    return False
+  if standstill:
+    return plan_accel > 0.0
+  return True
+
+
+def nidec_sng_cruise_states(apply_brake: float, apply_brake_last: float, v_ego: float, long_active: bool,
+                            launch_active: bool, ramp_frames: int) -> tuple[int, int, int]:
+  """Stock-shaped CRUISE_STATES / SET_ME_X00 for stop-and-go (bus 2 reference).
+
+  Returns (cruise_states, set_me_x00, ramp_frames_out). Only active below NIDEC_SNG_CRUISE_V_EGO."""
+  if not long_active or v_ego > NIDEC_SNG_CRUISE_V_EGO:
+    return 0, 0, 0
+
+  hold = apply_brake >= NIDEC_HOLD_BRAKE_LO
+  if apply_brake == 0 and apply_brake_last >= NIDEC_HOLD_BRAKE_LO and ramp_frames == 0:
+    ramp_frames = 2
+
+  bit3 = hold or ramp_frames > 0
+  at_launch = apply_brake == 0 and (launch_active or apply_brake_last >= NIDEC_HOLD_BRAKE_LO or ramp_frames > 0)
+  bit5 = at_launch
+  bit4 = bit5 or ramp_frames > 0
+  if bit5 and ramp_frames == 0:
+    bit3 = False
+
+  cruise_states = (bit3 << 3) | (bit4 << 4) | (bit5 << 5)
+  set_me_x00 = 4 if (apply_brake == 0 and apply_brake_last >= NIDEC_HOLD_BRAKE_LO) else 0
+  ramp_out = max(ramp_frames - 1, 0) if ramp_frames > 0 else 0
+  return cruise_states, set_me_x00, ramp_out
 
 
 def nidec_launch_gas(accel: float, gas_launch: float, gas_max: float) -> float:
