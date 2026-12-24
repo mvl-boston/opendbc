@@ -130,8 +130,11 @@ class CarInterface(CarInterfaceBase):
       CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
-        # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
-        ret.minSteerSpeed = 70. * CV.KPH_TO_MS
+        if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS:
+          ret.minSteerSpeed = 0.1 * CV.MPH_TO_MS
+        else:
+          # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
+          ret.minSteerSpeed = 70. * CV.KPH_TO_MS
 
     elif candidate in (CAR.HONDA_PILOT, CAR.HONDA_PILOT_4G):
       CarInterface._torque_lateral(ret, candidate)
@@ -142,8 +145,11 @@ class CarInterface(CarInterfaceBase):
       CarInterface._torque_lateral(ret, candidate)
       CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2000]
       if not ret.openpilotLongitudinalControl:
-        # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
-        ret.minSteerSpeed = 70. * CV.KPH_TO_MS
+        if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS:
+          ret.minSteerSpeed = 0.1 * CV.MPH_TO_MS
+        else:
+          # When using stock ACC, the radar intercepts and filters steering commands the EPS would otherwise accept
+          ret.minSteerSpeed = 70. * CV.KPH_TO_MS
 
     elif candidate == CAR.HONDA_ACCORD_9G:  # source mlocoteta
       CarInterface._torque_lateral(ret, candidate)
@@ -183,6 +189,12 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NIDEC_HYBRID.value
     if candidate == CAR.ACURA_RLX_PRE_MMR:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
+    if candidate == CAR.HONDA_INSIGHT:
+      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.INSIGHT_GAS.value
+    # Only with stock ACC: with openpilot longitudinal the radar is disabled and STEERING_CONTROL already
+    # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
+    if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
+      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not
