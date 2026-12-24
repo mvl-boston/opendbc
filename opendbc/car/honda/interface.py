@@ -208,6 +208,8 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate in (CAR.HONDA_INSIGHT, CAR.HONDA_NBOX_2G):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]]
+      if candidate == CAR.HONDA_INSIGHT:
+        CarControllerParams.BOSCH_GAS_LOOKUP_V = [-128, 1600]
 
     elif candidate in (CAR.HONDA_E, CAR.HONDA_E_ADVANCE):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]] # TODO: can probably use some tuning
@@ -227,8 +229,6 @@ class CarInterface(CarInterfaceBase):
       ret.steerActuatorDelay = 0.3
       ret.lateralTuning.pid.kf = 0.000035
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
-      if not ret.openpilotLongitudinalControl and ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS:
-        ret.minSteerSpeed = 0.1 * CV.MPH_TO_MS
 
     elif candidate == CAR.ACURA_TLX_2G_MMR:
       ret.steerActuatorDelay = 0.15
@@ -242,7 +242,7 @@ class CarInterface(CarInterfaceBase):
         CAR.HONDA_ACCORD_9G,
         CAR.ACURA_MDX_3G,
         CAR.ACURA_TLX_1G,
-        CAR.ACURA_RLX_HYBRID,
+        CAR.ACURA_RLX_PRE_MMR,
       ):
       # lateral tuning for these lives in _get_params_sp; keep the default PID union here so it is
       # not swapped to torque by the generic branch below
@@ -285,8 +285,10 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NO_ENGINE_DATA_MSG.value
     if candidate in HONDA_BOSCH_CANFD:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_CANFD.value
-    if candidate == CAR.ACURA_RLX_HYBRID:
+    if candidate == CAR.ACURA_RLX_PRE_MMR:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
+    if candidate == CAR.HONDA_INSIGHT:
+      ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.INSIGHT_GAS.value
     # Only with stock ACC: with openpilot longitudinal the radar is disabled and STEERING_CONTROL already
     # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
     if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
@@ -300,7 +302,7 @@ class CarInterface(CarInterfaceBase):
     elif (ret.transmissionType == TransmissionType.manual) and (not ret.openpilotLongitudinalControl):
       ret.autoResumeSng = False
     else:
-      ret.autoResumeSng = bool(ret.flags & HondaFlags.BOSCH) or candidate == CAR.HONDA_CIVIC
+      ret.autoResumeSng = bool(ret.flags & HondaFlags.BOSCH) or candidate in (CAR.HONDA_CIVIC, CAR.ACURA_RLX)
     if ret.autoResumeSng:
       ret.minEnableSpeed = -1.
     elif candidate == CAR.HONDA_ODYSSEY_TWN:
@@ -387,7 +389,7 @@ class CarInterface(CarInterfaceBase):
       stock_cp.lateralTuning.pid.kiBP, stock_cp.lateralTuning.pid.kpBP = [[0.,20], [0.,20]]
       stock_cp.lateralTuning.pid.kpV, stock_cp.lateralTuning.pid.kiV = [[0.4,0.3], [0,0]]
 
-    elif candidate == CAR.ACURA_RLX_HYBRID:
+    elif candidate == CAR.ACURA_RLX_PRE_MMR:
       # STEERING_CONTROL is bridged to the EPS on the steer bus by a pre-flashed red panda.
       stock_cp.autoResumeSng = True
       stock_cp.minEnableSpeed = -1

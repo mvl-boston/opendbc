@@ -860,7 +860,7 @@ class TestHondaBoschAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschAltBrakeSaf
 class TestHondaBoschPtSteerBypassSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
   """
     Covers the Honda Bosch safety mode with stock longitudinal where STEERING_CONTROL is additionally sent
-    directly on the powertrain bus, racing the radar's own copy (RDX 3G MMR, MDX 4G, Odyssey 5G MMR, TLX 2G)
+    directly on the powertrain bus, racing the radar's own copy (RDX 3G MMR, Odyssey 5G MMR)
   """
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_PT_STEER_BYPASS
 
@@ -894,6 +894,7 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG
 
   NO_GAS = -30000
+  MIN_GAS = 0
   MAX_GAS = 2000
   MAX_ACCEL = 2.0  # accel is used for brakes, but openpilot can set positive values
   MIN_ACCEL = -3.5
@@ -961,7 +962,7 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
       for gas in np.arange(self.NO_GAS, self.MAX_GAS + 2000, 100):
         accel = 0 if gas < 0 else gas / 1000
         self.safety.set_controls_allowed(controls_allowed)
-        send = (controls_allowed and 0 <= gas <= self.MAX_GAS) or gas == self.NO_GAS
+        send = (controls_allowed and self.MIN_GAS <= gas <= self.MAX_GAS) or gas == self.NO_GAS
         self.assertEqual(send, self._tx(self._send_gas_brake_msg(gas, accel)), (controls_allowed, gas, accel))
 
   def test_brake_safety_check(self):
@@ -980,6 +981,17 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
         msg = self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
         self.assertFalse(self._tx(msg), msg=aeb_signals)
       self.assertTrue(self._tx(self._send_gas_brake_msg(self.NO_GAS, 0)))
+
+
+class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
+  """
+    Honda Insight hybrid sends negative PCM gas during regen (down to -128).
+  """
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.INSIGHT_GAS
+  MIN_GAS = -128
+  MAX_GAS = 1600
+
+
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
   """Base class for radarless Honda Bosch"""
   DBC = "honda_bosch_radarless_generated"

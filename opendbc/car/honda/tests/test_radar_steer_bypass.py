@@ -9,7 +9,7 @@ from opendbc.car.honda.radar_steer_bypass import (RadarSteerBypass, COUNTER_MOD,
                                                   FEEDBACK_SETTLE_TICKS, FEEDBACK_WINDOW_TICKS, MIN_WRAP_INTERVAL_TICKS)
 
 STEERING_CONTROL = 0xE4
-BYPASS_CARS = (CAR.ACURA_RDX_3G_MMR, CAR.ACURA_MDX_4G, CAR.HONDA_ODYSSEY_5G_MMR, CAR.ACURA_TLX_2G)
+BYPASS_CARS = (CAR.ACURA_RDX_3G_MMR, CAR.HONDA_ODYSSEY_5G_MMR)
 
 
 class RadarSim:
@@ -247,7 +247,7 @@ class TestCarController(unittest.TestCase):
     CP_SP = CarInterface.get_params_sp(CP, car, fingerprint, [], alpha_long=alpha_long, is_release_sp=False, docs=False)
     return CarInterface(CP, CP_SP)
 
-  def test_flag_limited_to_the_four_cars(self):
+  def test_flag_limited_to_rdx_and_odyssey(self):
     flagged = {c for c in CAR if c.config.flags & HondaFlags.BOSCH_PT_STEER_BYPASS}
     self.assertEqual(flagged, set(BYPASS_CARS))
 
@@ -256,16 +256,6 @@ class TestCarController(unittest.TestCase):
       self.assertTrue(self._interface(car, False).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
       self.assertFalse(self._interface(car, True).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
     self.assertFalse(self._interface(CAR.HONDA_ACCORD, False).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
-
-  def test_immediate_tx_flag_only_on_tlx(self):
-    for car in BYPASS_CARS:
-      param = self._interface(car, False).CP.safetyConfigs[-1].safetyParam
-      immediate = bool(param & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS_IMMEDIATE_TX)
-      self.assertEqual(immediate, car == CAR.ACURA_TLX_2G, car)
-
-  def test_tlx_steer_max_matches_measured_eps_ceiling(self):
-    CP = self._interface(CAR.ACURA_TLX_2G, alpha_long=False).CP
-    self.assertEqual(CarControllerParams(CP).STEER_MAX, 4096)
 
   def test_steering_control_sent_on_both_buses_tracking_the_radar(self):
     for car in BYPASS_CARS:
@@ -306,15 +296,13 @@ class TestCarController(unittest.TestCase):
 
   def test_min_steerspeed_with_stock_acc_on_bypass_cars(self):
     low = 0.1 * CV.MPH_TO_MS
-    tlx = 3.5 * CV.MPH_TO_MS
     for car in BYPASS_CARS:
       CP = self._interface(car, alpha_long=False).CP
       self.assertFalse(CP.openpilotLongitudinalControl)
-      expected = tlx if car == CAR.ACURA_TLX_2G else low
-      self.assertAlmostEqual(CP.minSteerSpeed, expected, places=7, msg=car)
+      self.assertAlmostEqual(CP.minSteerSpeed, low, places=7, msg=car)
 
   def test_no_bypass_with_openpilot_longitudinal(self):
-    CI = self._interface(CAR.ACURA_MDX_4G, alpha_long=True)
+    CI = self._interface(CAR.HONDA_ODYSSEY_5G_MMR, alpha_long=True)
     self.assertIsNone(CI.CC.pt_steer_bypass)
     CC = structs.CarControl()
     CC.enabled = True

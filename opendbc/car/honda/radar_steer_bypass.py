@@ -1,7 +1,7 @@
 """
 Honda Bosch powertrain-bus steering bypass (HondaFlags.BOSCH_PT_STEER_BYPASS, stock ACC only).
 
-On the ACURA_RDX_3G_MMR, ACURA_MDX_4G, HONDA_ODYSSEY_5G_MMR and ACURA_TLX_2G the radar sits between
+On the ACURA_RDX_3G_MMR and HONDA_ODYSSEY_5G_MMR the radar sits between
 the camera bus (where openpilot's STEERING_CONTROL goes, CanBus.lkas) and the powertrain bus the EPS
 listens on. It re-authors STEERING_CONTROL (0xE4) onto the powertrain bus at 100 Hz with its own 2-bit
 counter, and below ~70 kph it blanks the torque, so with stock ACC these cars do not steer at low speed
