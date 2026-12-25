@@ -6,7 +6,7 @@ from collections import deque
 from queue import Empty, Queue
 
 import numpy as np
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
 from opendbc.car.common.conversions import Conversions as CV
 
 from opendbc.can import CANPacker
@@ -306,7 +306,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # RLX AHB RCA: rotate 10s stock passthrough per camera-replaced message (steer excluded). Set
     # Params RlxAhbRcaRotate=0 to disable rotation and keep CO-only passthrough only.
     if CP.carFingerprint == CAR.ACURA_RLX:
-      rca_param = Params().get("RlxAhbRcaRotate")
+      try:
+        rca_param = Params().get("RlxAhbRcaRotate")
+      except UnknownKeyName:
+        rca_param = None
       self.rlx_ahb_rca_rotate = rca_param is None or rca_param != b"0"
     else:
       self.rlx_ahb_rca_rotate = False
