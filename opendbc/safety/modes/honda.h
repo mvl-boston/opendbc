@@ -825,7 +825,7 @@ static bool honda_bosch_fwd_hook(int bus_num, int addr) {
 
   // radar-long race: openpilot replaces these on the powertrain bus; block the camera copies
   if (safety_setup.honda_bosch_radar_long_race && !safety_setup.honda_bosch_radarless && (bus_num == 2) &&
-      ((addr == 0xE4U) || (addr == 0x1DFU) || (addr == 0x33DU))) {
+      ((addr == 0xE4) || (addr == 0x1DF) || (addr == 0x33D))) {
     block_msg = true;
   }
 

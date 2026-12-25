@@ -18,5 +18,11 @@ class RadarCounterRace(RadarSteerBypass):
                counter_mod: int = COUNTER_MOD):
     super().__init__(period_ms=period_ms, counter_mod=counter_mod, tx_latency_ms=tx_latency_ms, enable_feedback=False)
 
-  def update(self, radar_counters: list[int]) -> None:
-    super().update(radar_counters, requesting=False, eps_active=True, feedback_valid=False)
+  def update(
+    self,
+    radar_counters: list[int],
+    requesting: bool = False,
+    eps_active: bool = True,
+    feedback_valid: bool = False,
+  ) -> None:
+    super().update(radar_counters, requesting=requesting, eps_active=eps_active, feedback_valid=feedback_valid)
