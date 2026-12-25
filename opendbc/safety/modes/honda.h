@@ -179,6 +179,15 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     .inactive_gas = -30000,
   };
 
+  const LongitudinalLimits HONDA_INSIGHT_LONG_LIMITS = {
+    .max_accel = 200,   // accel is used for brakes
+    .min_accel = -350,
+
+    .max_gas = 1600,
+    .min_gas = -128, // insight gas goes to -128 during regen
+    .inactive_gas = -30000,
+  };
+
   const LongitudinalLimits HONDA_NIDEC_LONG_LIMITS = {
     .max_gas = 198,  // 0xc6
     .max_brake = 255,
@@ -231,7 +240,12 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     int gas = to_signed(GET_BYTES_BE(msg, 0, 2), 16);
 
     const bool accel_violation = longitudinal_accel_checks(accel, HONDA_BOSCH_LONG_LIMITS);
-    const bool gas_violation = longitudinal_gas_checks(gas, HONDA_BOSCH_LONG_LIMITS);
+    bool gas_violation = false;
+    if (safety_setup.honda_insight) {
+      gas_violation = longitudinal_gas_checks(gas, HONDA_INSIGHT_LONG_LIMITS);
+    } else {
+      gas_violation = longitudinal_gas_checks(gas, HONDA_BOSCH_LONG_LIMITS);
+    }
 
     // AEB: block all actuation
     const bool aeb_status = GET_BIT(msg, 33U);
@@ -333,6 +347,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_setup.honda_bosch_long = false;
   safety_setup.honda_bosch_radarless = false;
   safety_setup.honda_bosch_canfd = false;
+  safety_setup.honda_insight = false;
   safety_setup.honda_no_engine_data_msg = false;
   safety.honda_op_buttons_fresh = 0;
 
@@ -382,6 +397,20 @@ static safety_config honda_bosch_init(uint16_t param) {
   // Bosch
   static const CanMsg HONDA_BOSCH_TX_MSGS[] = {
     {0xE4, 0, 5, .check_relay = true},
+    {0xE5, 0, 8, .check_relay = true},
+    {0x296, 1, 4, .check_relay = false},
+    {0x33D, 0, 5, .check_relay = true},
+    {0x33D, 0, 8, .check_relay = true},
+    {0x33DA, 0, 5, .check_relay = true},
+    {0x33DB, 0, 8, .check_relay = true},
+  };
+
+  // Bosch stock ACC where the radar blanks low-speed steering: STEERING_CONTROL is additionally sent
+  // directly on the powertrain bus, racing the radar's own copy. The stock radar keeps transmitting
+  // 0xE4 on that bus the whole time, so its presence there is expected rather than a relay malfunction.
+  static const CanMsg HONDA_BOSCH_PT_STEER_BYPASS_TX_MSGS[] = {
+    {0xE4, 0, 5, .check_relay = true},
+    {0xE4, 1, 5, .check_relay = false},
     {0xE5, 0, 8, .check_relay = true},
     {0x296, 1, 4, .check_relay = false},
     {0x33D, 0, 5, .check_relay = true},
@@ -460,6 +489,8 @@ static safety_config honda_bosch_init(uint16_t param) {
   const uint16_t HONDA_PARAM_RADARLESS = 8;
   const uint16_t HONDA_PARAM_BOSCH_CANFD = 16;
   const uint16_t HONDA_PARAM_NO_ENGINE_DATA_MSG = 128;
+  const uint16_t HONDA_INSIGHT = 256;
+  const uint16_t HONDA_PARAM_PT_STEER_BYPASS = 512;
 
   // Bosch radarless has the powertrain bus on bus 0
   static const RxCheck honda_bosch_pt0_rx_checks[] = {
@@ -490,6 +521,8 @@ static safety_config honda_bosch_init(uint16_t param) {
   safety.honda_op_buttons_fresh = 0;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
+  safety_setup.honda_insight = GET_FLAG(param, HONDA_INSIGHT);
+  const bool honda_bosch_pt_steer_bypass = GET_FLAG(param, HONDA_PARAM_PT_STEER_BYPASS);
   safety_setup.honda_no_engine_data_msg = GET_FLAG(param, HONDA_PARAM_NO_ENGINE_DATA_MSG);
   safety.honda_abs_prev_fl = 0U;
   safety.honda_abs_prev_fr = 0U;
@@ -537,6 +570,8 @@ static safety_config honda_bosch_init(uint16_t param) {
   } else {
     if (safety_setup.honda_bosch_long) {
       SET_TX_MSGS(HONDA_BOSCH_LONG_TX_MSGS, ret);
+    } else if (honda_bosch_pt_steer_bypass) {
+      SET_TX_MSGS(HONDA_BOSCH_PT_STEER_BYPASS_TX_MSGS, ret);
     } else {
       SET_TX_MSGS(HONDA_BOSCH_TX_MSGS, ret);
     }
