@@ -18,6 +18,13 @@ from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import lane_path
 from opendbc.car.honda import hud_objects
 from opendbc.car.honda.nidec_long_helpers import nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
+from opendbc.car.honda.radar_counter_race import (
+  ACC_CONTROL_PERIOD_MS,
+  ACC_HUD_PERIOD_MS,
+  LKAS_HUD_PERIOD_MS,
+  RADAR_LEAD_PERIOD_MS,
+  RadarCounterRace,
+)
 from opendbc.car.honda.radar_steer_bypass import RadarSteerBypass
 
 from opendbc.sunnypilot.car.honda.mads import MadsCarController
@@ -312,11 +319,24 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # the powertrain bus, carrying the counter the radar is about to use. That frame pins its counter, which
     # reseeds the packer's running counter for 0xE4, so it gets a packer of its own: the bus-0 stream towards the
     # radar must keep its own continuous counter or the radar rejects it.
+    self.radar_long_race = bool(CP.flags & HondaFlags.BOSCH) and not (CP.flags & HondaFlags.BOSCH_RADARLESS) and \
+                           CP.openpilotLongitudinalControl
     self.pt_steer_bypass = None
-    if CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not CP.openpilotLongitudinalControl:
+    if CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and (not CP.openpilotLongitudinalControl or self.radar_long_race):
       self.pt_steer_bypass = RadarSteerBypass()
       self.pt_steer_packer = CANPacker(dbc_names[Bus.pt])
       self.pt_steer_last_request = False
+    self.acc_race = self.acc_hud_race = self.lkas_hud_race = self.radar_lead_race = None
+    if self.radar_long_race:
+      self.acc_race = RadarCounterRace(ACC_CONTROL_PERIOD_MS)
+      self.acc_hud_race = RadarCounterRace(ACC_HUD_PERIOD_MS)
+      self.lkas_hud_race = RadarCounterRace(LKAS_HUD_PERIOD_MS)
+      self.radar_lead_race = RadarCounterRace(RADAR_LEAD_PERIOD_MS)
+      self.pt_acc_packer = CANPacker(dbc_names[Bus.pt])
+      self.pt_acc_hud_packer = CANPacker(dbc_names[Bus.pt])
+      self.pt_lkas_hud_packer = CANPacker(dbc_names[Bus.pt])
+      if CP.flags & HondaFlags.BOSCH_CANFD:
+        self.pt_radar_lead_packer = CANPacker(dbc_names[Bus.radar])
 
     self.braking = False
     self.brake_steady = 0.
@@ -663,32 +683,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # Send CAN commands
     can_sends = []
 
-    # tester present - w/ no response (keeps radar disabled)
-    if self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS) and self.CP.openpilotLongitudinalControl:
-      if self.CP.flags & HondaFlags.BOSCH_CANFD and CS.stock_acc_alive:
-        # CAN FD: the radar is still transmitting. It is silenced from here rather than from
-        # CarInterface.init(), and only once the comma relay is confirmed open: init() ran while the
-        # panda was still in the ELM327 safety mode, so the replacement ACC_CONTROL stream was blocked
-        # until the safety-mode switch landed, and whenever the switch took longer than ~110 ms after
-        # the radar went silent the brake module latched CRUISE_FAULT (accFaulted) for the whole drive.
-        # With the relay already open the stock radar keeps feeding the brake module (and, via panda
-        # forwarding, the camera) right up to the switchover, and the replacement stream starts within
-        # a few frames of radar silence (see CS.stock_acc_alive), well inside the fault threshold.
-        if CS.canfd_relay_open:
-          if self.radar_disable_counter % 50 == 0:
-            # UDS extended diagnostic session, required before CommunicationControl
-            can_sends.append((0x18DAB0F1, b'\x02\x10\x03\x00\x00\x00\x00\x00', self.CAN.pt))
-          elif self.radar_disable_counter % 50 == 5:
-            # UDS CommunicationControl disableRxAndTx (0x80 suppresses the response); the same request
-            # CarInterface.init() used to send, retried every 0.5 s until the radar goes silent
-            can_sends.append((0x18DAB0F1, b'\x03\x28\x83\x03\x00\x00\x00\x00', self.CAN.pt))
-          self.radar_disable_counter += 1
-      elif self.frame % 10 == 0:
-        # tester present - w/ no response (keeps radar disabled)
-        bus = 0 if self.CP.flags & HondaFlags.BOSCH_CANFD else 1
-        can_sends.append(make_tester_present_msg(0x18DAB0F1, bus, suppress_response=True))
-
-    # simulate canfd radar to prevent faults
+    # simulate canfd radar to prevent faults (only when the stock radar has been silenced)
     # These radar look-alikes are consumed by both the camera ECU (behind the relay, on the camera
     # bus) and the powertrain (radar bus). openpilot's own transmissions are not forwarded across the
     # open relay, so they must be sent explicitly on both buses. Each message is packed exactly once
@@ -696,7 +691,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # mirrored onto both buses (re-packing would double-increment the counter and desync the buses).
     # While the stock radar is still transmitting (drive start, before the deferred disable above has
     # silenced it), it authors all of these itself: sending look-alikes too would double them up.
-    if (self.CP.flags & HondaFlags.BOSCH_CANFD) and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
+    if (self.CP.flags & HondaFlags.BOSCH_CANFD) and self.CP.openpilotLongitudinalControl and not self.radar_long_race and not CS.stock_acc_alive:
       if CC.enabled and not self.last_acc_enabled:
         self.radar_hud_pulse = 30  # ~3 s at 10 Hz, matching the stock 2-6 s engage burst
       self.last_acc_enabled = CC.enabled
@@ -1230,7 +1225,15 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           self.stopping_counter = self.stopping_counter + 1 if stopping else 0
           # CAN FD: never overlap the stock radar's own ACC_CONTROL stream; ours starts within a few
           # frames of the radar going silent (see the deferred radar disable above)
-          if not (self.CP.flags & HondaFlags.BOSCH_CANFD and CS.stock_acc_alive):
+          if self.radar_long_race:
+            assert self.acc_race is not None
+            self.acc_race.update(CS.radar_acc_counters)
+            acc_counter = self.acc_race.next_counter()
+            can_sends.extend(hondacan.create_acc_commands(self.pt_acc_packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
+                                                          self.stopping_counter, self.CP, gas_pedal_force,
+                                                          bus=self.CAN.pt, counter=acc_counter))
+            self.acc_race.sent(acc_counter)
+          elif not (self.CP.flags & HondaFlags.BOSCH_CANFD and CS.stock_acc_alive):
             can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
                                                           self.stopping_counter, self.CP, gas_pedal_force))
         elif not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL):
@@ -1312,10 +1315,19 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # owns when it has disabled the radar (op longitudinal); in stock ACC the real system sends it and
     # the non-long safety config doesn't allowlist it.
     speed_control = 0 if self.CP.flags & HondaFlags.BOSCH else self.launch_active
-    if (self.CP.flags & HondaFlags.BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
-      can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
-                                               hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
-                                               self.CP.openpilotLongitudinalControl))
+    if (self.CP.flags & HondaFlags.BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl:
+      if self.radar_long_race:
+        assert self.acc_hud_race is not None
+        self.acc_hud_race.update(CS.radar_acc_hud_counters)
+        acc_hud_counter = self.acc_hud_race.next_counter()
+        can_sends.append(hondacan.create_acc_hud(self.pt_acc_hud_packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
+                                                hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
+                                                self.CP.openpilotLongitudinalControl, counter=acc_hud_counter))
+        self.acc_hud_race.sent(acc_hud_counter)
+      elif not CS.stock_acc_alive:
+        can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
+                                                 hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
+                                                 self.CP.openpilotLongitudinalControl))
 
     # Send dashboard UI commands.
     if self.frame % 10 == 0:
@@ -1324,10 +1336,21 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           # On Nidec, this also controls longitudinal positive acceleration
           acc_hud_pcm_accel = self.new_accel if self.CP.openpilotLongitudinalControl and not (self.CP.flags & HondaFlags.BOSCH) and \
                               not self.CP_SP.enableGasInterceptor and not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL) else pcm_accel
-          can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
-                                                   hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
-                                                   self.CP.openpilotLongitudinalControl,
-                                                   stock_passthrough=self.stock_hud_passthrough, long_active=CC.longActive))
+          if self.radar_long_race and not (self.CP.flags & HondaFlags.BOSCH_CANFD):
+            assert self.acc_hud_race is not None
+            self.acc_hud_race.update(CS.radar_acc_hud_counters)
+            acc_hud_counter = self.acc_hud_race.next_counter()
+            can_sends.append(hondacan.create_acc_hud(self.pt_acc_hud_packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
+                                                     hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
+                                                     self.CP.openpilotLongitudinalControl,
+                                                     stock_passthrough=self.stock_hud_passthrough, long_active=CC.longActive,
+                                                     counter=acc_hud_counter))
+            self.acc_hud_race.sent(acc_hud_counter)
+          else:
+            can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
+                                                     hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
+                                                     self.CP.openpilotLongitudinalControl,
+                                                     stock_passthrough=self.stock_hud_passthrough, long_active=CC.longActive))
 
       steering_available = CS.out.cruiseState.available and CS.out.vEgo > max(self.params.STEER_GLOBAL_MIN_SPEED, self.CP.minSteerSpeed)
       reduced_steering = CS.out.steeringPressed
@@ -1346,14 +1369,25 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
         lkas_state_change = self.lkas_state_change_frames > 0
         self.lkas_state_change_frames = max(0, self.lkas_state_change_frames - 1)
 
-      can_sends.extend(hondacan.create_lkas_hud(self.packer, self.CAN.lkas, self.CP, hud_control, CC.latActive,
+      lkas_bus = self.CAN.pt if self.radar_long_race else self.CAN.lkas
+      lkas_packer = self.pt_lkas_hud_packer if self.radar_long_race else self.packer
+      lkas_hud_counter = None
+      if self.radar_long_race:
+        assert self.lkas_hud_race is not None
+        self.lkas_hud_race.update(CS.radar_lkas_hud_counters)
+        lkas_hud_counter = self.lkas_hud_race.next_counter()
+      can_sends.extend(hondacan.create_lkas_hud(lkas_packer, lkas_bus, self.CP, hud_control, CC.latActive,
                                                 steering_available, reduced_steering, alert_steer_required, CS.lkas_hud, self.dashed_lanes,
                                                 steer_maxed, CS, lkas_state_change=lkas_state_change,
-                                                stock_passthrough=self.stock_hud_passthrough))
+                                                stock_passthrough=self.stock_hud_passthrough, counter=lkas_hud_counter))
+      if lkas_hud_counter is not None:
+        assert self.lkas_hud_race is not None
+        self.lkas_hud_race.sent(lkas_hud_counter)
 
       if self.CP.openpilotLongitudinalControl:
         # TODO: combining with create_acc_hud block above will change message order and will need replay logs regenerated
-        if self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS) and not (self.CP.flags & HondaFlags.BOSCH_CANFD):
+        if self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS) and not (self.CP.flags & HondaFlags.BOSCH_CANFD) and \
+           not self.radar_long_race:
           can_sends.append(hondacan.create_radar_hud(self.packer, self.CAN.pt))
         if self.CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH:
           can_sends.append(hondacan.create_legacy_brake_command(self.packer, self.CAN.pt))
@@ -1367,7 +1401,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # in stock ACC the real radar still owns LANE_PATH/HUD_OBJECTS, so don't author them.
     if ((self.frame % 2 == 0 and self.CP.flags & HondaFlags.BOSCH_RADARLESS) or
         (CS.radar_50hz_tick and self.CP.flags & HondaFlags.BOSCH_CANFD and self.CP.openpilotLongitudinalControl
-         and not CS.stock_acc_alive)):
+         and not self.radar_long_race and not CS.stock_acc_alive)):
       leads = hud_objects.leads_from_model(self.model, CS.out.vEgo)
       lead = leads[0]
       lead_d = lead.dRel if lead.status else 0.0  # extend the lane out to the lead (0 = no lead)
@@ -1411,6 +1445,21 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       dl = self.dash_lane
       can_sends.append(lane_path.create_lkas_hud_2(self.packer, self.CAN.lkas, (self.frame // 20 - 1) % 4,
                                                    dl.reach, dl.lane_cross, dl.left_line, dl.right_line))
+
+    if self.radar_long_race and self.CP.flags & HondaFlags.BOSCH_CANFD and CS.radar_5hz_tick and CS.radar_lead is not None:
+      # Race the stock radar's RADAR_LEAD for lane-line fields only; lead-car payload is forwarded from the radar.
+      self.dash_lane = self.lane_path_fitter.update(self.model, CS.out.vEgo, 0.0, True)
+      assert self.radar_lead_race is not None
+      self.radar_lead_race.update(CS.radar_lead_counters)
+      lead_counter = self.radar_lead_race.next_counter()
+      dl = self.dash_lane
+      can_sends.append(hondacan.create_canfd_radar_lead_lane_lines(
+        self.pt_radar_lead_packer, self.CAN.pt, CS.radar_lead,
+        lane_path.canfd_lane_length(dl),
+        lane_path.LANE_LINE_ON if dl.left_line else 0,
+        lane_path.LANE_LINE_ON if dl.right_line else 0,
+        counter=lead_counter))
+      self.radar_lead_race.sent(lead_counter)
 
     # Radarless + CAN FD: when stock LKAS is active, the touch-steering-wheel timer/nag eventually forces an ACC
     # disengagement (on CAN FD it shows up as a brake tap from the VSA). Disable LKAS automatically and block the

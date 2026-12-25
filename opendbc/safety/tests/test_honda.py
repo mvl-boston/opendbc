@@ -889,9 +889,9 @@ class TestHondaBoschPtSteerBypassSafety(HondaPcmEnableBase, TestHondaBoschSafety
     self.assertTrue(self.safety.get_relay_malfunction())
 class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   """
-    Covers the Honda Bosch safety mode with longitudinal control
+    Covers the Honda Bosch safety mode with longitudinal control (stock radar left on, counter race)
   """
-  SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE
 
   NO_GAS = -30000
   MIN_GAS = 0
@@ -903,7 +903,7 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   TX_MSGS = [[0xE4, 1], [0x1DF, 1], [0x1EF, 1], [0x1FA, 1], [0x30C, 1], [0x33D, 1], [0x33DA, 1], [0x33DB, 1], [0x39F, 1], [0x18DAB0F1, 1]]
   FWD_BLACKLISTED_ADDRS = {}
   # 0x1DF is to test that radar is disabled
-  RELAY_MALFUNCTION_ADDRS = {1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}  # STEERING_CONTROL, ACC_CONTROL
+  RELAY_MALFUNCTION_ADDRS = {1: (0x33DA, 0x33DB)}
 
   def _send_gas_brake_msg(self, gas, accel):
     values = {
@@ -1278,29 +1278,18 @@ class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANF
 
   TX_MSGS = [[0xE4, 0], [0x1DF, 0], [0x1EF, 0], [0x30C, 0], [0x33D, 0], [0x39F, 0], [0x296, 2], [0x18DAB0F1, 0], [0x310, 0], [0x310, 2]]
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D]}
-  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1DF, 0x33D)}  # STEERING_CONTROL / ACC_CONTROL / LKAS_HUD
+  RELAY_MALFUNCTION_ADDRS = {}
 
-  SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE
 
   def test_diagnostics(self):
-    # CAN FD silences the radar from CarController after the relay opens, so exactly the extended
-    # diagnostic session and the suppressed-response CommunicationControl disable are allowed too
+    # Stock radar stays enabled: only tester-present is allowed on the radar diagnostic address
     tester_present = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x3E\x80\x00\x00\x00\x00\x00")
     self.assertTrue(self._tx(tester_present))
     ext_diag = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x00\x00\x00\x00")
-    self.assertTrue(self._tx(ext_diag))
+    self.assertFalse(self._tx(ext_diag))
     comm_control_disable = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\x28\x83\x03\x00\x00\x00\x00")
-    self.assertTrue(self._tx(comm_control_disable))
-
-    # anything else stays blocked, including re-enabling the radar and non-zero trailing bytes
-    comm_control_enable = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\x28\x80\x03\x00\x00\x00\x00")
-    self.assertFalse(self._tx(comm_control_enable))
-    not_tester_present = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\xAA\xAA\x00\x00\x00\x00\x00")
-    self.assertFalse(self._tx(not_tester_present))
-    trailing_bytes = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x00\x00\x00\x01")
-    self.assertFalse(self._tx(trailing_bytes))
-    trailing_byte_four = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x01\x00\x00\x00")
-    self.assertFalse(self._tx(trailing_byte_four))
+    self.assertFalse(self._tx(comm_control_disable))
 
 
 class TestHondaNidecHybridSafety(TestHondaNidecPcmSafety):

@@ -412,19 +412,9 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   }
 
   // Only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
-  // On CAN FD the radar is silenced from CarController once the comma relay is open (rather than from
-  // CarInterface.init() under the ELM327 mode, which raced the safety-mode switch and could leave the
-  // brake module without ACC_CONTROL long enough to latch CRUISE_FAULT), so additionally allow exactly
-  // the extended-diagnostic-session request and the suppressed-response CommunicationControl
-  // disableRxAndTx request. The corresponding enable stays blocked: re-enabling the radar into OP's
-  // ACC_CONTROL stream would double up control messages while driving.
   if (msg->addr == 0x18DAB0F1U) {
     const uint32_t first_bytes = GET_BYTES_LE(msg, 0, 4);
     bool allowed = (first_bytes == 0x00803E02U);
-    if (safety_setup.honda_bosch_canfd) {
-      allowed = allowed || (first_bytes == 0x00031002U);  // 02 10 03: extended diagnostic session
-      allowed = allowed || (first_bytes == 0x03832803U);  // 03 28 83 03: CommunicationControl disable rx/tx
-    }
     if (!allowed || (GET_BYTES_LE(msg, 4, 4) != 0x0U)) {
       tx = false;
     }
@@ -585,7 +575,7 @@ static safety_config honda_bosch_init(uint16_t param) {
     {0x33DB, 0, 8, .check_relay = true},
   };
 
-  // Bosch w/ gas and brakes
+  // Bosch w/ gas and brakes (stock radar silenced)
   static CanMsg HONDA_BOSCH_LONG_TX_MSGS[] = {
     {0xE4, 1, 5, .check_relay = true},
     {0x1DF, 1, 8, .check_relay = true},
@@ -594,6 +584,21 @@ static safety_config honda_bosch_init(uint16_t param) {
     {0x30C, 1, 8, .check_relay = false},
     {0x33D, 1, 5, .check_relay = true},
     {0x33D, 1, 8, .check_relay = true},
+    {0x33DA, 1, 5, .check_relay = true},
+    {0x33DB, 1, 8, .check_relay = true},
+    {0x39F, 1, 8, .check_relay = false},
+    {0x18DAB0F1, 1, 8, .check_relay = false},
+  };
+
+  // Bosch alpha longitudinal with the stock radar still transmitting on the powertrain bus
+  static CanMsg HONDA_BOSCH_RADAR_LONG_TX_MSGS[] = {
+    {0xE4, 1, 5, .check_relay = false},
+    {0x1DF, 1, 8, .check_relay = false},
+    {0x1EF, 1, 8, .check_relay = false},
+    {0x1FA, 1, 8, .check_relay = false},
+    {0x30C, 1, 8, .check_relay = false},
+    {0x33D, 1, 5, .check_relay = false},
+    {0x33D, 1, 8, .check_relay = false},
     {0x33DA, 1, 5, .check_relay = true},
     {0x33DB, 1, 8, .check_relay = true},
     {0x39F, 1, 8, .check_relay = false},
@@ -631,7 +636,7 @@ static safety_config honda_bosch_init(uint16_t param) {
     {0x33D, 0, 8, .check_relay = true},
   };
 
-  // Bosch canfd w/ gas and brakes
+  // Bosch canfd w/ gas and brakes (stock radar silenced)
   static CanMsg HONDA_CANFD_LONG_TX_MSGS[] = {
     {0xE4, 0, 5, .check_relay = true},
     {0x1DF, 0, 8, .check_relay = true},
@@ -654,12 +659,28 @@ static safety_config honda_bosch_init(uint16_t param) {
     {0x1A45AA4E, 2, 8, .check_relay = false}
   };
 
+  // Bosch CAN FD alpha longitudinal with stock radar still on the powertrain bus
+  static CanMsg HONDA_CANFD_RADAR_LONG_TX_MSGS[] = {
+    {0xE4, 0, 5, .check_relay = false},
+    {0x1DF, 0, 8, .check_relay = false},
+    {0x1EF, 0, 8, .check_relay = false},
+    {0x30C, 0, 8, .check_relay = false},
+    {0x33D, 0, 8, .check_relay = false},
+    {0x296, 2, 4, .check_relay = false},
+    {0x18DAB0F1, 0, 8, .check_relay = false},
+    {0x310, 0, 8, .check_relay = false},
+    {0xF31AA5C, 0, 8, .check_relay = false},
+    {0x310, 2, 8, .check_relay = false},
+    {0xF31AA5C, 2, 8, .check_relay = true},
+  };
+
   const uint16_t HONDA_PARAM_ALT_BRAKE = 1;
   const uint16_t HONDA_PARAM_RADARLESS = 8;
   const uint16_t HONDA_PARAM_BOSCH_CANFD = 16;
   const uint16_t HONDA_PARAM_NO_ENGINE_DATA_MSG = 128;
   const uint16_t HONDA_INSIGHT = 256;
   const uint16_t HONDA_PARAM_PT_STEER_BYPASS = 512;
+  const uint16_t HONDA_PARAM_RADAR_LONG_RACE = 1024;
 
   // Bosch radarless and CAN-FD have the powertrain bus on bus 0
   static RxCheck honda_bosch_pt0_rx_checks[] = {
@@ -687,11 +708,16 @@ static safety_config honda_bosch_init(uint16_t param) {
   };
 
   safety_setup.honda_hw = HONDA_BOSCH;
+  safety_setup.honda_bosch_radar_long_race = false;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
   safety_setup.honda_alt_brake_msg = GET_FLAG(param, HONDA_PARAM_ALT_BRAKE);
   safety_setup.honda_insight = GET_FLAG(param, HONDA_INSIGHT);
   const bool honda_bosch_pt_steer_bypass = GET_FLAG(param, HONDA_PARAM_PT_STEER_BYPASS);
+  const bool honda_bosch_radar_long_race = GET_FLAG(param, HONDA_PARAM_RADAR_LONG_RACE);
+  if (honda_bosch_radar_long_race) {
+    safety_setup.honda_bosch_radar_long_race = true;
+  }
 #ifdef ALLOW_DEBUG
   const uint16_t HONDA_PARAM_BOSCH_LONG = 2;
   safety_setup.honda_bosch_long = GET_FLAG(param, HONDA_PARAM_BOSCH_LONG);
@@ -731,13 +757,21 @@ static safety_config honda_bosch_init(uint16_t param) {
     }
   } else if (safety_setup.honda_bosch_canfd) {
     if (safety_setup.honda_bosch_long) {
-      SET_TX_MSGS(HONDA_CANFD_LONG_TX_MSGS, ret);
+      if (honda_bosch_radar_long_race) {
+        SET_TX_MSGS(HONDA_CANFD_RADAR_LONG_TX_MSGS, ret);
+      } else {
+        SET_TX_MSGS(HONDA_CANFD_LONG_TX_MSGS, ret);
+      }
     } else {
       SET_TX_MSGS(HONDA_CANFD_TX_MSGS, ret);
     }
   } else {
     if (safety_setup.honda_bosch_long) {
-      SET_TX_MSGS(HONDA_BOSCH_LONG_TX_MSGS, ret);
+      if (honda_bosch_radar_long_race) {
+        SET_TX_MSGS(HONDA_BOSCH_RADAR_LONG_TX_MSGS, ret);
+      } else {
+        SET_TX_MSGS(HONDA_BOSCH_LONG_TX_MSGS, ret);
+      }
     } else if (honda_bosch_pt_steer_bypass) {
       SET_TX_MSGS(HONDA_BOSCH_PT_STEER_BYPASS_TX_MSGS, ret);
     } else {
@@ -783,9 +817,8 @@ static bool honda_bosch_fwd_hook(int bus_num, int addr) {
     block_msg = true;
   }
 
-  // CAN FD: the radar disable handshake happens after the relay is open, so block the radar's UDS
-  // responses from forwarding to the camera (the camera doesn't need them)
-  if (safety_setup.honda_bosch_canfd && (bus_num == 0) && (addr == 0x18DAF1B0)) {
+  // CAN FD with the radar silenced: block the radar's UDS responses from forwarding to the camera
+  if (safety_setup.honda_bosch_canfd && !safety_setup.honda_bosch_radar_long_race && (bus_num == 0) && (addr == 0x18DAF1B0)) {
     block_msg = true;
   }
 
