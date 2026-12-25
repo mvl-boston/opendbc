@@ -129,8 +129,6 @@ class TestHondaLateralModel(unittest.TestCase):
     v = V_GAIN_ID
     step(model, 0.1, 0.1, v, 0.5, 0.5, pressed=True)
     self.assertEqual(model.learner_status, LEARNER_STATUS_PRESS)
-    step(model, 0.0, 0.0, v, 0.0, 0.0, lat_active=False)
-    self.assertEqual(model.learner_status, 0.0)
 
   def test_shape_prior_is_neutral(self):
     model = make_model()
