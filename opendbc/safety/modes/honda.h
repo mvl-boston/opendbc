@@ -240,10 +240,11 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     int gas = to_signed(GET_BYTES_BE(msg, 0, 2), 16);
 
     const bool accel_violation = longitudinal_accel_checks(accel, HONDA_BOSCH_LONG_LIMITS);
+    bool gas_violation = false;
     if (safety_setup.honda_insight) {
-      const bool gas_violation = longitudinal_gas_checks(gas, HONDA_INSIGHT_LONG_LIMITS);
+      gas_violation = longitudinal_gas_checks(gas, HONDA_INSIGHT_LONG_LIMITS);
     } else {
-      const bool gas_violation = longitudinal_gas_checks(gas, HONDA_BOSCH_LONG_LIMITS);
+      gas_violation = longitudinal_gas_checks(gas, HONDA_BOSCH_LONG_LIMITS);
     }
 
     // AEB: block all actuation
