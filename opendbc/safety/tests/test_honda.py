@@ -1269,7 +1269,7 @@ class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDS
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.ALT_BRAKE
 
 
-class TestHondaBoschRadarLongRaceRadarlessGuard(HondaButtonEnableBase, TestHondaBoschRadarlessLongSafety):
+class TestHondaBoschRadarLongRaceRadarlessGuard(TestHondaBoschRadarlessLongSafety):
   """Invalid param combo: exercises honda_bosch_fwd_hook when RADARLESS is set."""
 
   SAFETY_PARAM = (HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG
