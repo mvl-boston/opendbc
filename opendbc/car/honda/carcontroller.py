@@ -51,6 +51,34 @@ def compute_gb_honda_nidec(accel, speed, creep_factor):
   return np.clip(-gb, 0.0, 1.0), creep_impact
 
 
+def _nidec_actuators_output_debug(ctrl, new_actuators, v_ego: float) -> None:
+  """Overwrite actuatorsOutput fields for qlog (torque left for steer-controller learning).
+
+  accel            commanded accel after nidec_pid (m/s²)
+  gas              brake gain factor at vEgo (NidecBrakeGain.at)
+  brake            normalized wire brake on PCM (0–1)
+  speed            coast decel (m/s²) + aux*100 + sng*0.01 + gas_alpha*1e3 + wind*10 + avg_factor*0.1
+  torqueOutputCan  nidec_pid extra accel term (m/s²)
+  steeringAngleDeg nidec_pid integral
+  curvature        normalized brake command (brake_last) before coast/gain
+
+  speed aux decoding (packed linearly): floor_bound≈(speed%100)/100 when coast/sng/alpha small;
+  gas_alpha hat-blend and windfactor are in the upper terms for stop-debug plots.
+  """
+  gas_w = band_weights(NIDEC_GAS_BANDS, v_ego)
+  gas_alpha = sum(w * ctrl.gas_alphas[band] for band, w in gas_w.items())
+  coast_mps2 = float(ctrl.brake_coast.at(v_ego))
+  speed_packed = (coast_mps2 + 100.0 * float(ctrl.dbg_floor_bound) + 0.01 * float(ctrl.dbg_sng_cruise_states)
+                  + 1e3 * float(gas_alpha) + 10.0 * float(ctrl.windfactor) + 0.1 * float(ctrl.average_factor))
+  new_actuators.accel = float(ctrl.accel)
+  new_actuators.gas = float(ctrl.brake_pid_factor)
+  new_actuators.brake = float(ctrl.brake)
+  new_actuators.speed = float(speed_packed)
+  new_actuators.torqueOutputCan = float(ctrl.nidec_pid_factor)
+  new_actuators.steeringAngleDeg = float(ctrl.nidec_pid.i)
+  new_actuators.curvature = float(ctrl.brake_last)
+
+
 def compute_gas_brake(accel, speed, CP):
   if CP.flags & HondaFlags.BOSCH:
     return compute_gb_honda_bosch(accel, speed)
@@ -267,6 +295,8 @@ class CarController(CarControllerBase):
     self.apply_brake_last = 0
     self.nidec_gas_boost = False
     self.nidec_sng_ramp_frames = 0
+    self.dbg_floor_bound = 0.0
+    self.dbg_sng_cruise_states = 0.0
     # The boost is triggered from the planner's own accels[0]: actuators.accel is pinned at
     # stopAccel while longcontrol sits in its stopping state, so it trails the plan by up to ~1s.
     self.plan_sm = messaging.SubMaster(['longitudinalPlan']) if messaging is not None else None
@@ -1234,6 +1264,7 @@ class CarController(CarControllerBase):
           coast_brake = float(np.clip(self.brake_last - self.brake_coast.at(CS.out.vEgo) / NIDEC_BRAKE_ACCEL_SCALE, 0.0, 1.0))
           brake_floor = nidec_brake_floor(self.brake_last, self.nidec_wind_brake(CS.out.vEgo))
           apply_brake, floor_bound = nidec_brake_guard(coast_brake, nidec_brake_scale(self.brake_pid_factor, coast_brake), brake_floor)
+          self.dbg_floor_bound = float(floor_bound)
           brake_accel_delayed, apply_brake_delayed, v_ego_delayed, brake_requested_delayed, floor_bound_delayed = \
             self.brake_cmd_delay.push((float(self.accel), float(apply_brake), float(CS.out.vEgo), self.brake_last > 0, floor_bound))
           self.gas_off_time = self.gas_off_time + 2 * DT_CTRL if self.new_accel == 0 else 0.0
@@ -1278,6 +1309,8 @@ class CarController(CarControllerBase):
               CS.out.standstill, self.launch_active, self.nidec_sng_ramp_frames)
             if sng_cruise_states == 0 and CC.longActive:
               sng_set_me_x00_2 = 1
+
+          self.dbg_sng_cruise_states = float(sng_cruise_states)
 
           can_sends.append(hondacan.create_brake_command(self.packer, self.CAN, apply_brake, pump_on,
                                                          pcm_override, pcm_cancel_cmd, alert_fcw,
@@ -1498,11 +1531,7 @@ class CarController(CarControllerBase):
       new_actuators.brake = steer_brake
       new_actuators.torqueOutputCan = apply_torque
     else:
-      new_actuators.speed = steer_speed
-      new_actuators.accel = float(self.accel)
-      new_actuators.gas = steer_gas
-      new_actuators.brake = steer_brake
-      new_actuators.torqueOutputCan = float(self.speed_factors["low"])
+      _nidec_actuators_output_debug(self, new_actuators, CS.out.vEgo)
 
     if self.frame % 6000 == 0:
       if self.CP.flags & HondaFlags.BOSCH:
