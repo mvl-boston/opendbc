@@ -142,6 +142,8 @@ class CarInterface(CarInterfaceBase):
         CarControllerParams.BOSCH_GAS_LOOKUP_V = [0, 2200]
 
     elif candidate == CAR.HONDA_INSIGHT:
+      CarInterface._torque_lateral(ret, candidate)
+      CarControllerParams.BOSCH_GAS_LOOKUP_V = [-128, 1600]
 
     elif candidate == CAR.HONDA_ODYSSEY_5G_MMR:
       CarInterface._torque_lateral(ret, candidate)
