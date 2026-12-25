@@ -990,6 +990,8 @@ class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.INSIGHT_GAS
   MIN_GAS = -128
   MAX_GAS = 1600
+  # Legacy long mode (radar silenced): stock PT-bus frames still trip relay malfunction
+  RELAY_MALFUNCTION_ADDRS = {1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}
 
 
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
@@ -1290,6 +1292,13 @@ class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANF
     self.assertFalse(self._tx(ext_diag))
     comm_control_disable = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\x28\x83\x03\x00\x00\x00\x00")
     self.assertFalse(self._tx(comm_control_disable))
+
+  def test_radar_diag_response_fwd(self):
+    # radar left on: UDS responses forward to the camera bus like stock CAN FD
+    self.safety.set_controls_allowed(False)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x18DAF1B0))
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x18DAF1B0))
 
 
 class TestHondaNidecHybridSafety(TestHondaNidecPcmSafety):
