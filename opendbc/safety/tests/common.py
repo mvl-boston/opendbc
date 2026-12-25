@@ -1129,7 +1129,7 @@ class SafetyTest(SafetyTestBase):
               continue
             if attr.startswith('TestHondaBoschRadarlessLong') and current_test.startswith('TestHondaBoschRadarlessLong'):
               continue
-            if 'TestHondaBoschRadarLongRaceRadarlessGuard' in (attr, current_test):
+            if attr == 'TestHondaBoschRadarLongRaceRadarlessGuard':
               continue
             if {attr, current_test} <= {'TestHondaBoschLongSafety', 'TestHondaBoschInsightLongSafety'}:
               continue

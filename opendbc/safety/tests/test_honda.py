@@ -1278,6 +1278,10 @@ class TestHondaBoschRadarLongRaceRadarlessGuard(TestHondaBoschRadarlessLongSafet
   def test_fwd_hook_radar_long_with_radarless_flag(self):
     self.safety.safety_fwd_hook(2, 0xE4)
 
+  def test_tx_hook_on_wrong_safety_mode(self):
+    # Invalid param combo only used for fwd-hook branch coverage; shares TX with radarless long.
+    pass
+
 
 class TestHondaBoschCANFDSilencedRadarLongSafety(HondaButtonEnableBase, TestHondaBoschCANFDSafetyBase):
   """CAN FD alpha longitudinal with the stock radar silenced (legacy)."""
@@ -1290,7 +1294,8 @@ class TestHondaBoschCANFDSilencedRadarLongSafety(HondaButtonEnableBase, TestHond
              [0xF31AA52, 2], [0xF31AA5C, 2], [0x1A45AA4E, 2]]
   # check_relay on bus-2 TX addrs blocks forwarding from bus 0 (see safety.h fwd_hook_copy)
   FWD_BLACKLISTED_ADDRS = {0: [0x6CD5558, 0xF31AA5C], 2: [0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C]}
-  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C)}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C),
+                               2: (0x6CD5558, 0xF31AA5C)}
 
   def test_spam_cancel_safety_check(self):
     pass
