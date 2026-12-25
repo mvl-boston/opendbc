@@ -1395,24 +1395,16 @@ class CarController(CarControllerBase):
     # reporting it as limiting kept controlsd's steer_limited_by_safety set, which stops the steerSaturated
     # ("turn exceeds steering limit") alert from ever counting on a car with a learned response shape.
     new_actuators.torque = self.lat_model.reported_torque(actuators.torque, steer_torque, self.last_torque, self.steer_limit)
-    # actuatorsOutput gas/brake/speed: lateral model gain at this speed (m/s^2 per unit torque), feedforward
-    # correction actually added this tick, and the start of the wire band the EPS no longer answers to
-    # (normalized, 0.4-1.0) plus 2.0 while identification ran this tick (was long-channel telemetry)
-    steer_gas = float(self.lat_model.gain_now)
-    steer_brake = float(self.lat_model.applied_correction)
-    steer_speed = float(self.lat_model.ceiling) + (2.0 if self.lat_model.learning else 0.0)
-    if self.CP.flags & HondaFlags.BOSCH:
-      new_actuators.speed = steer_speed
-      new_actuators.accel = self.accel
-      new_actuators.gas = steer_gas
-      new_actuators.brake = steer_brake
-      new_actuators.torqueOutputCan = apply_torque
-    else:
-      new_actuators.speed = steer_speed
-      new_actuators.accel = float(self.accel)
-      new_actuators.gas = steer_gas
-      new_actuators.brake = steer_brake
-      new_actuators.torqueOutputCan = float(self.speed_factors["low"])
+    # carOutput.actuatorsOutput lateral telemetry (see lateral_model.py, "Reporting"). Longitudinal CAN
+    # semantics on gas/brake/speed/accel/torqueOutputCan are not reported on this path.
+    lat = self.lat_model
+    new_actuators.gas = float(lat.gain(CS.out.vEgo))
+    new_actuators.brake = float(lat.applied_correction)
+    new_actuators.speed = float(lat.ceiling)
+    new_actuators.accel = float(lat.gain_now)
+    new_actuators.steeringAngleDeg = float(lat.shape_now)
+    new_actuators.curvature = float(lat.learner_status)
+    new_actuators.torqueOutputCan = float(apply_torque)
 
     if self.frame % 6000 == 0:
       if self.CP.flags & HondaFlags.BOSCH:
