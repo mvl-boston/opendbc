@@ -1060,7 +1060,8 @@ class SafetyTest(SafetyTestBase):
                    *range(0x18DB00F1, 0x18DC00F1, 0x100),   # 29-bit UDS functional addressing
                    *range(0x3300, 0x3400),                  # Honda
                    *range(0x6CD5554, 0x6CD555A),            # Honda Bosch CAN FD lane/HUD extended IDs
-                   0xF31AA54]                               # Honda Bosch radarless LKAS_HUD_2
+                   0xF31AA52, 0xF31AA54, 0xF31AA5C,        # Honda Bosch CAN FD HUD / LKAS extended IDs
+                   0x1A45AA4E]                              # Honda Bosch CAN FD misc extended ID
   FWD_BLACKLISTED_ADDRS: dict[int, list[int]] = {}  # {bus: [addr]}
   FWD_BUS_LOOKUP: dict[int, int] = {0: 2, 2: 0}
 
