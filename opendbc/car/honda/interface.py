@@ -419,6 +419,7 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def init(CP, CP_SP, can_recv, can_send, communication_control=None):
     # Alpha longitudinal on Bosch radar cars leaves the stock radar enabled (see radar_counter_race.py).
+    pass
 
   @staticmethod
   def deinit(CP, can_recv, can_send):
