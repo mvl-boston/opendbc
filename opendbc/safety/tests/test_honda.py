@@ -989,6 +989,8 @@ class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.INSIGHT_GAS
   MIN_GAS = -128
   MAX_GAS = 1600
+  # Legacy long (radar silenced): camera copies of raced msgs still forward
+  FWD_BLACKLISTED_ADDRS = {}
   # Legacy long mode (radar silenced): stock PT-bus frames still trip relay malfunction
   RELAY_MALFUNCTION_ADDRS = {1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}
 
