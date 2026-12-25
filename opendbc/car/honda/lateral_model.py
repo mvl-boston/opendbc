@@ -188,12 +188,13 @@ above ~15 mph.
 
 Reporting, and staying compatible with an unmodified openpilot
 --------------------------------------------------------------
-``gain_now`` (effective m/s^2 per unit torque at the current speed and desired lateral accel, i.e.
-``gain(v) * shape``), ``applied_correction`` (torque actually added this tick), ``ceiling`` (start of
-the wire band the EPS no longer answers to at the current speed, as this drive has judged it, 1.0 if
-there is none) and ``learning`` (identification ran this tick) are exposed for the actuatorsOutput
-telemetry slots: gas is the gain, brake the correction, speed the ceiling (0.4-1.0) plus 2.0 while
-learning.
+``carOutput.actuatorsOutput`` carries Honda lateral debug (longitudinal CAN semantics on these slots
+are not reported). ``gain(v)`` is the speed table at ``vEgo``; ``gain_now`` is ``gain(v) * shape``;
+``shape_now`` is the shape multiplier; ``applied_correction`` is torque added this tick; ``ceiling`` is
+the wire dead-band start (1.0 if none). ``learner_status`` (on the curvature slot) is a float code:
++1 gain table, +2 shape, +4 wire shape, +8 press holdoff, +16 gain window gated (see
+``LEARNER_STATUS_*``). ``torqueOutputCan`` is the signed CAN steer count. Only ``torque`` is consumed
+by controlsd / torqued (``reported_torque``).
 
 controlsd freezes the torque controller's integrator whenever ``|actuators.torque - actuatorsOutput.torque|``
 exceeds 0.01 (its ``steer_limited_by_safety``), and torqued fits ``latAccelFactor`` to
@@ -206,7 +207,7 @@ the EPS did not answer to). The integrator then freezes only on real limiting, i
 and torqued sees the plant *as corrected by this model*, whose feedforward is ``latAccelFactor`` by
 construction, so its live estimate settles on the same number the correction is computed against. The
 effective wire torque is recoverable from the log as ``actuatorsOutput.torque + actuatorsOutput.brake``;
-the raw wire is on the CAN (``torqueOutputCan`` on the Bosch cars).
+the raw wire is on ``actuatorsOutput.torqueOutputCan``.
 
 One case is reported as the request and not as limiting (``reported_torque``): the controller's request is
 itself at the unit clip and the wire is at the bound in force in its direction. The EPS's shortfall there
@@ -638,6 +639,12 @@ CEILING_MAX = 1.0
 # reporting (see the module docstring, "Reporting"): a request within this of the unit clip is the controller's own
 # saturation (latcontrol's check is steer_max - |output| < 1e-3), and a wire within this of the bound in force is at it
 REPORT_SATURATION_TOL = 1e-3
+# actuatorsOutput.curvature (learner_status telemetry, not path curvature)
+LEARNER_STATUS_GAIN = 1.0
+LEARNER_STATUS_SHAPE = 2.0
+LEARNER_STATUS_WIRE = 4.0
+LEARNER_STATUS_PRESS = 8.0
+LEARNER_STATUS_GAIN_GATED = 16.0
 # the speed table may not learn from a window in which the response shape bent the lag-modelled wire by more than
 # this (normalized torque): a shape that is too low would otherwise teach it the car's response per unit of a wire
 # it never got, and the table is the feedforward and the jerk bound (route 00000129: 0.77 m/s^2 per unit at 10 mph
@@ -951,6 +958,7 @@ class HondaLateralModel:
     self.accel_limited = False      # limit() clipped the wire on the lateral accel bound this tick
     self.rate_limited = False       # limit() clipped the wire on the torque-rate backstop this tick
     self.ceiling_limited = False    # limit() clipped the wire at the dead band (plus probe) this tick
+    self.gain_window_gated = False  # in the gain-learn region but the window qualifier failed this tick
 
   def gain(self, v_ego):
     self._pin_torqued_gain_anchor()
@@ -1012,6 +1020,22 @@ class HondaLateralModel:
 
   def effective_gain(self, v_ego, lat_accel):
     return self.gain(v_ego) * self.shape(lat_accel)
+
+  @property
+  def learner_status(self) -> float:
+    """Bitmask sum for actuatorsOutput.curvature (see LEARNER_STATUS_*)."""
+    status = 0.0
+    if self.learning_gain:
+      status += LEARNER_STATUS_GAIN
+    if self.learning_shape:
+      status += LEARNER_STATUS_SHAPE
+    if self.learning_wire:
+      status += LEARNER_STATUS_WIRE
+    if self.press_holdoff > 0.0:
+      status += LEARNER_STATUS_PRESS
+    if self.gain_window_gated:
+      status += LEARNER_STATUS_GAIN_GATED
+    return status
 
   @property
   def ceiling(self):
@@ -1253,7 +1277,11 @@ class HondaLateralModel:
     # one solve of whatever fit is in progress, on every tick: a fit works on a snapshot of its system, so a press or
     # a gap in control does not invalidate it, and finishing it keeps the queue short
     self._step_fits()
-    if not (active and self.press_holdoff <= 0.0 and v_ego > MIN_LEARN_SPEED):
+    in_gain_region = active and self.press_holdoff <= 0.0 and v_ego > MIN_LEARN_SPEED
+    qualify_gain_window = (abs(self.clip_lag) <= GAIN_MAX_CLIP and abs(xf) <= GAIN_MAX_WIRE
+                           and abs(yf) <= GAIN_MAX_LAT_ACCEL)
+    self.gain_window_gated = in_gain_region and not qualify_gain_window
+    if not in_gain_region:
       # a window never spans a press or a gap in control
       self.gain_hist.clear()
       self.deliv_hist.clear()
@@ -1261,6 +1289,7 @@ class HondaLateralModel:
       self.gain_clean_ticks = 0
       self.timing_active_ticks = 0
       self.timing_last_fit = 0
+      self.gain_window_gated = False
       return
 
     if v_ego >= TIMING_MIN_SPEED:
