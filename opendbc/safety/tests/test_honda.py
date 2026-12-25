@@ -1288,7 +1288,8 @@ class TestHondaBoschCANFDSilencedRadarLongSafety(HondaButtonEnableBase, TestHond
              [0x18DAB0F1, 0], [0x310, 0], [0x6CD5558, 0], [0x6CD5559, 0], [0xF31AA52, 0],
              [0xF31AA5C, 0], [0x1A45AA4E, 0], [0x310, 2], [0x6CD5558, 2], [0x6CD5559, 2],
              [0xF31AA52, 2], [0xF31AA5C, 2], [0x1A45AA4E, 2]]
-  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C]}
+  # check_relay on bus-2 TX addrs blocks forwarding from bus 0 (see safety.h fwd_hook_copy)
+  FWD_BLACKLISTED_ADDRS = {0: [0x6CD5558, 0xF31AA5C], 2: [0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C]}
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C)}
 
   def test_spam_cancel_safety_check(self):
@@ -1317,9 +1318,10 @@ class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANF
   STEER_BUS = 0
   BUTTONS_BUS = 0
 
-  TX_MSGS = [[0xE4, 0], [0x1DF, 0], [0x1EF, 0], [0x30C, 0], [0x33D, 0], [0x39F, 0], [0x296, 2], [0x18DAB0F1, 0], [0x310, 0], [0x310, 2]]
-  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D]}
-  RELAY_MALFUNCTION_ADDRS = {}
+  TX_MSGS = [[0xE4, 0], [0x1DF, 0], [0x1EF, 0], [0x30C, 0], [0x33D, 0], [0x296, 2], [0x18DAB0F1, 0],
+             [0x310, 0], [0xF31AA5C, 0], [0x310, 2], [0xF31AA5C, 2]]
+  FWD_BLACKLISTED_ADDRS = {0: [0xF31AA5C], 2: [0xE4, 0x1DF, 0x33D]}
+  RELAY_MALFUNCTION_ADDRS = {2: (0xF31AA5C,)}
 
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE
 
