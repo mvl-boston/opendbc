@@ -592,7 +592,7 @@ static safety_config honda_bosch_init(uint16_t param) {
 
   // Bosch alpha longitudinal with the stock radar still transmitting on the powertrain bus
   static CanMsg HONDA_BOSCH_RADAR_LONG_TX_MSGS[] = {
-    {0xE4, 0, 5, .check_relay = true},
+    {0xE4, 0, 5, .check_relay = false},
     {0xE4, 1, 5, .check_relay = false},
     {0x1DF, 1, 8, .check_relay = false},
     {0x1EF, 1, 8, .check_relay = false},
@@ -823,8 +823,8 @@ static bool honda_bosch_fwd_hook(int bus_num, int addr) {
     block_msg = true;
   }
 
-  // CAN FD radar-long race: openpilot replaces these on the powertrain bus; block the camera copies
-  if (safety_setup.honda_bosch_canfd && safety_setup.honda_bosch_radar_long_race && (bus_num == 2) &&
+  // radar-long race: openpilot replaces these on the powertrain bus; block the camera copies
+  if (safety_setup.honda_bosch_radar_long_race && !safety_setup.honda_bosch_radarless && (bus_num == 2) &&
       ((addr == 0xE4U) || (addr == 0x1DFU) || (addr == 0x33DU))) {
     block_msg = true;
   }
