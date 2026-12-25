@@ -303,6 +303,14 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.lkas_hud_key = None
     # RLX: echo stock CRUISE_OVERRIDE in BRAKE_COMMAND so auto high beams work while openpilot is engaged
     self.passthrough_stock_cruise_override = CP.carFingerprint == CAR.ACURA_RLX
+    # RLX AHB RCA: rotate 10s stock passthrough per camera-replaced message (steer excluded). Set
+    # Params RlxAhbRcaRotate=0 to disable rotation and keep CO-only passthrough only.
+    if CP.carFingerprint == CAR.ACURA_RLX:
+      rca_param = Params().get("RlxAhbRcaRotate")
+      self.rlx_ahb_rca_rotate = rca_param is None or rca_param != b"0"
+    else:
+      self.rlx_ahb_rca_rotate = False
+    self.rlx_ahb_rca_period_frames = 1000  # 10s at 100 Hz
     self.lkas_state_change_frames = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
@@ -496,6 +504,12 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       "55": 1.0 if (Params().get("HondaLatAccelFactor55Params") is None) else Params().get("HondaLatAccelFactor55Params"),
       "60": 1.0 if (Params().get("HondaLatAccelFactor60Params") is None) else Params().get("HondaLatAccelFactor60Params")
     }
+
+  def rlx_ahb_rca_phase(self, enabled):
+    # 0: CRUISE_OVERRIDE passthrough only; 1: full stock BRAKE_COMMAND; 2: stock ACC_HUD; 3: stock LKAS_HUD
+    if not self.rlx_ahb_rca_rotate or not enabled:
+      return None
+    return (self.frame // self.rlx_ahb_rca_period_frames) % 4
 
   def update(self, CC, CC_SP, CS, now_nanos):
     MadsCarController.update_mads(self, self.CP, CC, CC_SP)
@@ -1231,10 +1245,16 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             pcm_speed = 0.0
             self.new_accel = 0
 
-          can_sends.append(hondacan.create_brake_command(self.packer, self.CAN, apply_brake, pump_on,
-                                                         pcm_override, pcm_cancel_cmd, alert_fcw,
-                                                         CS.stock_brake, self.CP_SP,
-                                                         passthrough_stock_cruise_override=self.passthrough_stock_cruise_override))
+          rca_phase = self.rlx_ahb_rca_phase(CC.enabled)
+          if rca_phase == 1 and apply_brake == 0:
+            can_sends.append(hondacan.create_brake_command_stock_passthrough(
+              self.packer, self.CAN, CS.stock_brake, apply_brake, pump_on, pcm_cancel_cmd, alert_fcw, self.CP_SP))
+          else:
+            co_passthrough = self.passthrough_stock_cruise_override and (rca_phase is None or rca_phase == 0)
+            can_sends.append(hondacan.create_brake_command(self.packer, self.CAN, apply_brake, pump_on,
+                                                           pcm_override, pcm_cancel_cmd, alert_fcw,
+                                                           CS.stock_brake, self.CP_SP,
+                                                           passthrough_stock_cruise_override=co_passthrough))
           if self.CP_SP.enableGasInterceptor:
             gas_error = actuators.accel - CS.out.aEgo
             if (not CS.out.gasPressed) and (actuators.longControlState == LongCtrlState.pid) and (self.gasint_nolearn_ticks == 0):
@@ -1293,14 +1313,18 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
     # Send dashboard UI commands.
     if self.frame % 10 == 0:
+      rca_phase = self.rlx_ahb_rca_phase(CC.enabled)
       if self.CP.openpilotLongitudinalControl:
         if not (self.CP.flags & HondaFlags.BOSCH_CANFD):
           # On Nidec, this also controls longitudinal positive acceleration
-          acc_hud_pcm_accel = self.new_accel if self.CP.openpilotLongitudinalControl and not (self.CP.flags & HondaFlags.BOSCH) and \
-                              not self.CP_SP.enableGasInterceptor and not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL) else pcm_accel
-          can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
-                                                   hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
-                                                   self.CP.openpilotLongitudinalControl))
+          if rca_phase == 2 and CS.acc_hud:
+            can_sends.append(hondacan.create_acc_hud_stock_passthrough(self.packer, self.CAN.pt, CS.acc_hud))
+          else:
+            acc_hud_pcm_accel = self.new_accel if self.CP.openpilotLongitudinalControl and not (self.CP.flags & HondaFlags.BOSCH) and \
+                                not self.CP_SP.enableGasInterceptor and not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL) else pcm_accel
+            can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
+                                                     hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
+                                                     self.CP.openpilotLongitudinalControl))
 
       steering_available = CS.out.cruiseState.available and CS.out.vEgo > max(self.params.STEER_GLOBAL_MIN_SPEED, self.CP.minSteerSpeed)
       reduced_steering = CS.out.steeringPressed
@@ -1319,9 +1343,12 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
         lkas_state_change = self.lkas_state_change_frames > 0
         self.lkas_state_change_frames = max(0, self.lkas_state_change_frames - 1)
 
-      can_sends.extend(hondacan.create_lkas_hud(self.packer, self.CAN.lkas, self.CP, hud_control, CC.latActive,
-                                                steering_available, reduced_steering, alert_steer_required, CS.lkas_hud, self.dashed_lanes,
-                                                steer_maxed, CS, lkas_state_change=lkas_state_change))
+      if rca_phase == 3 and CS.lkas_hud:
+        can_sends.append(hondacan.create_lkas_hud_stock_passthrough(self.packer, self.CAN.lkas, CS.lkas_hud))
+      else:
+        can_sends.extend(hondacan.create_lkas_hud(self.packer, self.CAN.lkas, self.CP, hud_control, CC.latActive,
+                                                  steering_available, reduced_steering, alert_steer_required, CS.lkas_hud, self.dashed_lanes,
+                                                  steer_maxed, CS, lkas_state_change=lkas_state_change))
 
       if self.CP.openpilotLongitudinalControl:
         # TODO: combining with create_acc_hud block above will change message order and will need replay logs regenerated
