@@ -12,6 +12,10 @@ NIDEC_SET_SPEED_MARGIN = 2.0
 NIDEC_HOLD_BRAKE_LO = 80
 # Above this speed the stock camera keeps CRUISE_STATES clear during brake/gas handoffs.
 NIDEC_SNG_CRUISE_V_EGO = 2.0
+# Assert b3/b4/b5 only below this unless a hold-release ramp is already in progress.
+NIDEC_SNG_ASSERT_V_EGO = 1.5
+# Frames of mask 56 after hybrid brake drops below the hold threshold (stock ~3 at 100 Hz).
+NIDEC_SNG_RAMP_FRAMES = 3
 # Stock launch-shaped PCM_SPEED (~9.99 kph) as m/s for standstill resume caps.
 NIDEC_LAUNCH_PCM_SPEED_MS = 2.775
 
@@ -106,28 +110,39 @@ def nidec_plan_boost_trigger(plan_accel: float, plan_accel_rising: bool, apply_b
 
 
 def nidec_sng_cruise_states(apply_brake: float, apply_brake_last: float, v_ego: float, long_active: bool,
-                            launch_active: bool, ramp_frames: int) -> tuple[int, int, int]:
-  """Stock-shaped CRUISE_STATES / SET_ME_X00 for stop-and-go (bus 2 reference).
+                            standstill: bool, launch_active: bool, ramp_frames: int) -> tuple[int, int, int]:
+  """Narrow stop-and-go CRUISE_STATES for hybrid Nidec (bus 2 reference).
 
-  Returns (cruise_states, set_me_x00, ramp_frames_out). Only active below NIDEC_SNG_CRUISE_V_EGO."""
+  Only standstill hold, hold-release ramp (mask 56), and post-hold launch (mask 48).
+  Never sets bits above NIDEC_SNG_CRUISE_V_EGO or outside standstill/launch/ramp.
+  SET_ME_X00 left at 0 (stock sometimes uses 4; omitted for test-drive scope).
+
+  Returns (cruise_states, set_me_x00, ramp_frames_out)."""
+  ramp_out = max(ramp_frames - 1, 0) if ramp_frames > 0 else 0
+
   if not long_active or v_ego > NIDEC_SNG_CRUISE_V_EGO:
     return 0, 0, 0
 
-  hold = apply_brake >= NIDEC_HOLD_BRAKE_LO
-  if apply_brake == 0 and apply_brake_last >= NIDEC_HOLD_BRAKE_LO and ramp_frames == 0:
-    ramp_frames = 2
+  if apply_brake_last >= NIDEC_HOLD_BRAKE_LO and apply_brake < NIDEC_HOLD_BRAKE_LO and ramp_frames == 0:
+    ramp_frames = NIDEC_SNG_RAMP_FRAMES
+    ramp_out = ramp_frames - 1
 
-  bit3 = hold or ramp_frames > 0
-  at_launch = apply_brake == 0 and (launch_active or apply_brake_last >= NIDEC_HOLD_BRAKE_LO or ramp_frames > 0)
-  bit5 = at_launch
-  bit4 = bit5 or ramp_frames > 0
-  if bit5 and ramp_frames == 0:
+  hold = apply_brake >= NIDEC_HOLD_BRAKE_LO
+  in_ramp = ramp_frames > 0
+  in_launch = launch_active and v_ego <= NIDEC_SNG_ASSERT_V_EGO
+  scoped = in_ramp or in_launch or (standstill and hold)
+  if not scoped:
+    return 0, 0, ramp_out
+
+  bit3 = hold or in_ramp
+  at_launch = in_ramp or (apply_brake == 0 and (in_launch or apply_brake_last >= NIDEC_HOLD_BRAKE_LO))
+  bit5 = at_launch and (in_ramp or in_launch or apply_brake_last >= NIDEC_HOLD_BRAKE_LO)
+  bit4 = bit5 or in_ramp
+  if bit5 and not in_ramp:
     bit3 = False
 
   cruise_states = (bit3 << 3) | (bit4 << 4) | (bit5 << 5)
-  set_me_x00 = 4 if (apply_brake == 0 and apply_brake_last >= NIDEC_HOLD_BRAKE_LO) else 0
-  ramp_out = max(ramp_frames - 1, 0) if ramp_frames > 0 else 0
-  return cruise_states, set_me_x00, ramp_out
+  return cruise_states, 0, ramp_out
 
 
 def nidec_launch_gas(accel: float, gas_launch: float, gas_max: float) -> float:

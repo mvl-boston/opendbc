@@ -26,25 +26,35 @@ class TestNidecPlanBoostTrigger(unittest.TestCase):
 
 
 class TestNidecSngCruiseStates(unittest.TestCase):
-  def test_hold_sets_b3(self):
-    st, x0, ramp = nidec_sng_cruise_states(NIDEC_HOLD_BRAKE_LO, 0, 0.0, True, False, 0)
+  def test_hold_sets_b3_only_at_standstill(self):
+    st, x0, ramp = nidec_sng_cruise_states(NIDEC_HOLD_BRAKE_LO, 0, 0.0, True, True, False, 0)
     self.assertEqual(st, 8)
     self.assertEqual(x0, 0)
     self.assertEqual(ramp, 0)
+    st2, _, _ = nidec_sng_cruise_states(NIDEC_HOLD_BRAKE_LO, 0, 0.0, True, False, False, 0)
+    self.assertEqual(st2, 0)
+
+  def test_ramp_starts_when_brake_bleeds_below_hold(self):
+    st, x0, ramp = nidec_sng_cruise_states(70, NIDEC_HOLD_BRAKE_LO, 0.4, True, False, False, 0)
+    self.assertEqual(st, 56)
+    self.assertEqual(x0, 0)
+    self.assertEqual(ramp, 2)
 
   def test_launch_after_hold_ramps_then_48(self):
-    st, x0, ramp = nidec_sng_cruise_states(0, NIDEC_HOLD_BRAKE_LO, 0.5, True, True, 0)
+    st, _, ramp = nidec_sng_cruise_states(70, NIDEC_HOLD_BRAKE_LO, 0.5, True, True, True, 0)
     self.assertEqual(st, 56)
-    self.assertEqual(x0, 4)
-    self.assertEqual(ramp, 1)
-    st2, _, ramp2 = nidec_sng_cruise_states(0, 0, 0.6, True, True, ramp)
+    self.assertEqual(ramp, 2)
+    st2, _, ramp2 = nidec_sng_cruise_states(20, 70, 0.5, True, False, True, ramp)
     self.assertEqual(st2, 56)
-    st3, _, ramp3 = nidec_sng_cruise_states(0, 0, 0.7, True, True, ramp2)
-    self.assertEqual(st3, 48)
-    self.assertEqual(ramp3, 0)
+    self.assertEqual(ramp2, 1)
+    st3, _, ramp3 = nidec_sng_cruise_states(0, 20, 0.6, True, False, True, ramp2)
+    self.assertEqual(st3, 56)
+    st4, _, ramp4 = nidec_sng_cruise_states(0, 0, 0.7, True, False, True, ramp3)
+    self.assertEqual(st4, 48)
+    self.assertEqual(ramp4, 0)
 
   def test_moving_cruise_clears(self):
-    st, _, _ = nidec_sng_cruise_states(0, 0, 3.0, True, False, 0)
+    st, _, _ = nidec_sng_cruise_states(0, 0, 3.0, True, False, False, 0)
     self.assertEqual(st, 0)
 
 
