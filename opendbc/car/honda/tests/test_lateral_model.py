@@ -9,7 +9,8 @@ from opendbc.car.honda.lateral_model import (CEILING_KEY, CEILING_MAX, DEFAULT_L
                                              FF_SATURATION_FADE, FIT_INTERVAL, FRICTION_FIRST_INTERVAL, GAIN_BINS_MPH, GAIN_BINS_MS,
                                              GAIN_DIFF_WINDOW, GAIN_TORQUED_ANCHOR_MPH,
                                              GAIN_KEY_FMT, GAIN_MAX, GAIN_MAX_WIRE, GAIN_MIN, GAIN_OVER_RATIO, MAX_LAT_ACCEL,
-                                             MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, PLANT_TAU_DEFAULT, PLANT_TAU_KEY, PRESS_HOLDOFF,
+                                             MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, LEARNER_STATUS_PRESS, PLANT_TAU_DEFAULT, PLANT_TAU_KEY,
+                                             PRESS_HOLDOFF,
                                              RATE_MIN_R2, RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL, SPEED_CLASSES,
                                              SHAPE_BINS_LAT_ACCEL, SHAPE_KEY_FMT, SHAPE_MAX, SHAPE_MIN, WIRE_BANDS,
                                              WIRE_BOUND_HOLD_FITS, WIRE_CUTS, WIRE_DEAD_GAIN, WIRE_DELAY_DEFAULT,
@@ -122,6 +123,14 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
     self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
     self.assertTrue(CEILING_KEY in model.learned_values())
+
+  def test_learner_status_press_holdoff(self):
+    model = make_model()
+    v = V_GAIN_ID
+    step(model, 0.1, 0.1, v, 0.5, 0.5, pressed=True)
+    self.assertEqual(model.learner_status, LEARNER_STATUS_PRESS)
+    step(model, 0.0, 0.0, v, 0.0, 0.0, lat_active=False)
+    self.assertEqual(model.learner_status, 0.0)
 
   def test_shape_prior_is_neutral(self):
     model = make_model()
