@@ -1,0 +1,22 @@
+"""
+Alpha longitudinal on Bosch radar cars: race the stock radar's counter on the powertrain bus
+so openpilot's ACC / HUD frames land ~5 ms ahead (see radar_steer_bypass.py).
+"""
+
+from opendbc.car.honda.radar_steer_bypass import COUNTER_MOD, RadarSteerBypass
+
+TX_LATENCY_MS_RADAR_LONG = 5.0
+
+ACC_CONTROL_PERIOD_MS = 20.0   # 50 Hz
+ACC_HUD_PERIOD_MS = 100.0      # 10 Hz
+LKAS_HUD_PERIOD_MS = 100.0     # 10 Hz
+RADAR_LEAD_PERIOD_MS = 200.0   # 5 Hz on CAN FD
+
+
+class RadarCounterRace(RadarSteerBypass):
+  def __init__(self, period_ms: float, tx_latency_ms: float = TX_LATENCY_MS_RADAR_LONG,
+               counter_mod: int = COUNTER_MOD):
+    super().__init__(period_ms=period_ms, counter_mod=counter_mod, tx_latency_ms=tx_latency_ms, enable_feedback=False)
+
+  def update(self, radar_counters: list[int]) -> None:
+    super().update(radar_counters, requesting=False, eps_active=True, feedback_valid=False)

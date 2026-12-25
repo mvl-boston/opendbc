@@ -62,7 +62,11 @@ FEEDBACK_MIN_INACTIVE_TICKS = 4
 
 
 class RadarSteerBypass:
-  def __init__(self):
+  def __init__(self, period_ms: float = PERIOD_MS, counter_mod: int = COUNTER_MOD, tx_latency_ms: float = TX_LATENCY_MS,
+               enable_feedback: bool = True):
+    self.period_ms = period_ms
+    self.counter_mod = counter_mod
+    self.enable_feedback = enable_feedback
     self.last_radar_counter: int | None = None
     self.ticks_since_radar = RADAR_STALE_TICKS
     self.last_sent_counter: int | None = None
@@ -75,7 +79,7 @@ class RadarSteerBypass:
     self.ticks_since_wrap = 0
     # phase state saved at an empty poll, restored if the next poll shows the frame was dropped rather than slipped
     self.pre_empty_poll: tuple[int, float | None, float, int, int] | None = None
-    self.tx_latency_ms = TX_LATENCY_MS
+    self.tx_latency_ms = tx_latency_ms
     # used until the first wrap event gives the model something to work with
     self.unmodeled_offset = 1
 
@@ -103,7 +107,7 @@ class RadarSteerBypass:
     had_radar = self.ticks_since_radar == 0
     prev_radar_counter = self.last_radar_counter
     if radar_counters:
-      self.last_radar_counter = int(radar_counters[-1]) % COUNTER_MOD
+      self.last_radar_counter = int(radar_counters[-1]) % self.counter_mod
       self.ticks_since_radar = 0
     else:
       self.ticks_since_radar += 1
@@ -114,11 +118,11 @@ class RadarSteerBypass:
       # radar frame was lost outright and the phase did not move, so undo the anchor
       counter_before_empty, lead, drift, wrap_kind, ticks_since_wrap = self.pre_empty_poll
       self.pre_empty_poll = None
-      if len(radar_counters) == 1 and self.last_radar_counter == (counter_before_empty + 2) % COUNTER_MOD:
+      if len(radar_counters) == 1 and self.last_radar_counter == (counter_before_empty + 2) % self.counter_mod:
         self.lead_ms, self.drift_ms_per_tick, self.last_wrap_kind = lead, drift, wrap_kind
         self.ticks_since_wrap = ticks_since_wrap + 2
         if self.lead_ms is not None:
-          self.lead_ms = min(max(self.lead_ms + 2 * self.drift_ms_per_tick, 0.0), PERIOD_MS)
+          self.lead_ms = min(max(self.lead_ms + 2 * self.drift_ms_per_tick, 0.0), self.period_ms)
         return
 
     wrap = 0
@@ -132,19 +136,19 @@ class RadarSteerBypass:
 
     if wrap != 0:
       if wrap == self.last_wrap_kind and self.ticks_since_wrap >= MIN_WRAP_INTERVAL_TICKS:
-        self.drift_ms_per_tick = min(PERIOD_MS / self.ticks_since_wrap, MAX_DRIFT_MS_PER_TICK)
+        self.drift_ms_per_tick = min(self.period_ms / self.ticks_since_wrap, MAX_DRIFT_MS_PER_TICK)
       # the wrap kind is the drift direction even when its magnitude is not known yet
       self.drift_ms_per_tick = wrap * abs(self.drift_ms_per_tick)
-      self.lead_ms = PERIOD_MS if wrap < 0 else 0.0
+      self.lead_ms = self.period_ms if wrap < 0 else 0.0
       self.last_wrap_kind = wrap
       self.ticks_since_wrap = 0
     elif self.ticks_since_radar > RADAR_STALE_TICKS:
       self.lead_ms = None
     elif self.lead_ms is not None:
-      self.lead_ms = min(max(self.lead_ms + self.drift_ms_per_tick, 0.0), PERIOD_MS)
+      self.lead_ms = min(max(self.lead_ms + self.drift_ms_per_tick, 0.0), self.period_ms)
 
   def _update_feedback(self, requesting: bool, eps_active: bool, feedback_valid: bool) -> None:
-    if not (requesting and feedback_valid):
+    if not self.enable_feedback or not (requesting and feedback_valid):
       self.eps_history.clear()
       self.settle_ticks = FEEDBACK_SETTLE_TICKS
       return
@@ -164,19 +168,19 @@ class RadarSteerBypass:
     if self.lead_ms is None:
       self.unmodeled_offset = 2 if self.unmodeled_offset == 1 else 1
     elif self.offset == 1:
-      self.tx_latency_ms = min(self.lead_ms + LATENCY_FLIP_MARGIN_MS, LATENCY_MAX_MS)
+      self.tx_latency_ms = min(self.lead_ms + LATENCY_FLIP_MARGIN_MS, self.period_ms + LATENCY_FLIP_MARGIN_MS)
     else:
-      self.tx_latency_ms = max(self.lead_ms - LATENCY_FLIP_MARGIN_MS, LATENCY_MIN_MS)
+      self.tx_latency_ms = max(self.lead_ms - LATENCY_FLIP_MARGIN_MS, -LATENCY_FLIP_MARGIN_MS)
 
   def next_counter(self) -> int:
     if self.last_radar_counter is not None and self.ticks_since_radar == 0:
-      counter = (self.last_radar_counter + self.offset) % COUNTER_MOD
+      counter = (self.last_radar_counter + self.offset) % self.counter_mod
       if counter == self.last_sent_counter:
         # the offset just stepped down: the EPS has already consumed this counter from us, move on
-        counter = (counter + 1) % COUNTER_MOD
+        counter = (counter + 1) % self.counter_mod
     elif self.last_sent_counter is not None:
       # the radar's frame slipped past this poll (or the stream is gone): keep our sequence running
-      counter = (self.last_sent_counter + 1) % COUNTER_MOD
+      counter = (self.last_sent_counter + 1) % self.counter_mod
     else:
       counter = 0
     return counter
