@@ -81,6 +81,37 @@ def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_ca
   return packer.make_can_msg("BRAKE_COMMAND", CAN.pt, values)
 
 
+def _values_from_vl(vl):
+  return {k: vl[k] for k in vl}
+
+
+def create_brake_command_stock_passthrough(packer, CAN, stock_brake, apply_brake, pump_on, pcm_cancel_cmd, fcw, CP_SP):
+  """Echo the stock camera BRAKE_COMMAND; overlay openpilot brake when apply_brake > 0."""
+  values = _values_from_vl(stock_brake)
+  if apply_brake > 0:
+    values.update({
+      "COMPUTER_BRAKE_REQUEST": True,
+      "BRAKE_LIGHTS": True,
+      "CRUISE_CANCEL_CMD": pcm_cancel_cmd,
+      "FCW": fcw << 1,
+    })
+    if CP_SP.flags & HondaFlagsSP.NIDEC_HYBRID:
+      values["COMPUTER_BRAKE_HYBRID"] = apply_brake
+      values["BRAKE_PUMP_REQUEST_HYBRID"] = True
+    else:
+      values["COMPUTER_BRAKE"] = apply_brake
+      values["BRAKE_PUMP_REQUEST"] = pump_on
+  return packer.make_can_msg("BRAKE_COMMAND", CAN.pt, values)
+
+
+def create_acc_hud_stock_passthrough(packer, bus, acc_hud):
+  return packer.make_can_msg("ACC_HUD", bus, _values_from_vl(acc_hud))
+
+
+def create_lkas_hud_stock_passthrough(packer, bus, lkas_hud):
+  return packer.make_can_msg("LKAS_HUD", bus, _values_from_vl(lkas_hud))
+
+
 def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force):
   commands = []
 
