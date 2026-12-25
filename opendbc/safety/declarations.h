@@ -369,6 +369,7 @@ typedef struct {
   HondaHw honda_hw;
   bool honda_nidec_hybrid;
   bool honda_no_engine_data_msg;
+  bool honda_insight;
 
   bool hyundai_ev_gas_signal;
   bool hyundai_hybrid_gas_signal;

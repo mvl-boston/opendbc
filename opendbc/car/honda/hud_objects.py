@@ -92,9 +92,9 @@ CAR_TYPE_CAR = 7
 LONG_DIST_MAX_M = 194.0  # keep an active lead below the 196.9 empty sentinel
 LAT_DIST_LIM_M = 204.7   # 12-bit signed @0.1 -> ±204.x m
 
-# The dash renders LAT_DIST in the ego frame but under-scales it ~0.3x
-# So scale OP's lead yRel by LAT_SCALE to land the lead car marker on our lane
-LAT_SCALE = 0.35
+# Lead LAT/LONG scaling vs modelV2: per-platform blocks in lane_path.dash_calib (radarless camera
+# calibration route 00000074; CAN FD stock-radar gain + curve_boost).
+LAT_SCALE = lane_path.dash_calib(False).lat_scale  # tests / radarless reference
 
 # Used when no rotation available from camera (OP disengaged)
 ROT_BAND_M = 1.5         # m of lateral offset per rotation step
@@ -150,6 +150,29 @@ DREL_SMOOTH_TAU = 0.6     # s, dRel leak time-constant
 YREL_SMOOTH_TAU = 0.5     # s, yRel low-pass time-constant
 FF_VREL_MIN = 0.5         # m/s, feed vRel forward only above this
 DREL_RESID_CLAMP = 1.5    # m, cap the leak's input residual so an outlier spike barely moves it
+
+# model leadsV3 yRel - lane center: ~0.18-0.41 m RMS per model step on factory dashcam routes;
+# factory HUD LAT is steadier — low-pass the lane-relative offset, not absolute yRel.
+LANE_OFF_SMOOTH_TAU = 0.45  # s
+
+
+class LeadLaneOffsetSmoother:
+  """Low-pass on lead lateral offset from lane center (m); snaps on OBJECT_ID change, and when the drawn
+  lane crosses over in a lane change (the offset steps by a lane width with it)."""
+
+  def __init__(self):
+    self._id = 0
+    self._off = 0.0
+    self._t = 0.0
+
+  def update(self, off_m: float, object_id: int, now: float) -> float:
+    if object_id != self._id or abs(off_m - self._off) > lane_path.LANE_HANDOVER_MIN_SHIFT_M:
+      self._id, self._off, self._t = object_id, off_m, now
+      return off_m
+    dt = max(now - self._t, 1e-3)
+    self._t = now
+    self._off += (1.0 - math.exp(-dt / LANE_OFF_SMOOTH_TAU)) * (off_m - self._off)
+    return self._off
 
 
 class LeadSmoother:
@@ -268,6 +291,7 @@ class HudObjectAuthor:
   def __init__(self):
     self._track_id = LeadObjectId()
     self._smoother = LeadSmoother()
+    self._lane_off = LeadLaneOffsetSmoother()
     self._lead_id = 0       # OBJECT_ID currently emitted for OP's lead (0 = none)
     self._prev_op_id = 0    # last LeadObjectId id, to detect a fresh lead / handoff
     self._lead_on = False   # hysteresis state for the rendered lead
@@ -276,9 +300,10 @@ class HudObjectAuthor:
     # distinct leadsV3[1]/[2] rendered as non-lead cars in slots 1-2 (CAN FD, where tracks is None)
     self._extra_ids = {slot: LeadObjectId() for slot in EXTRA_LEAD_SLOTS}
     self._extra_smooth = {slot: LeadSmoother() for slot in EXTRA_LEAD_SLOTS}
+    self._extra_lane_off = {slot: LeadLaneOffsetSmoother() for slot in EXTRA_LEAD_SLOTS}
     self._extra_emit = dict.fromkeys(EXTRA_LEAD_SLOTS, 0)   # emitted OBJECT_ID per extra slot
 
-  def _update_extras(self, extra_leads, lead, in_use, now):
+  def _update_extras(self, extra_leads, lead, in_use, now, model, canfd: bool, center_lat=None):
     """Per-tick state update for the extra leads; returns {slot: track-dict-or-None}. Extras must
     stay distinct from the primary lead and from each other, and their OBJECT_IDs must not collide
     with the primary's or one another's."""
@@ -300,11 +325,14 @@ class HudObjectAuthor:
           emit = emit % MAX_OBJECT_ID + 1
         self._extra_emit[slot] = emit
       in_use.add(emit)
-      lat_scale = LAT_SCALE * lane_path.curve_boost(ex.dRel)
-      d_rel, y_rel = self._extra_smooth[slot].update(ex.dRel, lat_scale * ex.yRel, ex.vRel, emit, now)
+      d_phys, _y_phys = self._extra_smooth[slot].update(ex.dRel, ex.yRel, ex.vRel, emit, now)
+      d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
+      raw_off = lane_path.lead_lateral_offset_m(ex.yRel, ex.dRel, model, center_lat)
+      off_m = self._extra_lane_off[slot].update(raw_off, emit, now)
+      y_rel = lane_path.hud_lat_scale(canfd, ex.dRel) * off_m
       rendered.append((ex.dRel, ex.yRel))
       out[slot] = {"d_rel": d_rel, "y_rel": y_rel, "object_id": emit, "is_lead_car": 0,
-                   "car_type": CAR_TYPE_CAR, "rotation": lead_rotation(y_rel / lat_scale)}
+                   "car_type": CAR_TYPE_CAR, "rotation": lead_rotation(off_m)}
     return out
 
   def _gate_lead(self, lead: ModelLead, now: float) -> ModelLead:
@@ -344,7 +372,8 @@ class HudObjectAuthor:
     self._prev_op_id = op_id
     return self._lead_id
 
-  def create(self, packer, bus, lead, tracks, mux: int, now: float, extra_leads=None, canfd: bool = False):
+  def create(self, packer, bus, lead, tracks, mux: int, now: float, extra_leads=None, canfd: bool = False, model=None,
+             center_lat=None):
     """`lead` = carControlSP.leadOne; `tracks` = the camera's HudObject snapshot (may be None); `mux` = the shared
     LANE_PATH/HUD_OBJECTS multiplexor for this frame. Returns one packed HUD_OBJECTS frame for the slot the mux lands
     on (OP's lead in slot 0, else a forwarded camera adjacent car — including in slot 0 when OP has no lead — else
@@ -364,20 +393,27 @@ class HudObjectAuthor:
     if lead.status:
       in_use.add(lead_id)
 
-    # CAN FD only: scale the lateral by the lane-gain correction at the lead's distance so the marker
-    # tracks the lane rendering (LAT_SCALE was tuned against the radarless, flatter lane gain law)
-    lat_scale = LAT_SCALE * (lane_path.curve_boost(lead.dRel) if canfd else 1.0)
-    d_rel, y_rel = self._smoother.update(lead.dRel, lat_scale * lead.yRel, lead.vRel, lead_id, now)
+    # Long: smoothed model dRel -> HUD. Lat: offset from the lane center on the dash
+    # so the dash can pin icons to the slewed LANE_PATH (factory sends offset-from-lane, not ego y).
+    d_phys, _y_phys = self._smoother.update(lead.dRel, lead.yRel, lead.vRel, lead_id, now)
+    d_rel = lane_path.hud_lead_longitudinal_m(d_phys, canfd)
+    d_lat = d_phys if lead.status else lead.dRel
+    # one lane-center fit per tick, shared by every lead: it is too costly for card's loop to redo per lead
+    if center_lat is None:
+      center_lat = lane_path.dash_center_lateral(model)
+    raw_off = lane_path.lead_lateral_offset_m(lead.yRel, d_lat, model, center_lat)
+    off_m = self._lane_off.update(raw_off, lead_id, now)
+    y_rel = lane_path.hud_lat_scale(canfd, d_lat) * off_m
 
     # extra distinct leadsV3 entries only render where the camera provides no cars to forward
-    extras = self._update_extras(extra_leads, lead, in_use, now) if tracks is None else {}
+    extras = self._update_extras(extra_leads, lead, in_use, now, model, canfd, center_lat) if tracks is None else {}
 
     slot = (mux - 1) % 16
     if slot == 0 and lead.status:
       track = {"d_rel": d_rel, "y_rel": y_rel, "object_id": lead_id, "is_lead_car": 1,
                "car_type": stock_lead.car_type if stock_lead is not None else CAR_TYPE_CAR,
                # disengaged -> no camera rotation; calculate one from the lead's lateral
-               "rotation": stock_lead.rotation if stock_lead is not None else lead_rotation(y_rel / lat_scale)}
+               "rotation": stock_lead.rotation if stock_lead is not None else lead_rotation(off_m)}
     elif slot in extras:
       track = extras[slot]
     # forward slots 1-9 and slot 0 when not a lead
