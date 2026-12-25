@@ -311,7 +311,9 @@ class TestCarController(unittest.TestCase):
     CC.latActive = True
     CI.update([])
     _, can_sends = CI.apply(CC.as_reader(), structs.CarControlSP(), 0)
-    self.assertEqual(len([m for m in can_sends if m[0] == STEERING_CONTROL]), 1)
+    steer = [m for m in can_sends if m[0] == STEERING_CONTROL]
+    self.assertEqual(len(steer), 2)
+    self.assertEqual([m[2] for m in steer], [1, 0])
 
 
 if __name__ == "__main__":
