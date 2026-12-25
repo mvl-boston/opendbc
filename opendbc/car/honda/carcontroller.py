@@ -1275,7 +1275,7 @@ class CarController(CarControllerBase):
           if self.CP.flags & HondaFlags.HYBRID:
             sng_cruise_states, sng_set_me_x00, self.nidec_sng_ramp_frames = nidec_sng_cruise_states(
               float(apply_brake), float(self.apply_brake_last), CS.out.vEgo, CC.longActive,
-              self.launch_active, self.nidec_sng_ramp_frames)
+              CS.out.standstill, self.launch_active, self.nidec_sng_ramp_frames)
             if sng_cruise_states == 0 and CC.longActive:
               sng_set_me_x00_2 = 1
 
