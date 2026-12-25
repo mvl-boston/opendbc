@@ -904,6 +904,17 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D]}
   RELAY_MALFUNCTION_ADDRS = {1: (0x33DA, 0x33DB)}
 
+  def test_radar_long_race_fwd_hook_skips_radarless(self):
+    # RADAR_LONG_RACE applies only on Bosch-with-radar; guard must not block when RADARLESS is set.
+    class _RadarlessRaceGuard(TestHondaBoschRadarlessSafetyBase):
+      SAFETY_PARAM = (HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG
+                      | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE)
+
+    guard = _RadarlessRaceGuard()
+    guard.setUp()
+    self.assertEqual(0, guard.safety.safety_fwd_hook(2, 0xE4))
+    guard.tearDown()
+
   def _send_gas_brake_msg(self, gas, accel):
     values = {
       "GAS_COMMAND": gas,
@@ -1267,6 +1278,31 @@ class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDS
     Covers the Honda Bosch CANFD safety mode with stock longitudinal and an alternate brake message
   """
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.ALT_BRAKE
+
+
+class TestHondaBoschCANFDSilencedRadarLongSafety(HondaButtonEnableBase, TestHondaBoschCANFDSafetyBase):
+  """CAN FD alpha longitudinal with the stock radar silenced (legacy)."""
+
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG
+
+  TX_MSGS = [[0xE4, 0], [0x1DF, 0], [0x1EF, 0], [0x30C, 0], [0x33D, 0], [0x296, 2],
+             [0x18DAB0F1, 0], [0x310, 0], [0x6CD5558, 0], [0x6CD5559, 0], [0xF31AA52, 0],
+             [0xF31AA5C, 0], [0x1A45AA4E, 0], [0x310, 2], [0x6CD5558, 2], [0x6CD5559, 2],
+             [0xF31AA52, 2], [0xF31AA5C, 2], [0x1A45AA4E, 2]]
+  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x33D, 0x6CD5558, 0xF31AA5C]}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x33D, 0x6CD5558, 0xF31AA5C)}
+
+  def _send_gas_brake_msg(self, gas, accel):
+    values = {
+      "GAS_COMMAND": gas,
+      "ACCEL_COMMAND": accel,
+      "BRAKE_REQUEST": accel < 0,
+    }
+    return self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
+
+  def test_canfd_silenced_long_lane_path_tx(self):
+    msg = libsafety_py.make_CANPacket(0x6CD5558, self.PT_BUS, b"\x00" * 8)
+    self.assertTrue(self._tx(msg))
 
 
 class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANFDSafetyBase):
