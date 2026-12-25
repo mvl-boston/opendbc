@@ -18,9 +18,9 @@ class CanBus(CanBusBase):
     # powertrain bus is split instead of radar on radarless and CAN FD Bosch
     if CP is not None and CP.flags & HondaFlags.BOSCH and not (CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)):
       self._pt, self._radar = self.offset + 1, self.offset
-      # normally steering commands are sent to radar, which forwards them to powertrain bus
-      # when radar is disabled, steering commands are sent directly to powertrain bus
-      self._lkas = self._pt if CP.openpilotLongitudinalControl else self._radar
+      # steering goes to the radar bus (radar forwards to the EPS on the powertrain bus). alpha long
+      # also races radar-owned frames on the powertrain bus (see radar_counter_race.py).
+      self._lkas = self._radar
     else:
       self._pt, self._radar, self._lkas = self.offset, self.offset + 1, self.offset
 

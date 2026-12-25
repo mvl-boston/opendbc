@@ -592,6 +592,7 @@ static safety_config honda_bosch_init(uint16_t param) {
 
   // Bosch alpha longitudinal with the stock radar still transmitting on the powertrain bus
   static CanMsg HONDA_BOSCH_RADAR_LONG_TX_MSGS[] = {
+    {0xE4, 0, 5, .check_relay = true},
     {0xE4, 1, 5, .check_relay = false},
     {0x1DF, 1, 8, .check_relay = false},
     {0x1EF, 1, 8, .check_relay = false},
