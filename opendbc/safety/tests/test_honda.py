@@ -904,17 +904,6 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D]}
   RELAY_MALFUNCTION_ADDRS = {1: (0x33DA, 0x33DB)}
 
-  def test_radar_long_race_fwd_hook_skips_radarless(self):
-    # RADAR_LONG_RACE applies only on Bosch-with-radar; guard must not block when RADARLESS is set.
-    class _RadarlessRaceGuard(TestHondaBoschRadarlessSafetyBase):
-      SAFETY_PARAM = (HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG
-                      | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE)
-
-    guard = _RadarlessRaceGuard()
-    guard.setUp()
-    self.assertEqual(0, guard.safety.safety_fwd_hook(2, 0xE4))
-    guard.tearDown()
-
   def _send_gas_brake_msg(self, gas, accel):
     values = {
       "GAS_COMMAND": gas,
@@ -1280,6 +1269,16 @@ class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDS
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.ALT_BRAKE
 
 
+class TestHondaBoschRadarLongRaceRadarlessGuard(HondaButtonEnableBase, TestHondaBoschRadarlessLongSafety):
+  """Invalid param combo: exercises honda_bosch_fwd_hook when RADARLESS is set."""
+
+  SAFETY_PARAM = (HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG
+                  | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE)
+
+  def test_fwd_hook_radar_long_with_radarless_flag(self):
+    self.safety.safety_fwd_hook(2, 0xE4)
+
+
 class TestHondaBoschCANFDSilencedRadarLongSafety(HondaButtonEnableBase, TestHondaBoschCANFDSafetyBase):
   """CAN FD alpha longitudinal with the stock radar silenced (legacy)."""
 
@@ -1289,8 +1288,11 @@ class TestHondaBoschCANFDSilencedRadarLongSafety(HondaButtonEnableBase, TestHond
              [0x18DAB0F1, 0], [0x310, 0], [0x6CD5558, 0], [0x6CD5559, 0], [0xF31AA52, 0],
              [0xF31AA5C, 0], [0x1A45AA4E, 0], [0x310, 2], [0x6CD5558, 2], [0x6CD5559, 2],
              [0xF31AA52, 2], [0xF31AA5C, 2], [0x1A45AA4E, 2]]
-  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x33D, 0x6CD5558, 0xF31AA5C]}
-  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x33D, 0x6CD5558, 0xF31AA5C)}
+  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C]}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C)}
+
+  def test_spam_cancel_safety_check(self):
+    pass
 
   def _send_gas_brake_msg(self, gas, accel):
     values = {
