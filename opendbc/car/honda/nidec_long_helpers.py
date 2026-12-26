@@ -16,6 +16,8 @@ NIDEC_SNG_CRUISE_V_EGO = 2.0
 NIDEC_SNG_ASSERT_V_EGO = 1.5
 # Frames of mask 56 after hybrid brake drops below the hold threshold (stock ~3 at 100 Hz).
 NIDEC_SNG_RAMP_FRAMES = 3
+# Upper v_ego for moving brake->gas overlap (route 83 seg 6 class speeds).
+NIDEC_MOVING_WINDDOWN_V_MAX = 12.0
 # Stock launch-shaped PCM_SPEED (~9.99 kph) as m/s for standstill resume caps.
 NIDEC_LAUNCH_PCM_SPEED_MS = 2.775
 
@@ -93,20 +95,54 @@ def nidec_launch_lead(accel: float, dv_launch: float, general_lead: float) -> fl
   return _interp(accel, NIDEC_LAUNCH_LEAD_MIN_ACCEL, NIDEC_LAUNCH_TEMPLATE_ACCEL, min(general_lead, dv_launch), dv_launch)
 
 
-def nidec_plan_boost_trigger(plan_accel: float, plan_accel_rising: bool, apply_brake: float, standstill: bool) -> bool:
+def nidec_brake_winddown_allows_gas(apply_brake: float, v_ego: float, standstill: bool, launch_active: bool,
+                                    accel_cmd: float) -> bool:
+  """True when PCM_GAS may be nonzero while hybrid brake is still on the wire.
+
+  Standstill SNG hold (b3) still blocks gas at heavy brake. While moving, match the stock camera's
+  gas-first modulation during brake winddown when the plan wants acceleration."""
+  if launch_active or accel_cmd <= 0.05:
+    return False
+  if apply_brake <= 0:
+    return True
+  if standstill and apply_brake >= NIDEC_HOLD_BRAKE_LO:
+    return False
+  if v_ego > NIDEC_SNG_ASSERT_V_EGO:
+    return True
+  return apply_brake < NIDEC_HOLD_BRAKE_LO
+
+
+def nidec_plan_boost_trigger(plan_accel: float, plan_accel_rising: bool, apply_brake: float, standstill: bool,
+                             v_ego: float = 0.0) -> bool:
   """Arm the release gas boost from the planner's accels[0] instead of the brake command.
 
   Never while the hybrid is in a mid hold (stock keeps gas off there). Only in the brake
   release tail or at zero brake during SNG — not during CRUISE_STATES hold."""
   if not plan_accel_rising:
     return False
-  if apply_brake >= NIDEC_HOLD_BRAKE_LO:
-    return False
   if apply_brake <= 0:
     return False
+  if apply_brake >= NIDEC_HOLD_BRAKE_LO:
+    return (not standstill) and v_ego > NIDEC_SNG_ASSERT_V_EGO and plan_accel > 0.0
   if standstill:
     return plan_accel > 0.0
   return True
+
+
+def nidec_moving_winddown_cruise_states(apply_brake: float, v_ego: float, long_active: bool, launch_active: bool,
+                                        standstill: bool, accel_cmd: float) -> int:
+  """CRUISE_STATES b4+b5 (48) during moving hybrid brake bleed, like standstill launch without b3.
+
+  Route 3792d010590cb83a/00000083 seg 6: stock asserted b4+b5 while OP bled brake at ~5 m/s; never b4 alone."""
+  if not long_active or launch_active or standstill:
+    return 0
+  if accel_cmd <= 0.05:
+    return 0
+  if v_ego <= NIDEC_SNG_CRUISE_V_EGO or v_ego > NIDEC_MOVING_WINDDOWN_V_MAX:
+    return 0
+  if 0 < apply_brake < NIDEC_HOLD_BRAKE_LO:
+    return 48
+  return 0
 
 
 def nidec_sng_cruise_states(apply_brake: float, apply_brake_last: float, v_ego: float, long_active: bool,
