@@ -1271,13 +1271,10 @@ class CarController(CarControllerBase):
             # brake it teaches the gain (slope); at light or fully absorbed braking it teaches the
             # coast decel (offset): more decel than commanded means the car sheds more by itself
             brake_error = brake_accel_delayed - CS.out.aEgo
-            # no weaker brake is learned from the floor, nor from low speed (then or now)
-            no_weaken = floor_bound_delayed or nidec_brake_low_speed(min(v_ego_delayed, CS.out.vEgo))
             if apply_brake > 0:
-              self.brake_gain.update(nidec_brake_gain_error(brake_error, apply_brake_delayed, no_weaken), v_ego_delayed, 2 * DT_CTRL)
+              self.brake_gain.update(nidec_brake_gain_error(brake_error, apply_brake_delayed), v_ego_delayed, 2 * DT_CTRL)
             if CC.longActive and (not CS.out.gasPressed) and (not CS.out.brakePressed):
-              coast_error = nidec_brake_coast_error(brake_error, apply_brake_delayed, brake_requested_delayed, self.gas_off_time,
-                                                    no_weaken)
+              coast_error = nidec_brake_coast_error(brake_error, apply_brake_delayed, brake_requested_delayed, self.gas_off_time)
               self.brake_coast.update(coast_error, v_ego_delayed, 2 * DT_CTRL)
           self.brake_pid_factor = self.brake_gain.at(CS.out.vEgo)
           brakefactor = nidec_brake_scale(self.brake_pid_factor, float(apply_brake))
