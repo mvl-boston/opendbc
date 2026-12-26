@@ -287,27 +287,21 @@ def nidec_brake_guard(coast_brake: float, brake_scale: float, brake_floor: float
 
   coast_brake is the normalized brake left after the coast decel, brake_scale the gain. Returns
   the brake to hand to the gain (so that gain * brake is never under the floor) and whether the
-  floor is what set it. While it does, the learners may not move further the way that weakens
-  the brake (see nidec_brake_gain_error, nidec_brake_coast_error): the floor would hide the
-  error that brings them back.
+  floor is what set it.
   """
   if coast_brake * brake_scale < brake_floor:
     return brake_floor / brake_scale, True
   return coast_brake, False
 
 
-def nidec_brake_gain_error(error: float, brake_applied: float, no_weaken: bool) -> float:
-  """This frame's input to the brake gain: the brake-side error weighted by the brake applied.
-
-  With no_weaken the gain may rise, not fall: the brake is held up by the floor (see
-  nidec_brake_guard), or the frame is from low speed (see nidec_brake_low_speed).
-  """
-  gain_error = -error * brake_applied
-  return max(gain_error, 0.0) if no_weaken else gain_error
+def nidec_brake_gain_error(error: float, brake_applied: float) -> float:
+  """This frame's input to the brake gain: the brake-side error weighted by the brake applied."""
+  return -error * brake_applied
 
 
-# Below this speed (m/s) the brake is not released and the brake learners do not learn a weaker
-# brake (see nidec_brake_low_speed)
+# Below this speed (m/s) the wire brake is not released until the plan asks to go (see
+# nidec_brake_no_release). Brake gain/coast integrators may learn down to NIDEC_*_MIN (same as
+# openpilot master: gain additive term never negative, coast never negative).
 NIDEC_BRAKE_LOW_SPEED = 2.0
 
 
@@ -394,7 +388,7 @@ class NidecAccelValid:
     return self.reading_time >= NIDEC_ACCEL_SETTLE_TIME
 
 
-def nidec_brake_coast_error(error: float, brake_applied: float, brake_requested: bool, gas_off_time: float, no_weaken: bool = False) -> float:
+def nidec_brake_coast_error(error: float, brake_applied: float, brake_requested: bool, gas_off_time: float) -> float:
   """The part of this frame's brake-side error (commanded minus delivered accel) that teaches the coast decel.
 
   brake_applied is the normalized brake that was on the wire, brake_requested whether a request
@@ -410,17 +404,15 @@ def nidec_brake_coast_error(error: float, brake_applied: float, brake_requested:
   NIDEC_BRAKE_COAST_LEARN_MAX_BRAKE.
   With the request swallowed whole the car is answering with its coast decel alone. Too little
   decel there counts in full: without it a coast decel learned too high could never come back
-  down (no brake, no error). Too much decel does not count: there is no brake left to take off,
+  down (no brake, no error).   Too much decel does not count: there is no brake left to take off,
   so the estimate would only run to its limit.
-  With no_weaken the coast decel may fall, not rise: the brake is held up by the floor (see
-  nidec_brake_guard), or the frame is from low speed (see nidec_brake_low_speed).
   """
   if (not brake_requested) or gas_off_time < NIDEC_BRAKE_COAST_GAS_OFF_MIN:
     return 0.0
   if brake_applied <= 0.0:
     return min(error, 0.0)
   coast_error = error * min(max(1.0 - brake_applied / NIDEC_BRAKE_COAST_LEARN_MAX_BRAKE, 0.0), 1.0)
-  return min(coast_error, 0.0) if no_weaken else coast_error
+  return coast_error
 
 
 class DelayLine:

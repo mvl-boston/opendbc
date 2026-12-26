@@ -5,8 +5,8 @@ from opendbc.car.honda.nidec_long_helpers import NIDEC_ACCEL_SETTLE_TIME, NIDEC_
                                                 NIDEC_BRAKE_GAIN_KI, NIDEC_BRAKE_GAIN_MAX, NIDEC_BRAKE_GAIN_MIN, NIDEC_STOPPING_BRAKE_RATE, \
                                                 NIDEC_STOPPING_HOLD_RATE, NidecAccelValid, NidecBrakeCoast, NidecBrakeGain, nidec_band_weights, \
                                                 nidec_brake_coast_error, nidec_brake_floor, nidec_brake_gain_error, nidec_brake_guard, \
-                                                NIDEC_BRAKE_LOW_SPEED, nidec_brake_low_speed, nidec_brake_no_release, \
-                                                nidec_brake_scale, nidec_stopping_brake, nidec_stopping_hold
+                                                NIDEC_BRAKE_LOW_SPEED, \
+                                                nidec_brake_low_speed, nidec_brake_no_release, nidec_brake_scale, nidec_stopping_brake, nidec_stopping_hold
 
 DT = 0.02
 GAS_OFF = NIDEC_BRAKE_COAST_GAS_OFF_MIN
@@ -143,24 +143,31 @@ class TestBrakeFloor(unittest.TestCase):
     self.assertAlmostEqual(wire, request - 0.039)
     self.assertTrue(bound)
 
-  def test_gain_does_not_fall_while_the_floor_sets_the_brake(self):
-    self.assertAlmostEqual(nidec_brake_gain_error(0.5, 0.2, False), -0.1)
-    self.assertEqual(nidec_brake_gain_error(0.5, 0.2, True), 0.0)
-    self.assertAlmostEqual(nidec_brake_gain_error(-0.5, 0.2, True), 0.1)
+  def test_gain_error_is_signed_brake_weighted(self):
+    self.assertAlmostEqual(nidec_brake_gain_error(0.5, 0.2), -0.1)
+    self.assertAlmostEqual(nidec_brake_gain_error(-0.5, 0.2), 0.1)
 
-  def test_coast_decel_does_not_rise_while_the_floor_sets_the_brake(self):
-    self.assertGreater(nidec_brake_coast_error(0.4, 0.1, True, GAS_OFF, False), 0.0)
-    self.assertEqual(nidec_brake_coast_error(0.4, 0.1, True, GAS_OFF, True), 0.0)
-    self.assertLess(nidec_brake_coast_error(-0.4, 0.1, True, GAS_OFF, True), 0.0)
+  def test_coast_error_is_signed_with_brake_on_the_wire(self):
+    self.assertGreater(nidec_brake_coast_error(0.4, 0.1, True, GAS_OFF), 0.0)
+    self.assertLess(nidec_brake_coast_error(-0.4, 0.1, True, GAS_OFF), 0.0)
 
-  def test_over_braking_at_the_floor_moves_neither_learner_the_weak_way(self):
-    gain = NidecBrakeGain({band: 0.3 for band, _ in NIDEC_BRAKE_BANDS})
-    coast = NidecBrakeCoast({band: 0.4 for band, _ in NIDEC_BRAKE_BANDS})
+  def test_over_braking_learns_gain_down_to_master_minimum_not_below(self):
+    gain = NidecBrakeGain({band: 0.8 for band, _ in NIDEC_BRAKE_BANDS})
     for _ in range(5000):
-      gain.update(nidec_brake_gain_error(0.5, 0.1, True), 5.0, DT)
-      coast.update(nidec_brake_coast_error(0.5, 0.1, True, GAS_OFF, True), 5.0, DT)
-    self.assertAlmostEqual(gain.at(5.0), 0.3)
-    self.assertAlmostEqual(coast.at(5.0), 0.4)
+      gain.update(nidec_brake_gain_error(0.5, 0.1), 5.0, DT)
+    self.assertAlmostEqual(gain.at(5.0), NIDEC_BRAKE_GAIN_MIN)
+
+  def test_over_braking_leaves_gain_at_master_minimum_when_already_there(self):
+    gain = NidecBrakeGain({band: NIDEC_BRAKE_GAIN_MIN for band, _ in NIDEC_BRAKE_BANDS})
+    for _ in range(500):
+      gain.update(nidec_brake_gain_error(0.5, 0.1), 5.0, DT)
+    self.assertAlmostEqual(gain.at(5.0), NIDEC_BRAKE_GAIN_MIN)
+
+  def test_coast_learns_down_to_master_minimum(self):
+    coast = NidecBrakeCoast({band: 0.6 for band, _ in NIDEC_BRAKE_BANDS})
+    for _ in range(5000):
+      coast.update(nidec_brake_coast_error(-0.4, 0.1, True, GAS_OFF), 5.0, DT)
+    self.assertAlmostEqual(coast.at(5.0), NIDEC_BRAKE_COAST_MIN)
 
 
 class TestLowSpeedBrake(unittest.TestCase):
