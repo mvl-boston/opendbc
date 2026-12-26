@@ -25,9 +25,11 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 NidecAccelValid, NidecBrakeCoast, NidecBrakeGain, nidec_band_weights as band_weights, \
                                                 nidec_brake_coast_error, nidec_brake_floor, nidec_brake_gain_error, nidec_brake_guard, \
                                                 nidec_brake_no_release, nidec_brake_scale, \
-                                                nidec_launch_gas, nidec_launch_lead, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_PCM_SPEED_MS, \
+                                                nidec_launch_gas, nidec_launch_lead, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_CRUISE_STATES, \
+                                                NIDEC_LAUNCH_PCM_SPEED_MS, \
                                                 NIDEC_SNG_CRUISE_V_EGO, \
-                                                nidec_brake_winddown_allows_gas, nidec_moving_winddown_cruise_states, nidec_plan_boost_trigger, \
+                                                nidec_brake_winddown_allows_gas, nidec_hybrid_pcm_speed_while_braking, nidec_moving_winddown_cruise_states, \
+                                                nidec_plan_boost_trigger, \
                                                 nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
                                                 nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.lateral_model import HondaLateralModel
@@ -293,6 +295,7 @@ class CarController(CarControllerBase):
     self.apply_brake_last = 0
     self.nidec_gas_boost = False
     self.nidec_sng_ramp_frames = 0
+    self.hybrid_cruise_states_last = 0
     self.dbg_coast_brake_norm = 0.0
     # The boost is triggered from the planner's own accels[0]: actuators.accel is pinned at
     # stopAccel while longcontrol sits in its stopping state, so it trails the plan by up to ~1s.
@@ -915,7 +918,9 @@ class CarController(CarControllerBase):
         gf_eff = sum(w * self.gas_factors[band] for band, w in gas_w.items())
         ga_eff = sum(w * self.gas_alphas[band] for band, w in gas_w.items())
         pcm_accel = int(np.clip((ga_eff + gas_accel * gf_eff / 1.44) / max_accel, 0.0, 1.0) * self.params.NIDEC_GAS_MAX)
-        if pcm_accel > 0:
+        brake_blocks_pcm_speed = (self.apply_brake_last > 0) and (
+          not (self.CP.flags & HondaFlags.HYBRID and self.hybrid_cruise_states_last == NIDEC_LAUNCH_CRUISE_STATES))
+        if pcm_accel > 0 and not brake_blocks_pcm_speed:
           pcm_speed = max(pcm_speed, 1.0) # prevent fault by always sending positive speed during gas
       max_speedcontrol = (pcm_speed > 99.999)
       prior_speed_factors = dict(self.speed_factors)
@@ -1307,6 +1312,7 @@ class CarController(CarControllerBase):
                 float(actuators.accel))
             if sng_cruise_states == 0 and CC.longActive:
               sng_set_me_x00_2 = 1
+            self.hybrid_cruise_states_last = int(sng_cruise_states)
 
           can_sends.append(hondacan.create_brake_command(self.packer, self.CAN, apply_brake, pump_on,
                                                          pcm_override, pcm_cancel_cmd, alert_fcw,
@@ -1324,8 +1330,9 @@ class CarController(CarControllerBase):
           if ((apply_brake >= NIDEC_HOLD_BRAKE_LO and not winddown_gas) or
               (CS.out.gasPressed and not CS.car_gas_available)):
             self.new_accel = 0
-          if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO and not winddown_gas:
-            pcm_speed = 0.0
+          if self.CP.flags & HondaFlags.HYBRID:
+            pcm_speed = nidec_hybrid_pcm_speed_while_braking(float(apply_brake), int(sng_cruise_states),
+                                                           CS.out.vEgo, float(pcm_speed))
 
           # openpilot brake release: the guard above held the wire at 0 for the whole brake
           # period, so the gas channel restarts from a dead state exactly like an override
@@ -1371,14 +1378,11 @@ class CarController(CarControllerBase):
             self.nidec_gas_boost = False
           if self.nidec_gas_boost:
             self.new_accel = 198
-            if pcm_speed > 0 and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO:
-              pcm_speed = min(pcm_speed, max(CS.out.vEgo, NIDEC_LAUNCH_PCM_SPEED_MS))
 
           self.apply_brake_last = apply_brake
           self.brake = apply_brake / self.params.NIDEC_BRAKE_MAX
 
           if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO and not winddown_gas:
-            pcm_speed = 0.0
             self.new_accel = 0
 
     # Send dashboard UI commands. On CAN FD, ACC_HUD is a radar/ADAS look-alike that openpilot only
@@ -1394,6 +1398,10 @@ class CarController(CarControllerBase):
       if self.CP.openpilotLongitudinalControl:
         if not (self.CP.flags & HondaFlags.BOSCH_CANFD):
           # On Nidec, this also controls longitudinal positive acceleration
+          if self.CP.flags & HondaFlags.HYBRID:
+            pcm_speed = nidec_hybrid_pcm_speed_while_braking(float(self.apply_brake_last),
+                                                           int(self.hybrid_cruise_states_last),
+                                                           CS.out.vEgo, float(pcm_speed))
           acc_hud_pcm_accel = self.new_accel if not (self.CP.flags & HondaFlags.BOSCH) else pcm_accel
           can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
                                                    hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,

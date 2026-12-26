@@ -20,6 +20,8 @@ NIDEC_SNG_RAMP_FRAMES = 3
 NIDEC_MOVING_WINDDOWN_V_MAX = 12.0
 # Stock launch-shaped PCM_SPEED (~9.99 kph) as m/s for standstill resume caps.
 NIDEC_LAUNCH_PCM_SPEED_MS = 2.775
+# CRUISE_STATES b4+b5: standstill launch and brake winddown flipover (PCM_SPEED may rise).
+NIDEC_LAUNCH_CRUISE_STATES = 48
 
 # Speed nodes (m/s) of the brake gain (see NidecBrakeGain). Dense at the bottom, where the decel a
 # unit of brake command delivers changes fastest.
@@ -129,6 +131,18 @@ def nidec_plan_boost_trigger(plan_accel: float, plan_accel_rising: bool, apply_b
   return True
 
 
+def nidec_hybrid_pcm_speed_while_braking(apply_brake: float, cruise_states: int, v_ego: float, pcm_speed: float) -> float:
+  """PCM_SPEED while hybrid brake is on the wire: 0 unless b4+b5 launch flipover bits are set."""
+  if apply_brake <= 0:
+    return pcm_speed
+  if cruise_states != NIDEC_LAUNCH_CRUISE_STATES:
+    return 0.0
+  if v_ego < NIDEC_SNG_CRUISE_V_EGO:
+    launch = max(v_ego, NIDEC_LAUNCH_PCM_SPEED_MS)
+    return min(max(launch, 0.0), 100.0)
+  return pcm_speed
+
+
 def nidec_moving_winddown_cruise_states(apply_brake: float, v_ego: float, long_active: bool, launch_active: bool,
                                         standstill: bool, accel_cmd: float) -> int:
   """CRUISE_STATES b4+b5 (48) during moving hybrid brake bleed, like standstill launch without b3.
@@ -138,10 +152,10 @@ def nidec_moving_winddown_cruise_states(apply_brake: float, v_ego: float, long_a
     return 0
   if accel_cmd <= 0.05:
     return 0
-  if v_ego <= NIDEC_SNG_CRUISE_V_EGO or v_ego > NIDEC_MOVING_WINDDOWN_V_MAX:
+  if v_ego <= NIDEC_SNG_CRUISE_V_EGO:
     return 0
   if 0 < apply_brake < NIDEC_HOLD_BRAKE_LO:
-    return 48
+    return NIDEC_LAUNCH_CRUISE_STATES
   return 0
 
 

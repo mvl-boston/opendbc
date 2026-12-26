@@ -1,9 +1,10 @@
 import unittest
 
-from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_GAS_FULL_ACCEL, NIDEC_LAUNCH_LEAD_MIN_ACCEL, \
-                                                NIDEC_LAUNCH_TEMPLATE_ACCEL, nidec_brake_winddown_allows_gas, nidec_launch_gas, nidec_launch_lead, \
-                                                nidec_moving_winddown_cruise_states, nidec_plan_boost_trigger, nidec_sng_cruise_states, \
-                                                nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
+from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_CRUISE_STATES, NIDEC_LAUNCH_GAS_FULL_ACCEL, \
+                                                NIDEC_LAUNCH_LEAD_MIN_ACCEL, NIDEC_LAUNCH_PCM_SPEED_MS, NIDEC_LAUNCH_TEMPLATE_ACCEL, \
+                                                nidec_brake_winddown_allows_gas, nidec_hybrid_pcm_speed_while_braking, nidec_launch_gas, \
+                                                nidec_launch_lead, nidec_moving_winddown_cruise_states, nidec_plan_boost_trigger, \
+                                                nidec_sng_cruise_states, nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 
 
 class TestNidecPlanBoostTrigger(unittest.TestCase):
@@ -74,8 +75,19 @@ class TestNidecMovingWinddown(unittest.TestCase):
 
   def test_moving_light_brake_sets_b4_b5(self):
     self.assertEqual(nidec_moving_winddown_cruise_states(40, 5.0, True, False, False, 0.5), 48)
+    self.assertEqual(nidec_moving_winddown_cruise_states(40, 25.0, True, False, False, 0.5), 48)
     self.assertEqual(nidec_moving_winddown_cruise_states(0, 5.0, True, False, False, 0.5), 0)
     self.assertEqual(nidec_moving_winddown_cruise_states(40, 1.0, True, False, False, 0.5), 0)
+
+
+class TestNidecHybridPcmSpeedBraking(unittest.TestCase):
+  def test_zero_pcm_speed_unless_launch_flipover_bits(self):
+    self.assertEqual(nidec_hybrid_pcm_speed_while_braking(50, 0, 20.0, 30.0), 0.0)
+    self.assertEqual(nidec_hybrid_pcm_speed_while_braking(50, 8, 20.0, 30.0), 0.0)
+    self.assertAlmostEqual(nidec_hybrid_pcm_speed_while_braking(50, NIDEC_LAUNCH_CRUISE_STATES, 20.0, 30.0), 30.0)
+    self.assertAlmostEqual(nidec_hybrid_pcm_speed_while_braking(50, NIDEC_LAUNCH_CRUISE_STATES, 0.0, 30.0),
+                           NIDEC_LAUNCH_PCM_SPEED_MS)
+    self.assertAlmostEqual(nidec_hybrid_pcm_speed_while_braking(0, 0, 20.0, 30.0), 30.0)
 
 
 class TestNidecLaunchFollowsPlan(unittest.TestCase):
