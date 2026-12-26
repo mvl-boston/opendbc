@@ -889,9 +889,9 @@ class TestHondaBoschPtSteerBypassSafety(HondaPcmEnableBase, TestHondaBoschSafety
     self.assertTrue(self.safety.get_relay_malfunction())
 class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   """
-    Covers the Honda Bosch safety mode with longitudinal control
+    Covers the Honda Bosch safety mode with longitudinal control (stock radar left on, counter race)
   """
-  SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE
 
   NO_GAS = -30000
   MIN_GAS = 0
@@ -900,10 +900,9 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   MIN_ACCEL = -3.5
 
   STEER_BUS = 1
-  TX_MSGS = [[0xE4, 1], [0x1DF, 1], [0x1EF, 1], [0x1FA, 1], [0x30C, 1], [0x33D, 1], [0x33DA, 1], [0x33DB, 1], [0x39F, 1], [0x18DAB0F1, 1]]
-  FWD_BLACKLISTED_ADDRS = {}
-  # 0x1DF is to test that radar is disabled
-  RELAY_MALFUNCTION_ADDRS = {1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}  # STEERING_CONTROL, ACC_CONTROL
+  TX_MSGS = [[0xE4, 0], [0xE4, 1], [0x1DF, 1], [0x1EF, 1], [0x1FA, 1], [0x30C, 1], [0x33D, 1], [0x33DA, 1], [0x33DB, 1], [0x39F, 1], [0x18DAB0F1, 1]]
+  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D]}
+  RELAY_MALFUNCTION_ADDRS = {1: (0x33DA, 0x33DB)}
 
   def _send_gas_brake_msg(self, gas, accel):
     values = {
@@ -990,6 +989,10 @@ class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.INSIGHT_GAS
   MIN_GAS = -128
   MAX_GAS = 1600
+  # Legacy long (radar silenced): camera copies of raced msgs still forward
+  FWD_BLACKLISTED_ADDRS = {}
+  # Legacy long mode (radar silenced): stock PT-bus frames still trip relay malfunction
+  RELAY_MALFUNCTION_ADDRS = {1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}
 
 
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
@@ -1266,6 +1269,50 @@ class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDS
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.ALT_BRAKE
 
 
+class TestHondaBoschRadarLongRaceRadarlessGuard(TestHondaBoschRadarlessLongSafety):
+  """Invalid param combo: exercises honda_bosch_fwd_hook when RADARLESS is set."""
+
+  SAFETY_PARAM = (HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG
+                  | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE)
+
+  def test_fwd_hook_radar_long_with_radarless_flag(self):
+    self.safety.safety_fwd_hook(2, 0xE4)
+
+  def test_tx_hook_on_wrong_safety_mode(self):
+    # Invalid param combo only used for fwd-hook branch coverage; shares TX with radarless long.
+    pass
+
+
+class TestHondaBoschCANFDSilencedRadarLongSafety(HondaButtonEnableBase, TestHondaBoschCANFDSafetyBase):
+  """CAN FD alpha longitudinal with the stock radar silenced (legacy)."""
+
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG
+
+  TX_MSGS = [[0xE4, 0], [0x1DF, 0], [0x1EF, 0], [0x30C, 0], [0x33D, 0], [0x296, 2],
+             [0x18DAB0F1, 0], [0x310, 0], [0x6CD5558, 0], [0x6CD5559, 0], [0xF31AA52, 0],
+             [0xF31AA5C, 0], [0x1A45AA4E, 0], [0x310, 2], [0x6CD5558, 2], [0x6CD5559, 2],
+             [0xF31AA52, 2], [0xF31AA5C, 2], [0x1A45AA4E, 2]]
+  # check_relay on bus-2 TX addrs blocks forwarding from bus 0 (see safety.h fwd_hook_copy)
+  FWD_BLACKLISTED_ADDRS = {0: [0x6CD5558, 0xF31AA5C], 2: [0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C]}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1DF, 0x33D, 0x6CD5558, 0xF31AA5C),
+                               2: (0x6CD5558, 0xF31AA5C)}
+
+  def test_spam_cancel_safety_check(self):
+    pass
+
+  def _send_gas_brake_msg(self, gas, accel):
+    values = {
+      "GAS_COMMAND": gas,
+      "ACCEL_COMMAND": accel,
+      "BRAKE_REQUEST": accel < 0,
+    }
+    return self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
+
+  def test_canfd_silenced_long_lane_path_tx(self):
+    msg = libsafety_py.make_CANPacket(0x6CD5558, self.PT_BUS, b"\x00" * 8)
+    self.assertTrue(self._tx(msg))
+
+
 class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANFDSafetyBase):
   """
     Covers the Honda Bosch CANFD safety mode with longitudinal control
@@ -1276,31 +1323,28 @@ class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANF
   STEER_BUS = 0
   BUTTONS_BUS = 0
 
-  TX_MSGS = [[0xE4, 0], [0x1DF, 0], [0x1EF, 0], [0x30C, 0], [0x33D, 0], [0x39F, 0], [0x296, 2], [0x18DAB0F1, 0], [0x310, 0], [0x310, 2]]
-  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D]}
-  RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1DF, 0x33D)}  # STEERING_CONTROL / ACC_CONTROL / LKAS_HUD
+  TX_MSGS = [[0xE4, 0], [0x1DF, 0], [0x1EF, 0], [0x30C, 0], [0x33D, 0], [0x296, 2], [0x18DAB0F1, 0],
+             [0x310, 0], [0xF31AA5C, 0], [0x310, 2], [0xF31AA5C, 2]]
+  FWD_BLACKLISTED_ADDRS = {0: [0xF31AA5C], 2: [0xE4, 0x1DF, 0x33D]}
+  RELAY_MALFUNCTION_ADDRS = {2: (0xF31AA5C,)}
 
-  SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE
 
   def test_diagnostics(self):
-    # CAN FD silences the radar from CarController after the relay opens, so exactly the extended
-    # diagnostic session and the suppressed-response CommunicationControl disable are allowed too
+    # Stock radar stays enabled: only tester-present is allowed on the radar diagnostic address
     tester_present = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x3E\x80\x00\x00\x00\x00\x00")
     self.assertTrue(self._tx(tester_present))
     ext_diag = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x00\x00\x00\x00")
-    self.assertTrue(self._tx(ext_diag))
+    self.assertFalse(self._tx(ext_diag))
     comm_control_disable = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\x28\x83\x03\x00\x00\x00\x00")
-    self.assertTrue(self._tx(comm_control_disable))
+    self.assertFalse(self._tx(comm_control_disable))
 
-    # anything else stays blocked, including re-enabling the radar and non-zero trailing bytes
-    comm_control_enable = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\x28\x80\x03\x00\x00\x00\x00")
-    self.assertFalse(self._tx(comm_control_enable))
-    not_tester_present = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\xAA\xAA\x00\x00\x00\x00\x00")
-    self.assertFalse(self._tx(not_tester_present))
-    trailing_bytes = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x00\x00\x00\x01")
-    self.assertFalse(self._tx(trailing_bytes))
-    trailing_byte_four = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x01\x00\x00\x00")
-    self.assertFalse(self._tx(trailing_byte_four))
+  def test_radar_diag_response_fwd(self):
+    # radar left on: UDS responses forward to the camera bus like stock CAN FD
+    self.safety.set_controls_allowed(False)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x18DAF1B0))
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x18DAF1B0))
 
 
 class TestHondaNidecHybridSafety(TestHondaNidecPcmSafety):

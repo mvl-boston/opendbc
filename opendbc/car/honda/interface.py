@@ -2,9 +2,8 @@
 import numpy as np
 from opendbc.car import get_safety_config, structs, uds
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.disable_ecu import disable_ecu, clear_all_dtcs, clear_ecu_dtcs
 from opendbc.car.honda.hondacan import CanBus
-from opendbc.car.honda.values import CarControllerParams, HondaFlags, CAR, HondaSafetyFlags, HONDA_BOSCH, HONDA_BOSCH_CANFD, HONDA_BOSCH_RADARLESS
+from opendbc.car.honda.values import CarControllerParams, HondaFlags, CAR, HondaSafetyFlags, HONDA_BOSCH, HONDA_BOSCH_CANFD
 from opendbc.car.honda.carcontroller import CarController
 from opendbc.car.honda.carstate import CarState
 from opendbc.car.honda.radar_interface import RadarInterface
@@ -279,6 +278,8 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NIDEC_ALT.value
     if ret.openpilotLongitudinalControl and ret.flags & HondaFlags.BOSCH:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_LONG.value
+      if not (ret.flags & HondaFlags.BOSCH_RADARLESS):
+        ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_RADAR_LONG_RACE.value
     if ret.flags & HondaFlags.BOSCH_RADARLESS:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RADARLESS.value
     if candidate == CAR.ACURA_INTEGRA:
@@ -289,9 +290,9 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
     if candidate == CAR.HONDA_INSIGHT:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.INSIGHT_GAS.value
-    # Only with stock ACC: with openpilot longitudinal the radar is disabled and STEERING_CONTROL already
-    # goes straight to the powertrain bus (see CanBus.lkas), so there is no radar copy to race
-    if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not ret.openpilotLongitudinalControl:
+    # Stock ACC, or alpha long with the radar left on (see radar_counter_race.py)
+    if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and (not ret.openpilotLongitudinalControl or
+        (ret.openpilotLongitudinalControl and not (ret.flags & HondaFlags.BOSCH_RADARLESS))):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
@@ -416,32 +417,8 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def init(CP, CP_SP, can_recv, can_send, communication_control=None):
-    if CP.carFingerprint in (HONDA_BOSCH - HONDA_BOSCH_RADARLESS) and CP.openpilotLongitudinalControl:
-      if communication_control is None and CP.carFingerprint in HONDA_BOSCH_CANFD:
-        # CAN FD: only clear DTCs here; the radar silencing itself is deferred to CarController until
-        # the comma relay is confirmed open. init() runs while the panda is still in the ELM327 safety
-        # mode, and silencing the radar from here raced the safety-mode switch: openpilot's replacement
-        # ACC_CONTROL stream was blocked until the switch landed, and whenever that took longer than
-        # ~110 ms the brake module (VSA) latched CRUISE_FAULT (accFaulted) for the entire drive.
-        #
-        # The brake module latches a radar lost-communication DTC when the radar goes silent for more
-        # than ~0.1 s at cutover, and the DTC matures over trips (Honda two-trip detection): once it is
-        # confirmed from a previous drive, the very next comm-loss detection trips
-        # BRAKE_MODULE.CRUISE_FAULT ~0.16 s after the radar is silenced. Broadcast-clear stored DTCs on
-        # all ECUs (powertrain and camera buses) every drive so the maturation counter is reset, and
-        # clear the radar's own stored DTCs so codes accumulated while it was disabled don't re-fault a
-        # later drive. Clearing must precede the radar silence because a DTC clear can take an ECU
-        # several hundred ms to process.
-        # NOTE: ELM327 safety mode allows the 29-bit functional diagnostic address on every bus, so the
-        # broadcast needs no TX allowlist entry in the car safety mode.
-        clear_all_dtcs(can_send, [CanBus(CP).pt, CanBus(CP).camera])
-        clear_ecu_dtcs(can_recv, can_send, bus=CanBus(CP).pt, addr=0x18DAB0F1)
-      else:
-        # 0x80 silences response
-        if communication_control is None:
-          communication_control = bytes([uds.SERVICE_TYPE.COMMUNICATION_CONTROL, 0x80 | uds.CONTROL_TYPE.DISABLE_RX_DISABLE_TX,
-                                         uds.MESSAGE_TYPE.NORMAL_AND_NETWORK_MANAGEMENT])
-        disable_ecu(can_recv, can_send, bus=CanBus(CP).pt, addr=0x18DAB0F1, com_cont_req=communication_control)
+    # Alpha longitudinal on Bosch radar cars leaves the stock radar enabled (see radar_counter_race.py).
+    pass
 
   @staticmethod
   def deinit(CP, can_recv, can_send):

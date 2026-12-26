@@ -254,7 +254,8 @@ class TestCarController(unittest.TestCase):
   def test_safety_param_only_with_stock_acc(self):
     for car in BYPASS_CARS:
       self.assertTrue(self._interface(car, False).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
-      self.assertFalse(self._interface(car, True).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
+      # alpha longitudinal keeps the radar on and also races steering on the powertrain bus
+      self.assertTrue(self._interface(car, True).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
     self.assertFalse(self._interface(CAR.HONDA_ACCORD, False).CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.BOSCH_PT_STEER_BYPASS)
 
   def test_steering_control_sent_on_both_buses_tracking_the_radar(self):
@@ -301,15 +302,18 @@ class TestCarController(unittest.TestCase):
       self.assertFalse(CP.openpilotLongitudinalControl)
       self.assertAlmostEqual(CP.minSteerSpeed, low, places=7, msg=car)
 
-  def test_no_bypass_with_openpilot_longitudinal(self):
+  def test_bypass_with_openpilot_longitudinal_radar_race(self):
     CI = self._interface(CAR.HONDA_ODYSSEY_5G_MMR, alpha_long=True)
-    self.assertIsNone(CI.CC.pt_steer_bypass)
+    self.assertIsNotNone(CI.CC.pt_steer_bypass)
+    self.assertTrue(CI.CC.radar_long_race)
     CC = structs.CarControl()
     CC.enabled = True
     CC.latActive = True
     CI.update([])
     _, can_sends = CI.apply(CC.as_reader(), structs.CarControlSP(), 0)
-    self.assertEqual(len([m for m in can_sends if m[0] == STEERING_CONTROL]), 1)
+    steer = [m for m in can_sends if m[0] == STEERING_CONTROL]
+    self.assertEqual(len(steer), 2)
+    self.assertEqual([m[2] for m in steer], [1, 0])
 
 
 if __name__ == "__main__":

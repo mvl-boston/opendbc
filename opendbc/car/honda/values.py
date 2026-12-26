@@ -91,6 +91,8 @@ class HondaSafetyFlags(IntFlag):
   INSIGHT_GAS = 256
   # Bosch stock ACC: STEERING_CONTROL is also sent directly on the powertrain bus (see radar_steer_bypass.py)
   BOSCH_PT_STEER_BYPASS = 512
+  # Bosch alpha longitudinal with the stock radar left on: race radar counters on the powertrain bus
+  BOSCH_RADAR_LONG_RACE = 1024
 
 
 class HondaFlags(IntFlag):
