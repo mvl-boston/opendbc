@@ -321,6 +321,7 @@ class CarState(CarStateBase, CarStateExt):
       ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
       self.acc_hud = cp_cam.vl["ACC_HUD"]
       self.stock_brake = cp_cam.vl["BRAKE_COMMAND"]
+      self.lkas_hud = cp_cam.vl["LKAS_HUD"]
       # ENGINE_DATA and POWERTRAIN_DATA both carry ENGINE_RPM; MDX 3G hybrid only populates POWERTRAIN_DATA.
       self.engine_rpm = max(cp.vl["ENGINE_DATA"]["ENGINE_RPM"], cp.vl["POWERTRAIN_DATA"]["ENGINE_RPM"])
       gas_pedal_2_seen = cp.message_states.get(304) is not None and len(cp.message_states[304].timestamps) > 0
@@ -333,7 +334,7 @@ class CarState(CarStateBase, CarStateExt):
         self.car_gas = cp.vl["GAS_PEDAL"]["CAR_GAS"]
       else:
         self.car_gas_available = False
-    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD) or self.CP.carFingerprint == CAR.ACURA_RLX:
+    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
       self.lkas_hud = cp_cam.vl["LKAS_HUD"]
     if self.CP.flags & HondaFlags.BOSCH_CANFD:
       # The radar emits low-rate "tick reference" messages that keep running even while the radar's
