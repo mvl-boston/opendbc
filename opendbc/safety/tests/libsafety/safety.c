@@ -392,6 +392,31 @@ int get_gas_interceptor_prev(void){
   return safety.gas_interceptor_prev;
 }
 
+uint8_t safety_test_get_counter(const CANPacket_t *msg) {
+  const safety_hooks *hooks = safety_setup.current_hooks;
+  if ((hooks == NULL) || (hooks->get_counter == NULL)) {
+    return 0U;
+  }
+  return hooks->get_counter(msg);
+}
+
+void safety_test_rx_hook(const CANPacket_t *msg) {
+  const safety_hooks *hooks = safety_setup.current_hooks;
+  if ((hooks != NULL) && (hooks->rx != NULL)) {
+    SAFETY_RUN(hooks->rx(msg));
+  }
+}
+
+bool safety_test_tx_hook(CANPacket_t *msg) {
+  const safety_hooks *hooks = safety_setup.current_hooks;
+  if ((hooks == NULL) || (hooks->tx == NULL)) {
+    return false;
+  }
+  bool ret = false;
+  SAFETY_RUN(ret = hooks->tx(msg));
+  return ret;
+}
+
 // a deeper frame of junk on the stack the next call at this depth reuses
 void dirty_stack(void){
   volatile uint8_t junk[4096];
