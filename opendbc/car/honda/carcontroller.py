@@ -1320,6 +1320,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     speed_control = 0 if self.CP.flags & HondaFlags.BOSCH else self.launch_active
     if (self.CP.flags & HondaFlags.BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl:
       if self.radar_long_race:
+        # Panda buffers ACC_HUD on the PT bus (CAN FD: bus 0); wire counter/timing from firmware.
         assert self.acc_hud_race is not None
         self.acc_hud_race.update(CS.radar_acc_hud_counters)
         acc_hud_counter = self.acc_hud_race.next_counter()
@@ -1340,6 +1341,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           acc_hud_pcm_accel = self.new_accel if self.CP.openpilotLongitudinalControl and not (self.CP.flags & HondaFlags.BOSCH) and \
                               not self.CP_SP.enableGasInterceptor and not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL) else pcm_accel
           if self.radar_long_race and not (self.CP.flags & HondaFlags.BOSCH_CANFD):
+            # Bosch A (classic): ACC_HUD on PT bus 1; panda races 0x30C like 0x1DF.
             assert self.acc_hud_race is not None
             self.acc_hud_race.update(CS.radar_acc_hud_counters)
             acc_hud_counter = self.acc_hud_race.next_counter()
@@ -1376,6 +1378,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       lkas_packer = self.pt_lkas_hud_packer if self.radar_long_race else self.packer
       lkas_hud_counter = None
       if self.radar_long_race:
+        # Panda races LKAS_HUD on the PT bus (5- or 8-byte); CAN FD mirror from firmware.
         assert self.lkas_hud_race is not None
         self.lkas_hud_race.update(CS.radar_lkas_hud_counters)
         lkas_hud_counter = self.lkas_hud_race.next_counter()
