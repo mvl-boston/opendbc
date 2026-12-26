@@ -1,17 +1,22 @@
 import unittest
 
 from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_GAS_FULL_ACCEL, NIDEC_LAUNCH_LEAD_MIN_ACCEL, \
-                                                NIDEC_LAUNCH_TEMPLATE_ACCEL, nidec_launch_gas, nidec_launch_lead, nidec_plan_boost_trigger, \
-                                                nidec_sng_cruise_states, nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
+                                                NIDEC_LAUNCH_TEMPLATE_ACCEL, nidec_brake_winddown_allows_gas, nidec_launch_gas, nidec_launch_lead, \
+                                                nidec_moving_winddown_cruise_states, nidec_plan_boost_trigger, nidec_sng_cruise_states, \
+                                                nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 
 
 class TestNidecPlanBoostTrigger(unittest.TestCase):
   def test_rising_positive_plan_in_brake_tail_arms(self):
     self.assertTrue(nidec_plan_boost_trigger(0.04, True, 40, True))
 
-  def test_mid_hold_never_arms(self):
-    self.assertFalse(nidec_plan_boost_trigger(0.04, True, NIDEC_HOLD_BRAKE_LO, True))
-    self.assertFalse(nidec_plan_boost_trigger(-0.01, True, NIDEC_HOLD_BRAKE_LO, True))
+  def test_standstill_mid_hold_never_arms(self):
+    self.assertFalse(nidec_plan_boost_trigger(0.04, True, NIDEC_HOLD_BRAKE_LO, True, 0.0))
+    self.assertFalse(nidec_plan_boost_trigger(-0.01, True, NIDEC_HOLD_BRAKE_LO, True, 0.0))
+
+  def test_moving_heavy_brake_arms_with_positive_plan(self):
+    self.assertTrue(nidec_plan_boost_trigger(0.5, True, 120, False, 5.0))
+    self.assertFalse(nidec_plan_boost_trigger(-0.01, True, 120, False, 5.0))
 
   def test_stop_hold_needs_a_positive_plan(self):
     self.assertFalse(nidec_plan_boost_trigger(-0.01, True, 40, True))
@@ -56,6 +61,21 @@ class TestNidecSngCruiseStates(unittest.TestCase):
   def test_moving_cruise_clears(self):
     st, _, _ = nidec_sng_cruise_states(0, 0, 3.0, True, False, False, 0)
     self.assertEqual(st, 0)
+
+
+class TestNidecMovingWinddown(unittest.TestCase):
+  def test_gas_allowed_moving_with_brake_and_positive_plan(self):
+    self.assertTrue(nidec_brake_winddown_allows_gas(120, 5.0, False, False, 0.6))
+    self.assertFalse(nidec_brake_winddown_allows_gas(120, 5.0, False, False, 0.0))
+    self.assertFalse(nidec_brake_winddown_allows_gas(120, 5.0, True, False, 0.6))
+
+  def test_standstill_hold_blocks_heavy_brake_gas(self):
+    self.assertFalse(nidec_brake_winddown_allows_gas(NIDEC_HOLD_BRAKE_LO, 0.0, True, False, 0.6))
+
+  def test_moving_light_brake_sets_b4_b5(self):
+    self.assertEqual(nidec_moving_winddown_cruise_states(40, 5.0, True, False, False, 0.5), 48)
+    self.assertEqual(nidec_moving_winddown_cruise_states(0, 5.0, True, False, False, 0.5), 0)
+    self.assertEqual(nidec_moving_winddown_cruise_states(40, 1.0, True, False, False, 0.5), 0)
 
 
 class TestNidecLaunchFollowsPlan(unittest.TestCase):

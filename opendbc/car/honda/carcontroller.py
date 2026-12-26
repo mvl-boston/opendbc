@@ -27,7 +27,8 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 nidec_brake_no_release, nidec_brake_scale, \
                                                 nidec_launch_gas, nidec_launch_lead, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_PCM_SPEED_MS, \
                                                 NIDEC_SNG_CRUISE_V_EGO, \
-                                                nidec_plan_boost_trigger, nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
+                                                nidec_brake_winddown_allows_gas, nidec_moving_winddown_cruise_states, nidec_plan_boost_trigger, \
+                                                nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
                                                 nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.lateral_model import HondaLateralModel
 
@@ -1303,6 +1304,10 @@ class CarController(CarControllerBase):
             sng_cruise_states, sng_set_me_x00, self.nidec_sng_ramp_frames = nidec_sng_cruise_states(
               float(apply_brake), float(self.apply_brake_last), CS.out.vEgo, CC.longActive,
               CS.out.standstill, self.launch_active, self.nidec_sng_ramp_frames)
+            if sng_cruise_states == 0:
+              sng_cruise_states = nidec_moving_winddown_cruise_states(
+                float(apply_brake), CS.out.vEgo, CC.longActive, self.launch_active, CS.out.standstill,
+                float(actuators.accel))
             if sng_cruise_states == 0 and CC.longActive:
               sng_set_me_x00_2 = 1
 
@@ -1317,9 +1322,12 @@ class CarController(CarControllerBase):
           # point; platforms without GAS_PEDAL_2 keep the old zeroing since there is nothing
           # to mirror. (A previous branch here set 198 during gasPressed and was immediately
           # overwritten by the zeroing below — dead code, removed.)
-          if (apply_brake >= NIDEC_HOLD_BRAKE_LO) or (CS.out.gasPressed and not CS.car_gas_available):
+          winddown_gas = nidec_brake_winddown_allows_gas(float(apply_brake), CS.out.vEgo, CS.out.standstill,
+                                                       self.launch_active, float(actuators.accel))
+          if ((apply_brake >= NIDEC_HOLD_BRAKE_LO and not winddown_gas) or
+              (CS.out.gasPressed and not CS.car_gas_available)):
             self.new_accel = 0
-          if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO:
+          if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO and not winddown_gas:
             pcm_speed = 0.0
 
           # openpilot brake release: the guard above held the wire at 0 for the whole brake
@@ -1331,8 +1339,10 @@ class CarController(CarControllerBase):
           # speedfactor_low growth fuel came from the 13% of ticks in these windows; the
           # average_factor learner saw 3.5x its usual downward per-tick pressure there).
           # Launch windows own their own release and open the window at exit.
-          if (self.apply_brake_last > 0) and (apply_brake == 0) and CC.longActive and (not self.launch_active):
-            self.gas_recovery_ticks = 200
+          if CC.longActive and (not self.launch_active) and (self.apply_brake_last > 0):
+            exited_hold = (self.apply_brake_last >= NIDEC_HOLD_BRAKE_LO) and (apply_brake < NIDEC_HOLD_BRAKE_LO)
+            if apply_brake == 0 or (exited_hold and winddown_gas):
+              self.gas_recovery_ticks = 200
 
           if not set_speed_governed:
             self.gas_factors_nomaxspeed = dict(self.gas_factors)
@@ -1354,9 +1364,11 @@ class CarController(CarControllerBase):
               self.plan_accel_negative = (plan_accel < -1e-5)
               self.plan_accel = plan_accel
 
-          if nidec_plan_boost_trigger(self.plan_accel, self.plan_accel_rising, apply_brake, CS.out.standstill):
+          if nidec_plan_boost_trigger(self.plan_accel, self.plan_accel_rising, apply_brake, CS.out.standstill,
+                                      CS.out.vEgo):
             self.nidec_gas_boost = True
-          if (not CC.longActive) or self.launch_active or (apply_brake >= NIDEC_HOLD_BRAKE_LO) or \
+          heavy_hold = (apply_brake >= NIDEC_HOLD_BRAKE_LO) and not winddown_gas
+          if (not CC.longActive) or self.launch_active or heavy_hold or \
               ((CS.out.aEgo >= actuators.accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
               self.plan_accel_negative:
             self.nidec_gas_boost = False
@@ -1368,7 +1380,7 @@ class CarController(CarControllerBase):
           self.apply_brake_last = apply_brake
           self.brake = apply_brake / self.params.NIDEC_BRAKE_MAX
 
-          if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO:
+          if apply_brake >= NIDEC_HOLD_BRAKE_LO and CS.out.vEgo < NIDEC_SNG_CRUISE_V_EGO and not winddown_gas:
             pcm_speed = 0.0
             self.new_accel = 0
 
