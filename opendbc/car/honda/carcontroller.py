@@ -23,7 +23,7 @@ from opendbc.car.honda import hud_objects
 from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SCALE, NIDEC_BRAKE_BANDS, NIDEC_BRAKE_COAST_KEYS, \
                                                 NIDEC_BRAKE_GAIN_KEYS, NIDEC_BRAKE_GAIN_LEGACY_BAND, \
                                                 NidecAccelValid, NidecBrakeCoast, NidecBrakeGain, nidec_band_weights as band_weights, \
-                                                nidec_brake_coast_error, nidec_brake_floor, nidec_brake_gain_error, nidec_brake_guard, nidec_brake_low_speed, \
+                                                nidec_brake_coast_error, nidec_brake_floor, nidec_brake_gain_error, nidec_brake_guard, \
                                                 nidec_brake_no_release, nidec_brake_scale, \
                                                 nidec_launch_gas, nidec_launch_lead, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_PCM_SPEED_MS, \
                                                 NIDEC_SNG_CRUISE_V_EGO, \
