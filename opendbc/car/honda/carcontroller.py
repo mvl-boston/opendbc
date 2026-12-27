@@ -1,11 +1,11 @@
 import math
 import threading
+import time
 from collections import deque
 from queue import Empty, Queue
 
 import numpy as np
 from openpilot.common.params import Params
-
 from opendbc.car.common.conversions import Conversions as CV
 
 from opendbc.can import CANPacker
@@ -17,6 +17,8 @@ from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import lane_path
 from opendbc.car.honda import hud_objects
 from opendbc.car.honda.nidec_long_helpers import nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
+from opendbc.car.honda.radar_steer_bypass import RadarSteerBypass
+from opendbc.car.honda.lateral_model import HondaLateralModel
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -205,28 +207,53 @@ def band_weights(bands, v_ego):
 
 
 class HondaParamWriter:
+  # Each Params.put is write + fsync + rename + fsync(dir); the dir fsync forces an ext4 journal
+  # commit that first flushes every dirty page in the filesystem (loggerd's buffered video). The
+  # band learners grew the per-minute flush to ~33 keys, and firing those back-to-back is ~66
+  # fsyncs in one burst that other synchronous params users (hardwared, mapd) then wait behind.
+  # Writes are paced one key per PARAM_WRITE_SPACING and unchanged values are skipped.
+  PARAM_WRITE_SPACING = 1.0  # s
+
   def __init__(self):
     self._params = Params()
     self._queue = Queue()
+    self._written: dict[str, float] = {}
     self._thread = threading.Thread(target=self._run, name="honda-param-writer", daemon=True)
     self._thread.start()
 
   def put_many(self, values):
     self._queue.put({key: float(value) for key, value in values.items()})
 
+  def _drain(self, pending, block):
+    # Collapse queued snapshots so delayed writes keep only the newest value per key.
+    try:
+      if block:
+        pending.update(self._queue.get())
+      while True:
+        pending.update(self._queue.get_nowait())
+    except Empty:
+      pass
+
   def _run(self):
+    pending: dict[str, float] = {}
     while True:
-      pending = self._queue.get()
+      self._drain(pending, block=not pending)
 
-      # Collapse queued snapshots so delayed writes keep only the newest value per key.
+      key, value = next(iter(pending.items()))
+      del pending[key]
+      if self._written.get(key) == value:
+        continue
+
+      # block=True keeps the pacing on the disk op itself rather than on a handoff to the
+      # C++ async queue, which would re-create the burst
+      # a key that is not registered in this openpilot build must not take the writer thread
+      # down with it (every other learned value would silently stop persisting)
       try:
-        while True:
-          pending.update(self._queue.get_nowait())
-      except Empty:
+        self._params.put(key, value, block=True)
+        self._written[key] = value
+      except Exception:
         pass
-
-      for key, value in pending.items():
-        self._params.put(key, value)
+      time.sleep(self.PARAM_WRITE_SPACING)
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -237,10 +264,21 @@ class CarController(CarControllerBase):
     self.hud_object_author = hud_objects.HudObjectAuthor()
     self.lane_path_fitter = lane_path.LanePathFitter()
     self.dash_lane = lane_path.DashLane([lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS, 0.0, False, False)
+    self.lane_tx_offsets = None
     self.lkas_hud_key = None
     self.lkas_state_change_frames = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
+
+    # Stock-ACC steering bypass (see radar_steer_bypass.py): STEERING_CONTROL is also sent straight to the EPS on
+    # the powertrain bus, carrying the counter the radar is about to use. That frame pins its counter, which
+    # reseeds the packer's running counter for 0xE4, so it gets a packer of its own: the bus-0 stream towards the
+    # radar must keep its own continuous counter or the radar rejects it.
+    self.pt_steer_bypass = None
+    if CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and not CP.openpilotLongitudinalControl:
+      self.pt_steer_bypass = RadarSteerBypass()
+      self.pt_steer_packer = CANPacker(dbc_names[Bus.pt])
+      self.pt_steer_last_request = False
 
     self.braking = False
     self.brake_steady = 0.
@@ -254,6 +292,7 @@ class CarController(CarControllerBase):
     self.gas = 0.0
     self.brake = 0.0
     self.last_torque = 0.0
+    self.steer_limit = 1.0                 # normalized |torque| bound in force this tick (lat_model.wire_limit)
     self.bosch_last_gas = 0
     self.last_applied_brake = 0.0
 
@@ -417,6 +456,13 @@ class CarController(CarControllerBase):
     self.launch_err_n = 0
     self.launch_ceiling_ticks = 0
 
+    # speed-dependent lateral plant model (see lateral_model.py): identifies m/s^2 per unit wire torque
+    # online and adds a feedforward correction to the torque controller's request. Every table starts from
+    # the car's own torque tune (a linear plant at latAccelFactor, a linear EPS) and is learned on the car;
+    # nothing is seeded per car.
+    self.lat_model = HondaLateralModel(CP.lateralTuning.torque.latAccelFactor if CP.lateralTuning.which() == 'torque' else 0.0,
+                                       Params().get)
+
     self.latFactors = {
       "05": 1.0 if (Params().get("HondaLatAccelFactor05Params") is None) else Params().get("HondaLatAccelFactor05Params"),
       "10": 1.0 if (Params().get("HondaLatAccelFactor10Params") is None) else Params().get("HondaLatAccelFactor10Params"),
@@ -539,13 +585,24 @@ class CarController(CarControllerBase):
       if not (self.CP.flags & HondaFlags.BOSCH):
         self.nidec_pid.reset()
 
-    # *** rate limit steer ***
-    limited_torque = rate_limit(actuators.torque, self.last_torque, -self.params.STEER_DELTA_DOWN * DT_CTRL,
-                                self.params.STEER_DELTA_UP * DT_CTRL)
-    if (self.CP.carFingerprint == CAR.ACURA_MDX_3G) and \
-        (self.apply_brake_last > 0 or self.new_accel < 1e-5): # lower steer limits while braking
-      brake_limit = float(233.0 / self.params.STEER_MAX)
-      limited_torque = float(np.clip(limited_torque, -brake_limit, brake_limit))
+    # *** add the plant model's feedforward correction, then bound the wire ***
+    # self.last_torque is what actually went to the EPS last tick (wire limits applied); the model
+    # regresses measured lateral accel on it to identify the car's gain.
+    # steeringAngleDeg / steeringRateDeg share the wire's sign (a positive actuators.torque turns the angle
+    # positive); the response-shape learner regresses on them
+    steer_torque = self.lat_model.update(actuators.torque, self.last_torque, CC.latActive, CS.steer_control_active,
+                                         CS.out.steeringPressed, CS.out.vEgo, actuators.curvature, CC.currentCurvature,
+                                         CS.out.steeringAngleDeg, CS.out.steeringRateDeg)
+    # ISO 11270 lateral jerk / lateral accel, applied in lateral-accel space through the identified speed
+    # gain (see lateral_model.limit). This replaces the fixed STEER_DELTA torque rate, which was the same
+    # jerk target evaluated with one linear gain for every speed: at town speeds it held the wheel's
+    # return to center to a fraction of the ISO rate, on the highway it allowed more than the ISO rate.
+    # The result is the wire: the request (effective torque) mapped through the inverse of the EPS's learned
+    # response shape, bounded where the EPS stops answering.
+    limited_torque = self.lat_model.limit(steer_torque, self.last_torque, CS.out.vEgo)
+    # the bound in force on the wire: learned dead band (plus probe band); steer_maxed reports against it
+    self.steer_limit = self.lat_model.wire_limit
+    limited_torque = float(np.clip(limited_torque, -self.steer_limit, self.steer_limit))
     self.last_torque = limited_torque if CS.steer_control_active else 0.0
 
     # *** apply brake hysteresis ***
@@ -653,6 +710,21 @@ class CarController(CarControllerBase):
         can_sends.append((addr, dat, self.CAN.camera))
 
     # Send steering command.
+    if self.pt_steer_bypass is not None:
+      # Panda firmware buffers bus-1 STEERING_CONTROL and triggers TX immediately after each radar
+      # 0xE4 RX (stamping radar_counter + 1) to avoid CAN bus-1 collisions. Only send on bus 1 while
+      # actively steering below ~75 kph (plus one clear frame on exit to drop the panda buffer immediately).
+      pt_bypass_active = CC.latActive and CS.out.vEgo < self.params.PT_STEER_BYPASS_MAX_VEGO
+      if pt_bypass_active or self.pt_steer_last_request:
+        feedback_valid = CS.steer_status == "NORMAL" and not CS.out.steeringPressed and \
+                         CS.out.vEgo > self.params.STEER_GLOBAL_MIN_SPEED
+        self.pt_steer_bypass.update(CS.radar_steer_counters, self.pt_steer_last_request, CS.steer_control_active, feedback_valid)
+        pt_counter = self.pt_steer_bypass.next_counter()
+        can_sends.append(hondacan.create_steering_control(self.pt_steer_packer, self.CAN, apply_torque if pt_bypass_active else 0,
+                                                          pt_bypass_active, self.tja_control,
+                                                          bus=self.CAN.pt, counter=pt_counter))
+        self.pt_steer_bypass.sent(pt_counter)
+      self.pt_steer_last_request = pt_bypass_active
     can_sends.append(hondacan.create_steering_control(self.packer, self.CAN, apply_torque, CC.latActive, self.tja_control))
 
     wind_brake_ms2 = np.interp(CS.out.vEgo, [0.0, 13.4, 22.4, 31.3, 40.2], [0.000, 0.049, 0.136, 0.267, 0.441]) # in m/s2 units
@@ -1090,7 +1162,7 @@ class CarController(CarControllerBase):
               learn_speed = 50
             if gas_error != 0.0 and gas_pedal_force > 0:
               self.gasfactor = np.clip(self.gasfactor + gas_error / learn_speed * gas_pedal_force, 0.01, 3.0)
-            if (-0.5 < gas_pedal_force - self.gasalpha < 0.1) and (CS.out.vEgo > 1.0):
+            if (-0.5 < gas_pedal_force - self.gasalpha < 0.1) and (CS.out.vEgo > 1.0) and (gas_pedal_force > 0):
               self.gasalpha = float(np.clip(self.gasalpha + gas_error / learn_speed / 10.0, 0.0, 0.4))
             if gas_error != 0.0 and (not CS.out.brakePressed) and (CS.out.vEgo > 0.0):
               if self.CP.carFingerprint in (CAR.ACURA_RDX_3G, CAR.ACURA_RDX_3G_MMR): # Faster reaction
@@ -1203,10 +1275,11 @@ class CarController(CarControllerBase):
 
       steering_available = CS.out.cruiseState.available and CS.out.vEgo > max(self.params.STEER_GLOBAL_MIN_SPEED, self.CP.minSteerSpeed)
       reduced_steering = CS.out.steeringPressed
-      if self.CP.flags & HondaFlags.BOSCH:
-        steer_maxed = abs(apply_torque) >= self.params.STEER_MAX
-      else:
-        steer_maxed = (abs(apply_torque) >= self.params.STEER_MAX) or not (CS.steer_control_active)
+      # against the bound actually in force, so the lane lines go grey when the EPS ceiling is what is
+      # holding the wire, not only at STEER_MAX. int() mirrors apply_torque's truncation.
+      steer_maxed = abs(apply_torque) >= int(self.steer_limit * self.params.STEER_MAX)
+      if not (self.CP.flags & HondaFlags.BOSCH):
+        steer_maxed = steer_maxed or not CS.steer_control_active
 
       lkas_state_change = None
       if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
@@ -1240,7 +1313,7 @@ class CarController(CarControllerBase):
          and not CS.stock_acc_alive)):
       leads = hud_objects.leads_from_model(self.model, CS.out.vEgo)
       lead = leads[0]
-      lead_d = lead.dRel if lead.status else 0.0  # extend the lane out to the lead (0 = no lead)
+      lead_d = lead.dRel if lead.status else 0.0  # lane draw length is speed-based only (see dash_reach_from_speed)
       canfd = self.CP.flags & HondaFlags.BOSCH_CANFD
       self.dash_lane = self.lane_path_fitter.update(self.model, CS.out.vEgo, lead_d, canfd)
       # Important: same mux for lane_path and hud_objects. Lane display freezes if muxes don't match.
@@ -1254,6 +1327,11 @@ class CarController(CarControllerBase):
       else:
         mux = lane_path.MUX_CYCLE[(self.frame // 2) % len(lane_path.MUX_CYCLE)]
         lane_offsets = self.dash_lane.offsets
+      # One sweep of the path's indices takes 10 ticks: send every index of a sweep from the same fit, so a
+      # fast change (a lane handover) never leaves the dash holding two different lanes at different distances.
+      if self.lane_tx_offsets is None or (mux - 1) % 16 == 0:
+        self.lane_tx_offsets = lane_offsets
+      lane_offsets = self.lane_tx_offsets
       lane_msg = lane_path.create_lane_path(self.packer, self.CAN.lkas, lane_offsets, mux)
       can_sends.append(lane_msg)
 
@@ -1263,7 +1341,8 @@ class CarController(CarControllerBase):
       if self.CP.openpilotLongitudinalControl:
         # For OP long, replace lead car and forward rest of objects
         hud_msg = self.hud_object_author.create(self.packer, self.CAN.lkas, lead, tracks, mux, now_nanos * 1e-9,
-                                                extra_leads=leads[1:], canfd=canfd)
+                                                extra_leads=leads[1:], canfd=canfd, model=self.model,
+                                                center_lat=self.dash_lane.center)
       else:
         # For ACC, forward objects but with our mux
         hud_msg = hud_objects.forward_hud_object(self.packer, self.CAN.lkas, mux, tracks)
@@ -1280,7 +1359,8 @@ class CarController(CarControllerBase):
       # COUNTER_2 trails the packer's COUNTER (frame//20 % 4) by one. TODO: do we need the - 1 trail?
       dl = self.dash_lane
       can_sends.append(lane_path.create_lkas_hud_2(self.packer, self.CAN.lkas, (self.frame // 20 - 1) % 4,
-                                                   dl.reach, dl.lane_cross, dl.left_line, dl.right_line))
+                                                   dl.reach, dl.lane_cross, dl.left_line, dl.right_line,
+                                                   lane_width=dl.lane_width))
 
     # Radarless + CAN FD: when stock LKAS is active, the touch-steering-wheel timer/nag eventually forces an ACC
     # disengagement (on CAN FD it shows up as a brake tap from the VSA). Disable LKAS automatically and block the
@@ -1305,19 +1385,26 @@ class CarController(CarControllerBase):
                                                      CS.scm_ambient_light, self.CP, bus=self.CAN.camera))
 
     new_actuators = actuators.as_builder()
-    new_actuators.torque = self.last_torque
-    if self.CP.flags & HondaFlags.BOSCH:
-      new_actuators.speed = float(self.gasalpha)
-      new_actuators.accel = self.accel
-      new_actuators.gas = float(self.gasfactor)
-      new_actuators.brake = float(self.windfactor)
-      new_actuators.torqueOutputCan = apply_torque
-    else:
-      new_actuators.speed = float(self.nidec_pid_factor)
-      new_actuators.accel = float(self.accel)
-      new_actuators.gas = float(self.average_factor)
-      new_actuators.brake = float(self.sat_accel)
-      new_actuators.torqueOutputCan = float(self.speed_factors["low"])
+    # request plus only the limiting that actually happened (rate limiter, steer_control_active, and the part
+    # of the wire the EPS does not answer to), in effective torque, NOT the raw wire torque: controlsd freezes
+    # the torque controller's integrator whenever this differs from the request by >0.01, and torqued fits
+    # latAccelFactor to it (see lateral_model.py, "Reporting"). The effective wire torque is
+    # actuatorsOutput.torque + actuatorsOutput.brake; the raw wire is on the CAN. With the request at the
+    # unit clip and the wire at the bound in force (the EPS ceiling or STEER_MAX) the request is reported
+    # as-is: that is saturation, and
+    # reporting it as limiting kept controlsd's steer_limited_by_safety set, which stops the steerSaturated
+    # ("turn exceeds steering limit") alert from ever counting on a car with a learned response shape.
+    new_actuators.torque = self.lat_model.reported_torque(actuators.torque, steer_torque, self.last_torque, self.steer_limit)
+    # carOutput.actuatorsOutput lateral telemetry (see lateral_model.py, "Reporting"). Longitudinal CAN
+    # semantics on gas/brake/speed/accel/torqueOutputCan are not reported on this path.
+    lat = self.lat_model
+    new_actuators.gas = float(lat.gain(CS.out.vEgo))
+    new_actuators.brake = float(lat.applied_correction)
+    new_actuators.speed = float(lat.ceiling)
+    new_actuators.accel = float(lat.gain_now)
+    new_actuators.steeringAngleDeg = float(lat.shape_now)
+    new_actuators.curvature = float(lat.learner_status)
+    new_actuators.torqueOutputCan = float(apply_torque)
 
     if self.frame % 6000 == 0:
       if self.CP.flags & HondaFlags.BOSCH:
@@ -1345,6 +1432,9 @@ class CarController(CarControllerBase):
           learned_values[NIDEC_SPEED_FACTOR_KEYS[band]] = self.speed_factors[band]
           learned_values[NIDEC_SPEED_ALPHA_KEYS[band]] = self.speed_alphas[band]
         self.param_writer.put_many(learned_values)
+
+    if self.frame % 6000 == 3000:
+      self.param_writer.put_many(self.lat_model.learned_values())
 
     if self.frame % 12000 == 30 and not (self.CP.flags & HondaFlags.BOSCH):
       self.param_writer.put_many({

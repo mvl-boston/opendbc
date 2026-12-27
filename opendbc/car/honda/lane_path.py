@@ -31,42 +31,156 @@ SLEW_MAX_STEP = OFFSET_VALID_MAX / (SLEW_FULL_SCALE_SECONDS * SLEW_UPDATE_RATE_H
 D_NEAR = 2.0
 D_MAX = 100.0
 LOOKAHEAD = np.linspace(D_NEAR, D_MAX, NUM_PTS)               # look-ahead distance of each offset
-# raw units per meter of lateral (radarless dash encoding)
-GAIN_RADARLESS = 6.27 + 0.0106 * LOOKAHEAD + 0.000354 * LOOKAHEAD ** 2
-# CAN FD: fit per look-ahead index by regressing the stock radar's raw offsets against modelV2's
-# lane-center lateral over the same drive (factory ACC lanes route 3792d010590cb83a|00000107, 187
-# paired sweeps, lane-line probs >= 0.4): the stock encoding uses ~29-37 raw/m over the rendered
-# 2-55 m, ~4.6-5.1x the radarless law, which is why openpilot's lanes rendered noticeably flatter
-# than factory. Correlation with the model lateral rises 0.6 -> 0.96 with distance; the quadratic
-# below is the correlation-weighted fit of the per-index gains.
-GAIN_CANFD = 29.3 + 0.243 * LOOKAHEAD - 0.00228 * LOOKAHEAD ** 2
+
+
+@dataclass(frozen=True)
+class _HudDashCalib:
+  """Camera dash encoding vs modelV2 (meters, +left)."""
+  gain_a: float
+  gain_b: float
+  gain_c: float
+  lat_scale: float          # HUD LAT_DIST / (yRel - lane center) at lead distance
+  long_scale: float         # HUD LONG_DIST / model x
+  lane_width_default: int   # LKAS_HUD_2 LANE_WIDTH at reference lane span
+  lane_width_display_scale: float
+  dash_half_offset: float   # m, half lane width at reference mapping
+
+
+# Radarless: factory LKAS on buses 0/2 vs modelV2 on dashcam route ad9840558640c31d|00000074--7197376a05
+# (10.8k mux pairs bus0==bus2; PATH_OFFSET gain; HUD lead LAT vs lane-center offset at d).
+_RADARLESS = _HudDashCalib(
+  gain_a=6.90,
+  gain_b=-0.0136,
+  gain_c=0.000338,
+  lat_scale=0.21,
+  long_scale=1.0,
+  lane_width_default=32,
+  lane_width_display_scale=1.0,
+  dash_half_offset=1.65,
+)
+
+# CAN FD: stock radar LANE_PATH law + lead LAT_SCALE from pre-display stack (see a02b344 era
+# lane_path: factory ACC route 3792d010590cb83a|00000107 regression for gain; LAT_SCALE 0.35
+# with curve_boost on authored lanes).
+_CANFD = _HudDashCalib(
+  gain_a=29.3,
+  gain_b=0.243,
+  gain_c=-0.00228,
+  lat_scale=0.35,
+  long_scale=1.0,
+  lane_width_default=32,
+  lane_width_display_scale=1.0,
+  dash_half_offset=1.65,
+)
+
+
+def dash_calib(canfd: bool) -> _HudDashCalib:
+  return _CANFD if canfd else _RADARLESS
+
+
+def path_gain_at(d: float, canfd: bool = False) -> float:
+  c = dash_calib(canfd)
+  d = min(max(float(d), D_NEAR), D_MAX)
+  return c.gain_a + c.gain_b * d + c.gain_c * d * d
+
+
+def path_gain(canfd: bool = False):
+  """Per LOOKAHEAD index: raw PATH_OFFSET units per meter of lateral."""
+  c = dash_calib(canfd)
+  return c.gain_a + c.gain_b * LOOKAHEAD + c.gain_c * LOOKAHEAD ** 2
+
+
+# Shared names (arrays at LOOKAHEAD); call sites pass canfd into path_gain() / encode helpers.
+GAIN_RADARLESS = path_gain(False)
+GAIN_CANFD = path_gain(True)
+
 
 def curve_boost(d: float) -> float:
-  """CAN FD only: ratio of the stock-fit gain law to the radarless one at look-ahead distance d.
+  """CAN FD: ratio of stock radar gain to radarless camera gain at distance d (lead icon alignment)."""
+  return path_gain_at(d, True) / path_gain_at(d, False)
 
-  The HUD lead marker's LAT_SCALE was tuned on-car against lanes rendered with the radarless
-  (flatter) law; scaling the lead's lateral by this ratio at the lead's distance keeps the
-  marker on the lane now that CAN FD lanes carry the full stock curvature."""
+
+def hud_lat_scale(canfd: bool, d: float | None = None) -> float:
+  """Scale from meters lateral offset from lane center to HUD LAT_DIST."""
+  return dash_calib(canfd).lat_scale
+
+
+def lane_center_lateral_at(model, d: float, center_lat=None) -> float | None:
+  """Dash lane-center lateral (m, modelV2's sign: +right) at look-ahead d.
+  `center_lat` = the lane center on the dash (DashLane.center); without it, this model's dash_center_lateral()."""
+  lat = center_lat if center_lat is not None else dash_center_lateral(model)
+  if lat is None:
+    return None
   d = min(max(float(d), D_NEAR), D_MAX)
-  return (29.3 + 0.243 * d - 0.00228 * d ** 2) / (6.27 + 0.0106 * d + 0.000354 * d ** 2)
+  return float(np.interp(d, LOOKAHEAD, lat))
+
+
+def lead_lateral_offset_m(y_rel: float, d_rel: float, model, center_lat=None) -> float:
+  """Lead lateral vs the lane center we draw at the lead's distance (m, +left).
+  `y_rel` is +left, the lane center is modelV2's +right, so the two add."""
+  y0 = lane_center_lateral_at(model, d_rel, center_lat)
+  return y_rel + (y0 if y0 is not None else 0.0)
+
+
+def hud_lead_lateral_m(y_rel: float, d_rel: float, model, canfd: bool = False, center_lat=None) -> float:
+  """HUD LAT_DIST: scaled lane-relative offset (m). Dash draws this on the slewed LANE_PATH, not ego-y."""
+  return hud_lat_scale(canfd, d_rel) * lead_lateral_offset_m(y_rel, d_rel, model, center_lat)
+
+
+def hud_lead_longitudinal_m(x_rel: float, canfd: bool = False) -> float:
+  return hud_long_scale(canfd) * x_rel
+
+
+def hud_long_scale(canfd: bool) -> float:
+  return dash_calib(canfd).long_scale
 
 
 LANE_LINE_ON = 3            # LEFT_LANE / RIGHT_LANE shown value
 LANE_LENGTH_MAX_VALUE = 33  # full dash reach (have not seen/tested higher)
-LANE_WIDTH_DEFAULT = 32
+LANE_WIDTH_DEFAULT = _RADARLESS.lane_width_default
+LANE_WIDTH_MAX_VALUE = 63   # LKAS_HUD_2 LANE_WIDTH is 6 bits
+LANE_WIDTH_DISPLAY_SCALE = _RADARLESS.lane_width_display_scale
+LANE_WIDTH_MEASURE_X = 0.0  # ego-lane separation is flat enough near the bumper to use x=0
+# Typical US lane span (m): sets lane-width slew rate only, not a target clamp.
+LANE_WIDTH_TYPICAL_MIN_M = 3.0
+LANE_WIDTH_TYPICAL_MAX_M = 3.7
+WIDTH_SLEW_FULL_SCALE_SECONDS = 5.0
+DASH_HALF_OFFSET = _RADARLESS.dash_half_offset
+LANE_IDX_LEFT, LANE_IDX_RIGHT = 1, 2
+EDGE_IDX_LEFT, EDGE_IDX_RIGHT = 0, 1
+# Honda dash lane-width scalar (not PATH_OFFSET gain units): 32 at a typical US lane until calibrated.
+LANE_WIDTH_TYPICAL_LANE_M = 2.0 * DASH_HALF_OFFSET
+# Lane handover (lane change): the model re-labels the next lane as the ego lane. Its lane center then moves
+# sideways by most of a lane width over 0.3-0.5 s of uneven steps, several m/s, far faster than a car moves
+# across a lane. Stock (dashcam route 0000001b, right lane changes at 12:19:19 and 12:24:55) shows that as a
+# crossover: the old lane slides to about half a lane from the car, the whole path then moves one lane in a
+# single sweep, and the CROSSED flag of the side being crossed is set in one LKAS_HUD_2 frame, with that sweep.
+LANE_HANDOVER_NEAR_PTS = 8          # points (2-20 m) that measure the lane's sideways move: the far end is noisy
+LANE_LATERAL_MAX_RATE = 1.5         # m/s: fastest sideways lane motion drawn as a slide
+LANE_HOLD_ON_M = 0.3                # model lane this far ahead of the drawn one, and still leaving: hold
+LANE_HOLD_STEP_M = 0.25             # a sideways move per fit above this keeps the hold going
+LANE_HOLD_SETTLE_TICKS = 6          # fits without such a move (~2 model frames) before the hold is released
+LANE_HOLD_MAX_TICKS = 50
+LANE_HANDOVER_MIN_SHIFT_M = 1.5     # a released hold this far from the model's lane is a handover: cross over
+LANE_HANDOVER_MAX_SHIFT_M = 5.0     # wider than any lane: not a lane change, the path eases over instead
+LANE_CROSS_PULSE_TICKS = 10         # fits per LKAS_HUD_2 frame (50 Hz / 5 Hz): exactly one frame carries the flag
+# Stock radarless LKAS_HUD_2 LANE_LENGTH vs vEgo (dashcam route: ~1.08*v + 5, no lead or model-prob term in the fit.)
+DASH_LANE_LENGTH_SLOPE = 1.08    # LANE_LENGTH units per m/s
+DASH_LANE_LENGTH_INTERCEPT = 5.0
 
-# Dash lane (from modelV2): per-side line confidence -> lane center + draw length
-DASH_PATH_PROB_ON = 0.25         # lane-line existence prob to start drawing
-DASH_PATH_PROB_OFF = 0.10        # ... and to keep drawing (hysteresis)
-DASH_HALF_OFFSET = 1.65          # m, half lane width when only one line is confident
-DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
-DASH_PATH_LEAD_FULL_DIST = 70.0  # m lead distance for full draw length
-DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / low speed)
+
+def dash_reach_from_speed(v_ego: float) -> float:
+  """Rendered lane fraction from wheel speed only (matches stock radarless dashcam behavior)."""
+  length = int(round(DASH_LANE_LENGTH_SLOPE * float(v_ego) + DASH_LANE_LENGTH_INTERCEPT))
+  length = max(0, min(LANE_LENGTH_MAX_VALUE, length))
+  if length <= 0:
+    return 0.0
+  return length / LANE_LENGTH_MAX_VALUE
 
 
 def _encode(lat, canfd: bool):
   # lane-center lateral (m, +left) at each LOOKAHEAD -> raw offsets; stock offset = -OP lateral
-  gain = GAIN_CANFD if canfd else GAIN_RADARLESS
+  gain = path_gain(canfd)
   raw = np.clip(np.round(-gain * np.asarray(lat, dtype=float)), -OFFSET_VALID_MAX, OFFSET_VALID_MAX)
   return [int(v) for v in raw]
 
@@ -89,11 +203,7 @@ CANFD_MAX_VALID_PTS = 23
 CANFD_MIN_VALID_PTS = 6
 CANFD_IDLE_OFFSETS = [0] * CANFD_MIN_VALID_PTS + [OFFSET_UNAVAILABLE] * (NUM_PTS - CANFD_MIN_VALID_PTS)
 
-# Stock valid-point count is a linear function of ego speed alone: len = 6.74 + 0.862*vEgo (m/s), clamped
-# to [6, 23]. Fit from the factory lanes-on route (~1200 RADAR_LEAD frames vs wheel speed; residuals flat
-# against lead distance, so no lead term). At city speed this is roughly double a plain 23*vEgo/27 ramp
-# (e.g. 16 points at 38 km/h where the ramp gives 9); matching it matters because the dash never rendered
-# openpilot's shorter-than-stock paths.
+# Stock valid-point count vs vEgo on factory ACC CAN FD routes (lead distance not in the fit).
 CANFD_LEN_INTERCEPT = 6.74
 CANFD_LEN_SLOPE = 0.862  # points per m/s
 
@@ -129,14 +239,138 @@ def create_lane_path(packer, bus, offsets, mux):
   return packer.make_can_msg("LANE_PATH", bus, values)
 
 
-def create_lkas_hud_2(packer, bus, counter_2, reach=1.0, lane_cross=0, left_line=True, right_line=True):
+def encode_lane_width(width_m: float | None) -> int:
+  """Model lane width (m) -> LKAS_HUD_2 LANE_WIDTH. Scales around LANE_WIDTH_DEFAULT at typical lane width."""
+  if width_m is None or width_m <= 0.0:
+    return LANE_WIDTH_DEFAULT
+  raw = round(LANE_WIDTH_DEFAULT * LANE_WIDTH_DISPLAY_SCALE * width_m / LANE_WIDTH_TYPICAL_LANE_M)
+  return int(max(0, min(LANE_WIDTH_MAX_VALUE, raw)))
+
+
+WIDTH_SLEW_MAX_STEP = (
+  (encode_lane_width(LANE_WIDTH_TYPICAL_MAX_M) - encode_lane_width(LANE_WIDTH_TYPICAL_MIN_M))
+  / (WIDTH_SLEW_FULL_SCALE_SECONDS * SLEW_UPDATE_RATE_HZ)
+)
+
+
+def _poly_y(poly, d: float) -> float | None:
+  x = np.asarray(poly.x, dtype=float)
+  y = np.asarray(poly.y, dtype=float)
+  if x.size < 2:
+    return None
+  return float(np.interp(d, x, y))
+
+
+def _dash_model_ok(model) -> bool:
+  return (model is not None and len(model.laneLines) >= 3 and len(model.laneLineProbs) >= 3
+          and len(model.roadEdges) >= 2)
+
+
+def side_lateral_at(model, side: str, d: float) -> float | None:
+  """Lateral (m, +left) of one dash boundary at look-ahead d: ego lane line when prob > 0 and in range, else road edge."""
+  lane_i = LANE_IDX_LEFT if side == "left" else LANE_IDX_RIGHT
+  edge_i = EDGE_IDX_LEFT if side == "left" else EDGE_IDX_RIGHT
+  prob = float(model.laneLineProbs[lane_i])
+  lls, edges = model.laneLines, model.roadEdges
+  if prob > 0.0:
+    x = np.asarray(lls[lane_i].x, dtype=float)
+    if x.size >= 2 and d <= float(x.max()):
+      y = _poly_y(lls[lane_i], d)
+      if y is not None:
+        return y
+  if len(edges) > edge_i:
+    return _poly_y(edges[edge_i], d)
+  return None
+
+
+def _poly_xy(poly) -> tuple[np.ndarray, np.ndarray] | None:
+  x = np.asarray(poly.x, dtype=float)
+  if x.size < 2:
+    return None
+  return x, np.asarray(poly.y, dtype=float)
+
+
+def _side_lateral(model, side: str) -> np.ndarray | None:
+  """side_lateral_at() for every LOOKAHEAD point at once. This runs in card's 100 Hz loop, and each
+  capnp list -> numpy conversion costs far more than the interpolation, so convert each polyline once."""
+  lane_i = LANE_IDX_LEFT if side == "left" else LANE_IDX_RIGHT
+  edge_i = EDGE_IDX_LEFT if side == "left" else EDGE_IDX_RIGHT
+  lane = _poly_xy(model.laneLines[lane_i]) if float(model.laneLineProbs[lane_i]) > 0.0 else None
+  if lane is not None:
+    in_range = LOOKAHEAD <= float(lane[0].max())
+    if in_range.all():
+      return np.interp(LOOKAHEAD, *lane)
+  edges = model.roadEdges
+  edge = _poly_xy(edges[edge_i]) if len(edges) > edge_i else None
+  if edge is None:
+    return None
+  out = np.interp(LOOKAHEAD, *edge)
+  if lane is not None:
+    out[in_range] = np.interp(LOOKAHEAD[in_range], *lane)
+  return out
+
+
+def dash_boundaries(model) -> tuple[np.ndarray, np.ndarray] | None:
+  """(left, right) boundary lateral (m) at each LOOKAHEAD point; None when the model cannot cover the full path."""
+  if not _dash_model_ok(model):
+    return None
+  yl = _side_lateral(model, "left")
+  if yl is None:
+    return None
+  yr = _side_lateral(model, "right")
+  if yr is None:
+    return None
+  return yl, yr
+
+
+def dash_center_lateral(model) -> np.ndarray | None:
+  """Centerline lateral (m) at each LOOKAHEAD point; None when the model cannot cover the full path."""
+  sides = dash_boundaries(model)
+  return None if sides is None else (sides[0] + sides[1]) * 0.5
+
+
+def encode_dash_lane_path(model, canfd: bool = False, center_lat=None) -> list[int]:
+  """modelV2 -> 40 raw LANE_PATH offsets (always-on dash path with road-edge fallback)."""
+  lat = center_lat if center_lat is not None else dash_center_lateral(model)
+  if lat is None:
+    return [OFFSET_UNAVAILABLE] * NUM_PTS
+  return _encode(lat, canfd)
+
+
+def lane_width_from_model(model) -> float | None:
+  """Ego lane width (m) at LANE_WIDTH_MEASURE_X when both lane-line probs are positive."""
+  if not _dash_model_ok(model):
+    return None
+  if model.laneLineProbs[LANE_IDX_LEFT] <= 0.0 or model.laneLineProbs[LANE_IDX_RIGHT] <= 0.0:
+    return None
+  xq = LANE_WIDTH_MEASURE_X
+  yl = side_lateral_at(model, "left", xq)
+  yr = side_lateral_at(model, "right", xq)
+  if yl is None or yr is None:
+    return None
+  return abs(yl - yr)
+
+
+def edge_width_from_model(model) -> float | None:
+  """Road-edge separation (m) at LANE_WIDTH_MEASURE_X."""
+  if not _dash_model_ok(model):
+    return None
+  yl = _poly_y(model.roadEdges[EDGE_IDX_LEFT], LANE_WIDTH_MEASURE_X)
+  yr = _poly_y(model.roadEdges[EDGE_IDX_RIGHT], LANE_WIDTH_MEASURE_X)
+  if yl is None or yr is None:
+    return None
+  return abs(yl - yr)
+
+
+def create_lkas_hud_2(packer, bus, counter_2, reach=1.0, lane_cross=0, left_line=True, right_line=True,
+                      lane_width: int | None = None):
   """Pack one LKAS_HUD_2 frame enabling the dash lane lines."""
   lane_length = max(0, min(LANE_LENGTH_MAX_VALUE, round(reach * LANE_LENGTH_MAX_VALUE)))
   shown = lane_length > 0   # no length -> drop the lane lines
   values = {
     "COUNTER_2": counter_2,
     "SET_ME_X01": 1,
-    "LANE_WIDTH": LANE_WIDTH_DEFAULT,
+    "LANE_WIDTH": LANE_WIDTH_DEFAULT if lane_width is None else lane_width,
     "LEFT_LANE": LANE_LINE_ON if (shown and left_line) else 0,
     "RIGHT_LANE": LANE_LINE_ON if (shown and right_line) else 0,
     "LEFT_LANE_CROSSED": 1 if (shown and lane_cross < 0) else 0,
@@ -148,48 +382,40 @@ def create_lkas_hud_2(packer, bus, counter_2, reach=1.0, lane_cross=0, left_line
 
 # ---- Fit dash lane from modelV2 ---------------------------------------------------------------
 
-def _line_trusted(prob, was_on):
-  # hysteresis to prevent flicker
-  return prob >= (DASH_PATH_PROB_OFF if was_on else DASH_PATH_PROB_ON)
-
-
-def select_lane_render(model, prev_left, prev_right):
-  """Dash lane-center (x, y arrays) + which ego lines to draw, from per-side model confidence. `model` = modelV2."""
-  lls, probs = model.laneLines, model.laneLineProbs
-  if len(lls) < 3 or len(probs) < 3 or len(lls[1].x) == 0:
-    return None, None, False, False
-
-  left = _line_trusted(probs[1], prev_left)
-  right = _line_trusted(probs[2], prev_right)
-  x = np.array(lls[1].x)
-  yl, yr = np.array(lls[1].y), np.array(lls[2].y)
-  if left and right:
-    y = (yl + yr) / 2.0
-  elif right:
-    y = yr - DASH_HALF_OFFSET
-  elif left:
-    y = yl + DASH_HALF_OFFSET
-  else:
-    return None, None, False, False
-  return x, y, left, right
-
-
 @dataclass
 class DashLane:
   offsets: list[int]   # 40 raw LANE_PATH offsets (all OFFSET_UNAVAILABLE when blank)
   reach: float         # rendered length fraction (0 = draw nothing)
   left_line: bool
   right_line: bool
-  lane_cross: int = 0
+  lane_width: int = LANE_WIDTH_DEFAULT  # LKAS_HUD_2 stripe width (radarless only)
+  lane_cross: int = 0  # -1 / +1 for one LKAS_HUD_2 frame as the path crosses over the left / right line
   v_ego: float = 0.0   # m/s at fit time; drives the CAN FD valid-point count (stock law is speed-only)
+  center: np.ndarray | None = None  # drawn lane center (m, modelV2's +right) at each LOOKAHEAD point
 
 
 class LanePathFitter:
-  """Builds OP's lane-center path from modelV2 for the radarless dash, holding per-side line hysteresis."""
+  """Builds OP's lane-center path from modelV2 for the radarless dash (always shown when model is valid).
+  The path is the model's ego lane as it lies on the road: through a lane change it slides sideways under
+  the car, and crosses over to the next lane in a single step once the model has handed the ego lane over."""
   def __init__(self):
-    self._left_on = False
-    self._right_on = False
     self._displayed = None  # slewed float copy of the 40 raw offsets currently on the dash
+    self._displayed_lane_width: float | None = None
+    self._center = None     # last fitted lane center (m) at each LOOKAHEAD point
+    self._lag = 0.0         # m the drawn lane is kept sideways of the model's
+    self._held = None       # lane center frozen on the dash while the model hands the lane over
+    self._hold_ticks = 0
+    self._settle_ticks = 0
+    self._cross = 0
+    self._cross_ticks = 0
+
+  def _reset(self) -> None:
+    self._displayed = None
+    self._displayed_lane_width = None
+    self._center = None
+    self._lag = 0.0
+    self._held = None
+    self._cross_ticks = 0
 
   def _slew(self, offsets):
     """Rate-limit the displayed offsets toward the new fit (SLEW_MAX_STEP per update) so the dash
@@ -197,7 +423,7 @@ class LanePathFitter:
     draws nothing, so pass it through and reset; likewise start at the fit when nothing was drawn
     (no visible jump either way)."""
     if offsets[0] == OFFSET_UNAVAILABLE:
-      self._displayed = None
+      self._reset()
       return offsets
     target = np.asarray(offsets, dtype=float)
     if self._displayed is None:
@@ -206,24 +432,69 @@ class LanePathFitter:
       self._displayed = self._displayed + np.clip(target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
     return [int(v) for v in np.round(self._displayed)]
 
+  def _hand_over(self, center):
+    """Lane center to draw. The lane follows the model sideways only as fast as a car can move. When the
+    model runs away from it the drawn lane is frozen until the model settles: about a lane width away, the
+    lane was handed over and the dash crosses over in one jump with a CROSSED pulse; closer, it slides."""
+    prev, self._center = self._center, center
+    step = 0.0 if prev is None else float((center - prev)[:LANE_HANDOVER_NEAR_PTS].mean())
+    self._lag -= step
+    if self._held is None:
+      if (prev is not None and abs(self._lag) > LANE_HOLD_ON_M and abs(step) > LANE_HOLD_STEP_M
+          and step * self._lag < 0.0):
+        self._held = prev + (self._lag + step)
+        self._hold_ticks = self._settle_ticks = 0
+      else:
+        max_step = LANE_LATERAL_MAX_RATE / SLEW_UPDATE_RATE_HZ
+        self._lag -= min(max(self._lag, -max_step), max_step)
+        return center + self._lag
+    self._hold_ticks += 1
+    self._settle_ticks = 0 if abs(step) > LANE_HOLD_STEP_M else self._settle_ticks + 1
+    if self._settle_ticks < LANE_HOLD_SETTLE_TICKS and self._hold_ticks < LANE_HOLD_MAX_TICKS:
+      assert self._held is not None
+      return self._held
+    self._held = None
+    if abs(self._lag) > LANE_HANDOVER_MIN_SHIFT_M:
+      if abs(self._lag) < LANE_HANDOVER_MAX_SHIFT_M:
+        # lane lateral grows to the right: the old lane left behind on the right means the left line was crossed
+        self._cross = -1 if self._lag > 0.0 else 1
+        self._cross_ticks = LANE_CROSS_PULSE_TICKS
+        self._displayed = None
+      self._lag = 0.0   # beyond any lane width it is not a lane change: leave it to the slew
+    return center + self._lag
+
+  def _slew_lane_width(self, target: int) -> int:
+    """Rate-limit LKAS_HUD_2 LANE_WIDTH toward the new fit (see WIDTH_SLEW_MAX_STEP)."""
+    t = float(target)
+    if self._displayed_lane_width is None:
+      self._displayed_lane_width = t
+    else:
+      step = WIDTH_SLEW_MAX_STEP
+      self._displayed_lane_width += np.clip(t - self._displayed_lane_width, -step, step)
+    return int(round(self._displayed_lane_width))
+
   def update(self, model, v_ego, lead_d, canfd: bool = False) -> DashLane:
-    """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` lead distance m (0 = none). Returns a DashLane.
-    Returns blank when the model is missing/invalid, no ego line is confident, or the reach rounds to zero.
-    Reach is the drawn length based on speed and lead distance. We don't show full reach as at low speeds because
-    the model's lane lines tend to be less accurate/confident on busy non-highway streets."""
+    """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` unused (speed sets draw length).
+    Returns a DashLane.
+    Lane lines with prob > 0 are used where they exist; prob == 0 or beyond lane-line reach uses road edges.
+    Returns blank when the model cannot build a full path or speed maps to zero length."""
     blank = DashLane([OFFSET_UNAVAILABLE] * NUM_PTS, 0.0, False, False)
 
-    x = y = None
-    left_on = right_on = False
-    if model is not None:
-      x, y, left_on, right_on = select_lane_render(model, self._left_on, self._right_on)
-    if x is None:
-      self._displayed = None
+    sides = dash_boundaries(model)
+    reach = dash_reach_from_speed(v_ego)
+    if sides is None or round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
+      self._reset()
       return blank
-    self._left_on, self._right_on = left_on, right_on
 
-    reach = float(np.clip(max(v_ego / DASH_PATH_FULL_LEN_SPEED, lead_d / DASH_PATH_LEAD_FULL_DIST, DASH_PATH_MIN_REACH), 0.0, 1.0))
-    if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
-      self._displayed = None
-      return blank
-    return DashLane(self._slew(encode_lane_path(x, y, canfd)), reach, left_on, right_on, v_ego=v_ego)
+    width_m = lane_width_from_model(model)
+    if width_m is None:
+      width_m = edge_width_from_model(model)
+    target_width = encode_lane_width(width_m)
+    offsets = self._slew(_encode(self._hand_over((sides[0] + sides[1]) * 0.5), canfd))
+    lane_width = self._slew_lane_width(target_width)
+    lane_cross = self._cross if self._cross_ticks > 0 else 0
+    self._cross_ticks = max(0, self._cross_ticks - 1)
+    # what the dash shows (held through a handover, slewed), so the lead cars are placed against that lane
+    drawn = None if self._displayed is None else -self._displayed / path_gain(canfd)
+    return DashLane(offsets, reach, True, True, lane_width=lane_width, lane_cross=lane_cross, v_ego=v_ego,
+                    center=drawn)

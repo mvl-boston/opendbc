@@ -440,11 +440,49 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
   def test_supplemental_control(self):
     self.assertTrue(self._tx(common.make_msg(0, 0xE5, dat=(0x10800004).to_bytes(8, "little"))))
 
+  def test_steering_control_blocked_on_pt_bus_without_bypass(self):
+    # the direct-to-EPS copy on the powertrain bus is only allowlisted with HondaSafetyFlags.BOSCH_PT_STEER_BYPASS
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self.packer.make_can_msg_safety("STEERING_CONTROL", 0, {"STEER_TORQUE": 0})))
+    self.assertFalse(self._tx(self.packer.make_can_msg_safety("STEERING_CONTROL", 1, {"STEER_TORQUE": 0})))
+
 
 class TestHondaBoschAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschAltBrakeSafetyBase):
   """
     Covers the Honda Bosch safety mode with stock longitudinal and an alternate brake message
   """
+
+
+class TestHondaBoschPtSteerBypassSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
+  """
+    Covers the Honda Bosch safety mode with stock longitudinal where STEERING_CONTROL is additionally sent
+    directly on the powertrain bus, racing the radar's own copy (RDX 3G MMR, Odyssey 5G MMR)
+  """
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_PT_STEER_BYPASS
+
+  TX_MSGS = [[0xE4, 0], [0xE4, 1], [0xE5, 0], [0x296, 1], [0x33D, 0], [0x33DA, 0], [0x33DB, 0]]
+
+  def test_steer_safety_check_pt_bus(self):
+    # the direct-to-EPS copy is held to the same torque gate as the one towards the radar
+    for controls_allowed in (False, True):
+      self.safety.set_controls_allowed(controls_allowed)
+      for bus in (0, 1):
+        values = {"STEER_TORQUE": 0x1000}
+        self.assertEqual(controls_allowed, self._tx(self.packer.make_can_msg_safety("STEERING_CONTROL", bus, values)), bus)
+        values = {"STEER_TORQUE": 0}
+        self.assertTrue(self._tx(self.packer.make_can_msg_safety("STEERING_CONTROL", bus, values)), bus)
+
+  def test_radar_steering_control_on_pt_bus_is_not_a_relay_malfunction(self):
+    # the stock radar keeps transmitting 0xE4 on the powertrain bus the whole time, so unlike the camera-side copy
+    # (0xE4 on bus 0) seeing it there must neither flag a relay malfunction nor stop our transmissions
+    self.assertFalse(self.safety.get_relay_malfunction())
+    for _ in range(10):
+      self._rx(self.packer.make_can_msg_safety("STEERING_CONTROL", 1, {"STEER_TORQUE": 0}))
+    self.assertFalse(self.safety.get_relay_malfunction())
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self.packer.make_can_msg_safety("STEERING_CONTROL", 1, {"STEER_TORQUE": 0x100})))
+    self._rx(self.packer.make_can_msg_safety("STEERING_CONTROL", 0, {"STEER_TORQUE": 0}))
+    self.assertTrue(self.safety.get_relay_malfunction())
 
 
 class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
@@ -454,6 +492,7 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG
 
   NO_GAS = -30000
+  MIN_GAS = 0
   MAX_GAS = 2000
   MAX_ACCEL = 2.0  # accel is used for brakes, but openpilot can set positive values
   MIN_ACCEL = -3.5
@@ -490,7 +529,7 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
       for gas in np.arange(self.NO_GAS, self.MAX_GAS + 2000, 100):
         accel = 0 if gas < 0 else gas / 1000
         self.safety.set_controls_allowed(controls_allowed)
-        send = (controls_allowed and 0 <= gas <= self.MAX_GAS) or gas == self.NO_GAS
+        send = (controls_allowed and self.MIN_GAS <= gas <= self.MAX_GAS) or gas == self.NO_GAS
         self.assertEqual(send, self._tx(self._send_gas_brake_msg(gas, accel)), (controls_allowed, gas, accel))
 
   def test_brake_safety_check(self):
@@ -509,6 +548,15 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
         msg = self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
         self.assertFalse(self._tx(msg), msg=aeb_signals)
       self.assertTrue(self._tx(self._send_gas_brake_msg(self.NO_GAS, 0)))
+
+
+class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
+  """
+    Honda Insight hybrid sends negative PCM gas during regen (down to -128).
+  """
+  SAFETY_PARAM = HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.INSIGHT_GAS
+  MIN_GAS = -128
+  MAX_GAS = 1600
 
 
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
