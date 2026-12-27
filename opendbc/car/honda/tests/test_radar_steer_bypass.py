@@ -286,10 +286,9 @@ class TestCarController(unittest.TestCase):
         for prev, cur in zip(bus0_counters[:-1], bus0_counters[1:], strict=True):
           self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
 
-  def test_pt_bypass_max_speed_overlaps_the_radar_cutoff(self):
-    # the radar starts passing torque somewhere above ~70 kph: keep racing it a little past that, so there is
-    # no band where neither path steers
-    self.assertEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 21.0)
+  def test_pt_bypass_max_speed_cap(self):
+    # PT bypass stays active for any realistic road speed (see values.py).
+    self.assertEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 999.0)
     self.assertGreater(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 70. * CV.KPH_TO_MS)
 
   def test_min_steerspeed_with_stock_acc_on_bypass_cars(self):
