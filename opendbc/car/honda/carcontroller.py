@@ -19,6 +19,7 @@ from opendbc.car.honda import lane_path
 from opendbc.car.honda import hud_objects
 from opendbc.car.honda.nidec_long_helpers import nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.radar_steer_bypass import RadarSteerBypass
+from opendbc.car.honda.lateral_model import HondaLateralModel
 
 from opendbc.sunnypilot.car.honda.mads import MadsCarController
 from opendbc.sunnypilot.car.honda.gas_interceptor import GasInterceptorCarController
@@ -301,6 +302,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.hud_object_author = hud_objects.HudObjectAuthor()
     self.lane_path_fitter = lane_path.LanePathFitter()
     self.dash_lane = lane_path.DashLane([lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS, 0.0, False, False)
+    self.lane_tx_offsets = None
     self.lkas_hud_key = None
     # TEST: auto high beams stop working on the RLX once openpilot replaces the camera's HUD/brake messages
     self.stock_hud_passthrough = CP.carFingerprint == CAR.ACURA_RLX
@@ -330,6 +332,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.gas = 0.0
     self.brake = 0.0
     self.last_torque = 0.0
+    self.steer_limit = 1.0                 # normalized |torque| bound in force this tick (lat_model.wire_limit)
     self.bosch_last_gas = 0
     self.last_applied_brake = 0.0
 
@@ -493,6 +496,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.launch_err_n = 0
     self.launch_ceiling_ticks = 0
 
+    self.lat_model = HondaLateralModel(CP.lateralTuning.torque.latAccelFactor if CP.lateralTuning.which() == 'torque' else 0.0,
+                                       Params().get)
+
     self.latFactors = {
       "05": 1.0 if (Params().get("HondaLatAccelFactor05Params") is None) else Params().get("HondaLatAccelFactor05Params"),
       "10": 1.0 if (Params().get("HondaLatAccelFactor10Params") is None) else Params().get("HondaLatAccelFactor10Params"),
@@ -627,13 +633,12 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     if CS.out.gasPressed or not CC.longActive:
       self.nidec_pid.reset()
 
-    # *** rate limit steer ***
-    limited_torque = rate_limit(actuators.torque, self.last_torque, -self.params.STEER_DELTA_DOWN * DT_CTRL,
-                                self.params.STEER_DELTA_UP * DT_CTRL)
-    if (self.CP.carFingerprint == CAR.ACURA_MDX_3G) and \
-        (self.apply_brake_last > 0 or self.new_accel < 1e-5): # lower steer limits while braking
-      brake_limit = float(233.0 / self.params.STEER_MAX)
-      limited_torque = float(np.clip(limited_torque, -brake_limit, brake_limit))
+    steer_torque = self.lat_model.update(actuators.torque, self.last_torque, CC.latActive, CS.steer_control_active,
+                                         CS.out.steeringPressed, CS.out.vEgo, actuators.curvature, CC.currentCurvature,
+                                         CS.out.steeringAngleDeg, CS.out.steeringRateDeg)
+    limited_torque = self.lat_model.limit(steer_torque, self.last_torque, CS.out.vEgo)
+    self.steer_limit = self.lat_model.wire_limit
+    limited_torque = float(np.clip(limited_torque, -self.steer_limit, self.steer_limit))
     self.last_torque = limited_torque if CS.steer_control_active else 0.0
 
     # *** apply brake hysteresis ***
@@ -648,17 +653,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # **** process the car messages ****
 
     # steer torque is converted back to CAN reference (positive when steering right)
-    apply_torque = int(np.clip(-limited_torque, -1.0, 1.0) * self.params.STEER_MAX)
+    apply_torque = int(np.interp(-limited_torque * self.params.STEER_MAX,
+                                 self.params.STEER_LOOKUP_BP, self.params.STEER_LOOKUP_V))
     if self.eps_mod_lookup is not None:
       apply_torque = EpsModCarController.get_apply_torque(self, limited_torque)
-
-    speed_val = np.clip(round(CS.out.vEgo * CV.MS_TO_MPH / 5.0) * 5, 5, 60)
-    currentLatSpeed = f"{speed_val:02d}"
-    if currentLatSpeed in self.latFactors and not CS.out.steeringPressed and CS.steer_control_active:
-      if abs(limited_torque) > 0.9 and self.latFactors[currentLatSpeed] > abs(CS.out.steeringAngleDeg):
-        self.latFactors[currentLatSpeed] /= 1.001
-      if abs(limited_torque) < 0.9 and self.latFactors[currentLatSpeed] < abs(CS.out.steeringAngleDeg):
-        self.latFactors[currentLatSpeed] *= 1.001
 
     # Send CAN commands
     can_sends = []
@@ -1331,10 +1329,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
       steering_available = CS.out.cruiseState.available and CS.out.vEgo > max(self.params.STEER_GLOBAL_MIN_SPEED, self.CP.minSteerSpeed)
       reduced_steering = CS.out.steeringPressed
-      if self.CP.flags & HondaFlags.BOSCH:
-        steer_maxed = abs(apply_torque) >= self.params.STEER_MAX
-      else:
-        steer_maxed = (abs(apply_torque) >= self.params.STEER_MAX) or not (CS.steer_control_active)
+      steer_maxed = abs(apply_torque) >= int(self.steer_limit * self.params.STEER_MAX)
+      if not (self.CP.flags & HondaFlags.BOSCH):
+        steer_maxed = steer_maxed or not CS.steer_control_active
 
       lkas_state_change = None
       if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
@@ -1373,6 +1370,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       lead_d = lead.dRel if lead.status else 0.0  # extend the lane out to the lead (0 = no lead)
       canfd = bool(self.CP.flags & HondaFlags.BOSCH_CANFD)
       self.dash_lane = self.lane_path_fitter.update(self.model, CS.out.vEgo, lead_d, canfd)
+      dl = self.dash_lane
       # Important: same mux for lane_path and hud_objects. Lane display freezes if muxes don't match.
       if self.CP.flags & HondaFlags.BOSCH_CANFD:
         # self.radar_mux advances one step per 50Hz tick (above), so the mux sweep stays contiguous
@@ -1384,6 +1382,11 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       else:
         mux = lane_path.MUX_CYCLE[(self.frame // 2) % len(lane_path.MUX_CYCLE)]
         lane_offsets = self.dash_lane.offsets
+      # One sweep of the path's indices takes 10 ticks: send every index of a sweep from the same fit, so a
+      # fast change (a lane handover) never leaves the dash holding two different lanes at different distances.
+      if self.lane_tx_offsets is None or (mux - 1) % 16 == 0:
+        self.lane_tx_offsets = lane_offsets
+      lane_offsets = self.lane_tx_offsets
       lane_msg = lane_path.create_lane_path(self.packer, self.CAN.lkas, lane_offsets, mux)
       can_sends.append(lane_msg)
 
@@ -1393,7 +1396,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       if self.CP.openpilotLongitudinalControl:
         # For OP long, replace lead car and forward rest of objects
         hud_msg = self.hud_object_author.create(self.packer, self.CAN.lkas, lead, tracks, mux, now_nanos * 1e-9,
-                                                extra_leads=leads[1:], canfd=canfd)
+                                                extra_leads=leads[1:], canfd=canfd, model=self.model, center_lat=dl.center)
       else:
         # For ACC, forward objects but with our mux
         hud_msg = hud_objects.forward_hud_object(self.packer, self.CAN.lkas, mux, tracks)
@@ -1439,19 +1442,17 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                                                                        self.last_button_frame, self.CAN))
 
     new_actuators = actuators.as_builder()
-    new_actuators.torque = self.last_torque
-    if self.CP.flags & HondaFlags.BOSCH:
-      new_actuators.speed = float(self.gasalpha)
-      new_actuators.accel = self.accel
-      new_actuators.gas = float(self.gasfactor)
-      new_actuators.brake = float(self.windfactor)
-      new_actuators.torqueOutputCan = apply_torque
-    else:
-      new_actuators.speed = float(self.nidec_pid_factor)
-      new_actuators.accel = float(self.accel)
-      new_actuators.gas = float(self.average_factor)
-      new_actuators.brake = float(self.sat_accel)
-      new_actuators.torqueOutputCan = float(self.speed_factors["low"])
+    new_actuators.torque = self.lat_model.reported_torque(actuators.torque, steer_torque, self.last_torque, self.steer_limit)
+    # carOutput.actuatorsOutput lateral telemetry (see lateral_model.py, "Reporting"). Longitudinal CAN
+    # semantics on gas/brake/speed/accel/torqueOutputCan are not reported on this path.
+    lat = self.lat_model
+    new_actuators.gas = float(lat.gain(CS.out.vEgo))
+    new_actuators.brake = float(lat.applied_correction)
+    new_actuators.speed = float(lat.ceiling)
+    new_actuators.accel = float(lat.gain_now)
+    new_actuators.steeringAngleDeg = float(lat.shape_now)
+    new_actuators.curvature = float(lat.learner_status)
+    new_actuators.torqueOutputCan = float(apply_torque)
 
     if self.frame % 6000 == 0:
       if self.CP.flags & HondaFlags.BOSCH or self.CP_SP.enableGasInterceptor:
@@ -1481,6 +1482,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           learned_values[NIDEC_SPEED_FACTOR_KEYS[band]] = self.speed_factors[band]
           learned_values[NIDEC_SPEED_ALPHA_KEYS[band]] = self.speed_alphas[band]
         self.param_writer.put_many(learned_values)
+
+    if self.frame % 6000 == 3000:
+      self.param_writer.put_many(self.lat_model.learned_values())
 
     if self.frame % 12000 == 30 and (self.CP.flags & HondaFlags.NIDEC):
       self.param_writer.put_many({

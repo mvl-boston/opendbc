@@ -7,7 +7,7 @@ on:
   pull_request:
 
 env:
-  PARENT_MVL_BRANCH: sp-honda-dev-202608
+  PARENT_MVL_BRANCH: sp-steer
 
 jobs:
   tests:
@@ -43,6 +43,7 @@ jobs:
     - name: Run opendbc tests in host env
       run: |
         cd opendbc_repo
+        export OPENPILOT_PARENT_TESTS=1
         export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
         uv sync --all-extras --inexact || (sleep 300 && uv sync --all-extras --inexact)
         source "$UV_PROJECT_ENVIRONMENT/bin/activate"
