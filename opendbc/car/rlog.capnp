@@ -10,6 +10,7 @@ struct CanData {
   busTimeDEPRECATED @1 :UInt16;
   dat @2 :Data;
   src @3 :UInt8;
+  monoTime @4 :UInt64;
 }
 
 # Field types through safetyModel preserve the historical data layout.
