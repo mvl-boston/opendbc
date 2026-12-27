@@ -32,6 +32,13 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
                                                 nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.lateral_model import HondaLateralModel
+from opendbc.car.honda.lat_accel_slowdown import (
+  LAT_SPEED_PARAM_SUFFIX,
+  LatAccelSlowdown,
+  load_max_lat_accel_table,
+  max_lat_accel_at_speed,
+  update_max_lat_accel_learned,
+)
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -493,21 +500,9 @@ class CarController(CarControllerBase):
     # nothing is seeded per car.
     self.lat_model = HondaLateralModel(CP.lateralTuning.torque.latAccelFactor if CP.lateralTuning.which() == 'torque' else 0.0,
                                        Params().get)
-
-    self.latFactors = {
-      "05": 1.0 if (Params().get("HondaLatAccelFactor05Params") is None) else Params().get("HondaLatAccelFactor05Params"),
-      "10": 1.0 if (Params().get("HondaLatAccelFactor10Params") is None) else Params().get("HondaLatAccelFactor10Params"),
-      "15": 1.0 if (Params().get("HondaLatAccelFactor15Params") is None) else Params().get("HondaLatAccelFactor15Params"),
-      "20": 1.0 if (Params().get("HondaLatAccelFactor20Params") is None) else Params().get("HondaLatAccelFactor20Params"),
-      "25": 1.0 if (Params().get("HondaLatAccelFactor25Params") is None) else Params().get("HondaLatAccelFactor25Params"),
-      "30": 1.0 if (Params().get("HondaLatAccelFactor30Params") is None) else Params().get("HondaLatAccelFactor30Params"),
-      "35": 1.0 if (Params().get("HondaLatAccelFactor35Params") is None) else Params().get("HondaLatAccelFactor35Params"),
-      "40": 1.0 if (Params().get("HondaLatAccelFactor40Params") is None) else Params().get("HondaLatAccelFactor40Params"),
-      "45": 1.0 if (Params().get("HondaLatAccelFactor45Params") is None) else Params().get("HondaLatAccelFactor45Params"),
-      "50": 1.0 if (Params().get("HondaLatAccelFactor50Params") is None) else Params().get("HondaLatAccelFactor50Params"),
-      "55": 1.0 if (Params().get("HondaLatAccelFactor55Params") is None) else Params().get("HondaLatAccelFactor55Params"),
-      "60": 1.0 if (Params().get("HondaLatAccelFactor60Params") is None) else Params().get("HondaLatAccelFactor60Params")
-    }
+    # Learned max |lat accel| (m/s^2) per 5 mph bucket; persisted in HondaLatAccelFactor*Params.
+    self.max_lat_accel = load_max_lat_accel_table(Params().get, CP.maxLateralAccel)
+    self.lat_accel_slowdown = LatAccelSlowdown(DT_CTRL)
 
   def nidec_wind_brake(self, v_ego):
     return float(np.interp(v_ego, [0.0, 2.3, 35.0], [0.001, 0.002, 0.15]) * self.windfactor)
@@ -516,10 +511,11 @@ class CarController(CarControllerBase):
     gas_pedal_force = 0.0
     actuators = CC.actuators
     hud_control = CC.hudControl
+    plan_accel = float(actuators.accel)
 
     # for premature standstill workaround
     CS.long_active = bool(CC.longActive)
-    CS.plan_accel = float(actuators.accel)
+    CS.plan_accel = plan_accel
 
     if self.CP.flags & HondaFlags.BOSCH:
       hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if 0 < CS.out.vCruise < 255 else 255
@@ -536,6 +532,17 @@ class CarController(CarControllerBase):
     # speed channel needs it too.
     set_speed_governed = nidec_set_speed_governed(CS.out.vEgo, CS.out.cruiseState.speed)
 
+    if CC.longActive:
+      plan_accel = self.lat_accel_slowdown.update(
+        self.model,
+        CS.out.vEgo,
+        max_lat_accel_at_speed(self.max_lat_accel, CS.out.vEgo),
+        plan_accel,
+      )
+    else:
+      self.lat_accel_slowdown.reset()
+    CS.plan_accel = plan_accel
+
     # wind brake from air resistance decel at high speed
     wind_brake = self.nidec_wind_brake(CS.out.vEgo) # not in m/s2 units
 
@@ -544,37 +551,37 @@ class CarController(CarControllerBase):
     # not engaged: no command is being answered, so the delayed reference starts at the car's own
     # acceleration (zero error) rather than at a stale plan
     if CC.longActive:
-      accel_delayed = self.plan_accel_delay.push(float(actuators.accel))
+      accel_delayed = self.plan_accel_delay.push(float(plan_accel))
     else:
       self.plan_accel_delay.reset(float(CS.out.aEgo))
       accel_delayed = float(CS.out.aEgo)
     if CC.longActive:
       if self.CP.flags & HondaFlags.BOSCH:
-        accel = actuators.accel
+        accel = plan_accel
         adjust_accel = accel + hill_brake
         brake = 0.0
         gas, brake = compute_gas_brake(adjust_accel, CS.out.vEgo, self.CP)
       else:
         if (actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping)) and \
-           (CS.out.vEgo > 1e-5 or actuators.accel > 1e-5) \
+           (CS.out.vEgo > 1e-5 or plan_accel > 1e-5) \
            and (not CS.out.stockAeb) and (not CS.out.gasPressed):
           old_i = self.nidec_pid.i
           # while the brake is on the wire aEgo is its answer to the plan a brake delay ago; the gas
           # side keeps the undelayed error (its lag is the speed servo's, handled by its learners).
           # nidec_pid.pos_limit stays +0.2 m/s2: the same cap on extra accel as before the banded brake work.
-          pid_accel_ref = accel_delayed if self.apply_brake_last > 0 else actuators.accel
+          pid_accel_ref = accel_delayed if self.apply_brake_last > 0 else plan_accel
           # no error where aEgo is the speed filter answering a wheel speed sensor edge (see
           # NidecAccelValid). A positive plan keeps its error: that is the wind-up at a standstill
           # launch, and the lurch guard below already drops the edge's negative half
-          pid_error = pid_accel_ref - CS.out.aEgo if (accel_valid or actuators.accel >= 1e-5) else 0.0
+          pid_error = pid_accel_ref - CS.out.aEgo if (accel_valid or plan_accel >= 1e-5) else 0.0
           self.nidec_pid_factor = self.nidec_pid.update(error = pid_error, speed = CS.out.vEgo)
           # don't drop PID at launch lurch, nor for the rest of a launch window: the window's commands
           # do not read it, so what it integrates there is only an offset handed to the brake at exit
           # (route 2b1 t=385: 0.2 m/s2 plan, +0.20 fell to -0.33 between 1.0 and 1.8 m/s and the
           # brake came on at 1.7 m/s with the plan still positive)
-          if actuators.accel >= 1e-5 and (CS.out.vEgo < 1.0 or self.launch_active):
+          if plan_accel >= 1e-5 and (CS.out.vEgo < 1.0 or self.launch_active):
              self.nidec_pid_factor = self.nidec_pid.i = max(old_i, self.nidec_pid.i)
-          self.accel = actuators.accel + self.nidec_pid_factor
+          self.accel = plan_accel + self.nidec_pid_factor
           adjust_accel = self.accel + hill_brake
 
           # copy wind tuning from Bosch code
@@ -606,7 +613,7 @@ class CarController(CarControllerBase):
             self.windfactor_before_gasmax = self.windfactor
 
         else:
-          self.accel = actuators.accel + self.nidec_pid_factor
+          self.accel = plan_accel + self.nidec_pid_factor
           adjust_accel = self.accel + hill_brake
 
         if (CS.out.brakePressed or CS.out.gasPressed or CS.out.vEgo < 1e-5) and (self.nidec_pid.i <= 0.01):
@@ -680,13 +687,18 @@ class CarController(CarControllerBase):
     apply_torque = int(np.interp(-limited_torque * self.params.STEER_MAX,
                                  self.params.STEER_LOOKUP_BP, self.params.STEER_LOOKUP_V))
 
-    speed_val = np.clip(round(CS.out.vEgo * CV.MS_TO_MPH / 5.0) * 5, 5, 60)
-    currentLatSpeed = f"{speed_val:02d}"
-    if currentLatSpeed in self.latFactors and not CS.out.steeringPressed and CS.steer_control_active:
-      if abs(limited_torque) > 0.9 and self.latFactors[currentLatSpeed] > abs(CS.out.steeringAngleDeg):
-        self.latFactors[currentLatSpeed] /= 1.001
-      if abs(limited_torque) < 0.9 and self.latFactors[currentLatSpeed] < abs(CS.out.steeringAngleDeg):
-        self.latFactors[currentLatSpeed] *= 1.001
+    steer_fraction = abs(limited_torque) / max(self.steer_limit, 1e-3)
+    if abs(float(CC.currentCurvature)) > 1e-6 and CS.out.vEgo > 0.5:
+      lat_meas = abs(float(CC.currentCurvature) * CS.out.vEgo * CS.out.vEgo)
+    else:
+      lat_meas = abs(self.lat_model.lat_accel_from_torque(limited_torque, CS.out.vEgo))
+    update_max_lat_accel_learned(
+      self.max_lat_accel,
+      v_ego_mps=CS.out.vEgo,
+      steer_fraction=steer_fraction,
+      lat_accel_abs=lat_meas,
+      learning_enabled=(CC.latActive and CS.steer_control_active and not CS.out.steeringPressed),
+    )
 
     # Send CAN commands
     can_sends = []
@@ -779,7 +791,7 @@ class CarController(CarControllerBase):
     if not (self.CP.flags & HondaFlags.BOSCH):
       if not self.launch_active:
         if CC.longActive and (not CS.out.gasPressed) and (not CS.out.brakePressed) and \
-             (CS.out.vEgo < 0.1) and (actuators.accel > 0.05):
+             (CS.out.vEgo < 0.1) and (plan_accel > 0.05):
           self.launch_active = True
           self.launch_ticks = 0
           self.launch_release_tick = -1
@@ -801,17 +813,17 @@ class CarController(CarControllerBase):
           # speed breakaway quantization (routes 18/19/1a: every launch registered a "lurch"
           # that way, shrinking dv_launch 2.8 -> 2.0 while every launch was actually slow), so
           # only a windowed mean is a real lurch measurement.
-          self.launch_lurch_sum += CS.out.aEgo - actuators.accel
+          self.launch_lurch_sum += CS.out.aEgo - plan_accel
           self.launch_lurch_n += 1
         if self.launch_move_tick >= 0:
-          self.launch_err_sum += actuators.accel - CS.out.aEgo
+          self.launch_err_sum += plan_accel - CS.out.aEgo
           self.launch_err_n += 1
           # ceiling binding: engine running and applied pedal near the commanded seed, i.e. the
           # gas channel was actually delivering the ceiling, so more authority would have helped.
           # EV launches never satisfy this (pedal decoupled), so they produce no gas_launch growth.
           if (CS.engine_rpm > 500) and (CS.car_gas >= 0.8 * self.car_gas_per_pcm_gas * self.gas_launch):
             self.launch_ceiling_ticks += 1
-        launch_aborted = (not CC.longActive) or CS.out.gasPressed or CS.out.brakePressed or (actuators.accel < -0.05)
+        launch_aborted = (not CC.longActive) or CS.out.gasPressed or CS.out.brakePressed or (plan_accel < -0.05)
         launch_done = (CS.out.vEgo > 1.5) or (self.launch_ticks >= 300)
         if launch_aborted or launch_done:
           if launch_done and not launch_aborted:
@@ -901,7 +913,7 @@ class CarController(CarControllerBase):
           # and the post-motion lead alone was not enough to break away engine-off.
           # Once moving the lead follows the plan (see nidec_launch_lead).
           if CS.out.vEgo > 0.1:
-            speed_lead = nidec_launch_lead(float(actuators.accel), self.dv_launch, nidec_speed_lead_mps(sf_eff, float(self.accel), alpha_eff))
+            speed_lead = nidec_launch_lead(float(plan_accel), self.dv_launch, nidec_speed_lead_mps(sf_eff, float(self.accel), alpha_eff))
           else:
             speed_lead = self.dv_break
         else:
@@ -947,7 +959,7 @@ class CarController(CarControllerBase):
         # Once moving the seed follows the plan (see nidec_launch_gas).
         launch_seed = self.gas_launch
         if CS.out.vEgo > 0.1:
-          launch_seed = nidec_launch_gas(float(actuators.accel), self.gas_launch, self.params.NIDEC_GAS_MAX)
+          launch_seed = nidec_launch_gas(float(plan_accel), self.gas_launch, self.params.NIDEC_GAS_MAX)
         if (CS.engine_rpm < 500) and (CS.out.vEgo <= 0.1):
           # EV breakaway: midrange gas has no pedal coupling engine-off (route 1a t=3002: gas 108
           # held 2.6s, zero motion until the driver's pedal cranked the engine). The stock camera's
@@ -1283,7 +1295,7 @@ class CarController(CarControllerBase):
                                                nidec_stopping_hold(hill_brake), 2 * DT_CTRL) / brakefactor
           wire_brake = min(apply_brake * brakefactor, 1.0)
           if CC.longActive:
-            wire_brake = nidec_brake_no_release(wire_brake, self.last_applied_brake, CS.out.vEgo, actuators.accel)
+            wire_brake = nidec_brake_no_release(wire_brake, self.last_applied_brake, CS.out.vEgo, plan_accel)
           self.last_applied_brake = wire_brake
           apply_brake = int(np.clip(wire_brake * self.params.NIDEC_BRAKE_MAX, 0, self.params.NIDEC_BRAKE_MAX - 1))
           pump_on, self.last_pump_ts = brake_pump_hysteresis(apply_brake, self.apply_brake_last, self.last_pump_ts, ts)
@@ -1302,7 +1314,7 @@ class CarController(CarControllerBase):
             if sng_cruise_states == 0:
               sng_cruise_states = nidec_moving_winddown_cruise_states(
                 float(apply_brake), CS.out.vEgo, CC.longActive, self.launch_active, CS.out.standstill,
-                float(actuators.accel))
+                float(plan_accel))
             if sng_cruise_states == 0 and CC.longActive:
               sng_set_me_x00_2 = 1
             self.hybrid_cruise_states_last = int(sng_cruise_states)
@@ -1319,7 +1331,7 @@ class CarController(CarControllerBase):
           # to mirror. (A previous branch here set 198 during gasPressed and was immediately
           # overwritten by the zeroing below — dead code, removed.)
           winddown_gas = nidec_brake_winddown_allows_gas(float(apply_brake), CS.out.vEgo, CS.out.standstill,
-                                                       self.launch_active, float(actuators.accel))
+                                                       self.launch_active, float(plan_accel))
           if ((apply_brake >= NIDEC_HOLD_BRAKE_LO and not winddown_gas) or
               (CS.out.gasPressed and not CS.car_gas_available)):
             self.new_accel = 0
@@ -1366,7 +1378,7 @@ class CarController(CarControllerBase):
             self.nidec_gas_boost = True
           heavy_hold = (apply_brake >= NIDEC_HOLD_BRAKE_LO) and not winddown_gas
           if (not CC.longActive) or self.launch_active or heavy_hold or \
-              ((CS.out.aEgo >= actuators.accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
+              ((CS.out.aEgo >= plan_accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
               self.plan_accel_negative:
             self.nidec_gas_boost = False
           if self.nidec_gas_boost:
@@ -1383,7 +1395,7 @@ class CarController(CarControllerBase):
     # the non-long safety config doesn't allowlist it.
     speed_control = 0 if self.CP.flags & HondaFlags.BOSCH else self.launch_active
     if (self.CP.flags & HondaFlags.BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
-        can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
+        can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, plan_accel,
                                                  hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
                                                  self.CP.openpilotLongitudinalControl))
 
@@ -1571,20 +1583,8 @@ class CarController(CarControllerBase):
       self.param_writer.put_many(self.lat_model.learned_values())
 
     if self.frame % 12000 == 30 and not (self.CP.flags & HondaFlags.BOSCH):
-      self.param_writer.put_many({
-        "HondaLatAccelFactor05Params": self.latFactors["05"],
-        "HondaLatAccelFactor10Params": self.latFactors["10"],
-        "HondaLatAccelFactor15Params": self.latFactors["15"],
-        "HondaLatAccelFactor20Params": self.latFactors["20"],
-        "HondaLatAccelFactor25Params": self.latFactors["25"],
-        "HondaLatAccelFactor30Params": self.latFactors["30"],
-        "HondaLatAccelFactor35Params": self.latFactors["35"],
-        "HondaLatAccelFactor40Params": self.latFactors["40"],
-        "HondaLatAccelFactor45Params": self.latFactors["45"],
-        "HondaLatAccelFactor50Params": self.latFactors["50"],
-        "HondaLatAccelFactor55Params": self.latFactors["55"],
-        "HondaLatAccelFactor60Params": self.latFactors["60"],
-      })
+      learned_lat = {f"HondaLatAccelFactor{suffix}Params": self.max_lat_accel[suffix] for suffix in LAT_SPEED_PARAM_SUFFIX.values()}
+      self.param_writer.put_many(learned_lat)
 
     self.frame += 1
     return new_actuators, can_sends
