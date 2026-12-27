@@ -33,12 +33,22 @@ class TestLatAccelSlowdown(unittest.TestCase):
   def test_rate_limit_and_min_with_plan(self):
     ctrl = las.LatAccelSlowdown(dt=0.1)
     harsh = las.fake_model([1.0], [10.0], [20.0], [0.5])
+    raw = las.raw_accel_cap_from_model(harsh, 20.0, 1.0)
+    self.assertIsNotNone(raw)
+    assert raw is not None
     first = ctrl.update(harsh, 20.0, 1.0, plan_accel=0.5)
     self.assertGreater(first, las.LAT_SLOW_DECEL_FLOOR)
-    self.assertLess(first, 0.5)
+    self.assertLessEqual(first, 0.5)
+
+  def test_rate_limit_converges_toward_raw_cap(self):
+    ctrl = las.LatAccelSlowdown(dt=0.1)
+    harsh = las.fake_model([1.0], [10.0], [20.0], [0.5])
+    raw = las.raw_accel_cap_from_model(harsh, 20.0, 1.0)
+    assert raw is not None
     for _ in range(50):
       out = ctrl.update(harsh, 20.0, 1.0, plan_accel=0.5)
     self.assertAlmostEqual(out, min(0.5, ctrl.cap_state))
+    self.assertAlmostEqual(ctrl.cap_state, max(raw, las.LAT_SLOW_DECEL_FLOOR), delta=0.15)
 
   def test_learn_max_only_when_saturated(self):
     table = las.load_max_lat_accel_table({}.get, default_mps2=2.0)

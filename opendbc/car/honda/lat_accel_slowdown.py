@@ -33,7 +33,7 @@ def lat_speed_bucket_mph(v_ego_mps: float) -> int:
 def load_max_lat_accel_table(param_get, default_mps2: float) -> dict[str, float]:
   """Load per-speed max lateral accel (m/s^2) from HondaLatAccelFactor*Params."""
   table: dict[str, float] = {}
-  for mph, suffix in LAT_SPEED_PARAM_SUFFIX.items():
+  for _mph, suffix in LAT_SPEED_PARAM_SUFFIX.items():
     key = f"HondaLatAccelFactor{suffix}Params"
     val = param_get(key)
     # Legacy defaults stored 1.0 before these keys held m/s^2.
