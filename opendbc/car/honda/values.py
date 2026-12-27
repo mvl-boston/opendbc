@@ -40,7 +40,7 @@ class CarControllerParams:
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
   # Radar blanks torque below ~70 kph; race its bus-1 copy up to ~75 kph so the two paths overlap rather than
   # leave a band where neither steers (stock ACC + BOSCH_PT_STEER_BYPASS).
-  PT_STEER_BYPASS_MAX_VEGO = 21.0  # m/s
+  PT_STEER_BYPASS_MAX_VEGO = 999.0  # m/s (~effectively unlimited; radar handoff overlap tuning disabled)
 
   def __init__(self, CP):
     if CP.carFingerprint in (CAR.HONDA_ACCORD_9G, CAR.ACURA_TLX_1G):
