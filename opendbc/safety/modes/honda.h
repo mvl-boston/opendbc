@@ -200,10 +200,8 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     // If thresholds are mismatched then it is possible for panda to see the gas fall and rise while openpilot is in the pre-enabled state
     // Threshold calculated from DBC gains: round(((83.3 / 0.253984064) + (83.3 / 0.126992032)) / 2) = 492
     const int honda_gas_interceptor_thrsld = 492;
-
     int gas_interceptor = HONDA_GET_INTERCEPTOR(msg);
     safety.gas_pressed = gas_interceptor > honda_gas_interceptor_thrsld;
-
     safety.gas_interceptor_prev = gas_interceptor;
   }
 
