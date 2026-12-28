@@ -897,11 +897,10 @@ class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBas
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch, HondaSafetyFlags.BOSCH_CANFD)
     self.safety.init_tests()
 
-  def test_non_buttons_bus_tx_hook_when_disengaged(self):
-    self.safety.set_controls_allowed(0)
-    resume = libsafety_py.make_CANPacket(0x296, 1, bytes(8))
-    resume[0].data[0] = Btn.SET << 5
-    self.assertTrue(self.safety.safety_tx_hook(resume))
+  def test_scm_tx_hook_when_engaged(self):
+    # cancel-only SCM check applies only while disengaged (see honda_tx_hook 0x296 path)
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=0)))
 
 class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase, TestHondaBoschAltBrakeSafetyBase):
   """
