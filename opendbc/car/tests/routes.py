@@ -31,15 +31,12 @@ non_tested_cars = [
   VOLKSWAGEN.PORSCHE_MACAN_MK1,
   HONDA.ACURA_TLX_2G,
   HONDA.ACURA_INTEGRA,
-  HONDA.ACURA_RDX_3G_MMR,
   HONDA.ACURA_RLX,  # awaiting testroute
   HONDA.ACURA_RLX_PRE_MMR,  # requires pre-flashed steer-bus bridge panda
   HONDA.ACURA_TLX_1G,
   HONDA.HONDA_ACCORD_9G,
-  HONDA.HONDA_CITY_7G,
   HONDA.HONDA_CLARITY, # TODO: get route once testing is done
   HONDA.HONDA_CRV_SA,  # need new route - expired
-  HONDA.HONDA_PILOT_4G_MMR,
 
   # These had their DSUs unplugged, need new routes
   # TOYOTA.LEXUS_ES  # hybrid
