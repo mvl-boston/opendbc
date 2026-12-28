@@ -67,7 +67,6 @@ FW_VERSIONS = {
     ],
     (Ecu.eps, 0x18da30f1, None): [
       b'39990-TBX-H120\x00\x00',
-      b'39990-TVA,A150\x00\x00',
       b'39990-TVA-A140\x00\x00',
       b'39990-TVA-A150\x00\x00',
       b'39990-TVA-A160\x00\x00',
@@ -126,15 +125,6 @@ FW_VERSIONS = {
       b'38897-TWD-J020\x00\x00',
     ],
   },
-  CAR.HONDA_ACCORD_11G: {
-    (Ecu.fwdRadar, 0x18dab0f1, None): [
-      b'8S302-30A-A040\x00\x00',
-    ],
-    (Ecu.fwdCamera, 0x18dab5f1, None): [
-      b'8S102-30A-A050\x00\x00',
-      b'8S102-30A-A060\x00\x00',
-    ],
-  },
   CAR.HONDA_CIVIC: {
     (Ecu.transmission, 0x18da1ef1, None): [
       b'28101-5CG-A040\x00\x00',
@@ -156,7 +146,6 @@ FW_VERSIONS = {
       b'57114-TEA-Q220\x00\x00',
     ],
     (Ecu.eps, 0x18da30f1, None): [
-      b'39990-TBA,A030\x00\x00',
       b'39990-TBA-A030\x00\x00',
       b'39990-TBG-A030\x00\x00',
       b'39990-TEA-T020\x00\x00',
@@ -229,8 +218,6 @@ FW_VERSIONS = {
       b'39990-TEA-T330\x00\x00',
       b'39990-TEA-T820\x00\x00',
       b'39990-TEZ-T020\x00\x00',
-      b'39990-TGG,A020\x00\x00',
-      b'39990-TGG,A120\x00\x00',
       b'39990-TGG-A020\x00\x00',
       b'39990-TGG-A120\x00\x00',
       b'39990-TGG-J510\x00\x00',
@@ -363,7 +350,6 @@ FW_VERSIONS = {
       b'57114-TMC-Z050\x00\x00',
     ],
     (Ecu.eps, 0x18da30f1, None): [
-      b'39990-TLA,A040\x00\x00',
       b'39990-TLA-A040\x00\x00',
       b'39990-TLA-A110\x00\x00',
       b'39990-TLA-A220\x00\x00',
@@ -411,27 +397,6 @@ FW_VERSIONS = {
       b'77959-TLA-Q040\x00\x00',
       b'77959-TLA-Z040\x00\x00',
       b'77959-TMM-F040\x00\x00',
-    ],
-  },
-  CAR.HONDA_CRV_HYBRID_6G: {
-    (Ecu.fwdRadar, 0x18dab0f1, None): [
-      b'8S302-3D4-A050\x00\x00',
-    ],
-    (Ecu.fwdCamera, 0x18dab5f1, None): [
-      b'8S102-3D4-A060\x00\x00',
-      b'8S102-3D4-A070\x00\x00',
-      b'8S102-3D4-A080\x00\x00',
-      b'8S102-3D4-A090\x00\x00',
-    ],
-  },
-  CAR.HONDA_CRV_6G: {
-    (Ecu.fwdRadar, 0x18dab0f1, None): [
-      b'8S302-3A0-A060\x00\x00',
-      b'8S302-3C0-Q050\x00\x00',
-    ],
-    (Ecu.fwdCamera, 0x18dab5f1, None): [
-      b'8S102-3A0-A090\x00\x00',
-      b'8S102-3C0-Q060\x00\x00',
     ],
   },
   CAR.HONDA_CRV_EU: {
@@ -532,7 +497,6 @@ FW_VERSIONS = {
       b'36161-TDK-J530\x00\x00',
     ],
   },
-  # mid-model refresh
   CAR.ACURA_MDX_4G_MMR: {
     (Ecu.fwdCamera, 0x18dab5f1, None): [
       b'8S102-TYA-A020\x00\x00',
@@ -911,6 +875,7 @@ FW_VERSIONS = {
     (Ecu.fwdRadar, 0x18dab0f1, None): [
       b'8S102-3M3-T050\x00\x00',
       b'8S102-3M6-P030\x00\x00',
+      b'8S102-3M6-PA20\x00\x00',
       b'8S102-3W0-A060\x00\x00',
       b'8S102-3W0-AB10\x00\x00',
       b'8S102-3W0-AB20\x00\x00',
@@ -1059,6 +1024,50 @@ FW_VERSIONS = {
       b'8S302-T90-A040\x00\x00',
     ],
   },
+  CAR.HONDA_ACCORD_11G: {
+    (Ecu.fwdRadar, 0x18dab0f1, None): [
+      b'8S302-30A-A040\x00\x00',
+    ],
+    (Ecu.fwdCamera, 0x18dab5f1, None): [
+      b'8S102-30A-A050\x00\x00',
+      b'8S102-30A-A060\x00\x00',
+    ],
+  },
+  CAR.HONDA_CRV_6G: {
+    (Ecu.fwdRadar, 0x18dab0f1, None): [
+      b'8S302-3A0-A060\x00\x00',
+      b'8S302-3C0-Q050\x00\x00',
+      b'8S302-3D4-A050\x00\x00',
+    ],
+    (Ecu.fwdCamera, 0x18dab5f1, None): [
+      b'8S102-3A0-A090\x00\x00',
+      b'8S102-3C0-Q060\x00\x00',
+      b'8S102-3D4-A060\x00\x00',
+      b'8S102-3D4-A070\x00\x00',
+      b'8S102-3D4-A080\x00\x00',
+      b'8S102-3D4-A090\x00\x00',
+    ],
+  },
+  CAR.HONDA_CITY_7G: {
+    (Ecu.eps, 0x18da30f1, None): [
+      b'39990-T14-B030\x00\x00',
+    ],
+    (Ecu.gateway, 0x18daeff1, None): [
+      b'38897-T14-M110\x00\x00',
+    ],
+    (Ecu.srs, 0x18da53f1, None): [
+      b'77959-T00-B830\x00\x00',
+    ],
+    (Ecu.fwdRadar, 0x18dab0f1, None): [
+      b'36161-T14-P050\x00\x00',
+    ],
+    (Ecu.vsa, 0x18da28f1, None): [
+      b'57114-T14-B030\x00\x00',
+    ],
+    (Ecu.transmission, 0x18da1ef1, None): [
+      b'28101-63B-M420\x00\x00',
+    ],
+  },
   CAR.ACURA_INTEGRA: {
     (Ecu.eps, 0x18da30f1, None): [
       b'39990-T38-A040\x00\x00',
@@ -1142,9 +1151,6 @@ FW_VERSIONS = {
     (Ecu.shiftByWire, 0x18da0bf1, None): [
       b'54008-TY3-J010\x00\x00',
     ],
-#    (Ecu.combinationMeter, 0x18da60f1, None): [   - remove creates ci test error
-#      b'78109-TY3-A050\x00\x00',
-#    ],
     (Ecu.srs, 0x18da53f1, None): [
       b'77959-TY3-L130\x00\x00',
     ],
