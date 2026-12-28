@@ -11,7 +11,6 @@ uint32_t microsecond_timer_get(void) {
 
 #include "opendbc/safety/can.h"
 #include "opendbc/safety/safety.h"
-#include "opendbc/safety/ignition.h"
 
 void safety_tick_current_safety_config() {
   safety_tick(&current_safety_config);
@@ -54,16 +53,8 @@ void set_relay_malfunction(bool c){
   relay_malfunction = c;
 }
 
-void set_ignition_can(bool c){
-  ignition_can = c;
-}
-
 bool get_controls_allowed(void){
   return controls_allowed;
-}
-
-bool get_ignition_can(void){
-  return ignition_can;
 }
 
 int get_alternative_experience(void){
@@ -183,27 +174,6 @@ int get_angle_meas_min(void){
 
 int get_angle_meas_max(void){
   return angle_meas.max;
-}
-
-void set_desired_curvature_last(int t){
-  curvature_state.desired_last = t;
-}
-
-int get_desired_curvature_last(void){
-  return curvature_state.desired_last;
-}
-
-void set_curvature_meas(int min, int max){
-  curvature_state.meas.min = min;
-  curvature_state.meas.max = max;
-}
-
-int get_curvature_meas_min(void){
-  return curvature_state.meas.min;
-}
-
-int get_curvature_meas_max(void){
-  return curvature_state.meas.max;
 }
 
 
@@ -332,9 +302,6 @@ void init_tests(void){
 
   // assumes autopark on safety mode init to avoid a fault. get rid of that for testing
   tesla_autopark = false;
-
-  ignition_can = false;
-  ignition_can_cnt = 0U;
 
   // reset MADS state to prevent leaking between tests
   mads_set_system_state(false, false, false);
