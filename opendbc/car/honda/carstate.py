@@ -1,17 +1,15 @@
-import math
 import numpy as np
 from collections import defaultdict
 
-from opendbc.can import CANDefine, CANParser
-from opendbc.car import Bus, create_button_events, structs, DT_CTRL
+from opendbc.can.can_define import CANDefine
+from opendbc.can.parser import CANParser
+from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.honda.hondacan import CanBus
-from opendbc.car.honda.values import CAR, DBC, STEER_THRESHOLD, HondaFlags, CruiseButtons, CruiseSettings, \
-                                                 GearShifter, CarControllerParams
+from opendbc.car.honda.hondacan import CanBus, get_cruise_speed_conversion
+from opendbc.car.honda.values import CAR, DBC, STEER_THRESHOLD, HONDA_BOSCH, \
+                                                 HONDA_NIDEC_ALT_SCM_MESSAGES, HONDA_BOSCH_RADARLESS, \
+                                                 HondaFlags, CruiseButtons, CruiseSettings
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.honda.hud_objects import HudObjectTracker
-
-from opendbc.sunnypilot.car.honda.carstate_ext import CarStateExt
 
 TransmissionType = structs.CarParams.TransmissionType
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -21,97 +19,103 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
 
-class CarState(CarStateBase, CarStateExt):
-  def __init__(self, CP, CP_SP):
-    CarStateBase.__init__(self, CP, CP_SP)
-    CarStateExt.__init__(self, CP, CP_SP)
-    can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
+def get_can_messages(CP, gearbox_msg):
+  messages = [
+    ("ENGINE_DATA", 0), # TODO : not on every car (missing from Integra)
+    ("WHEEL_SPEEDS", 50),
+    ("STEERING_SENSORS", 100),
+    ("SEATBELT_STATUS", 10),
+    ("CRUISE", 10),
+    ("POWERTRAIN_DATA", 100),
+    ("CAR_SPEED", 10),
+    ("VSA_STATUS", 50),
+    ("STEER_STATUS", 100),
+    ("STEER_MOTOR_TORQUE", 0),  # TODO: not on every car
+  ]
 
-    if CP.transmissionType != TransmissionType.manual:
-      self.gearbox_msg = "GEARBOX_AUTO"
-      if CP.transmissionType == TransmissionType.cvt:
-        self.gearbox_msg = "GEARBOX_CVT"
-      self.shifter_values = can_define.dv[self.gearbox_msg]["GEAR_SHIFTER"]
+  if CP.carFingerprint == CAR.HONDA_ODYSSEY_CHN:
+    messages += [
+      ("SCM_FEEDBACK", 25),
+      ("SCM_BUTTONS", 50),
+    ]
+  else:
+    messages += [
+      ("SCM_FEEDBACK", 10),
+      ("SCM_BUTTONS", 25),
+    ]
 
-    self.car_state_scm_msg = "SCM_FEEDBACK"
-    if CP.flags & HondaFlags.NIDEC_ALT_SCM_MESSAGES:
-      self.car_state_scm_msg = "SCM_BUTTONS"
+  if CP.carFingerprint in (CAR.HONDA_CRV_HYBRID, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.ACURA_RDX_3G, CAR.HONDA_E, CAR.ACURA_INTEGRA):
+    messages.append((gearbox_msg, 50))
+  else:
+    messages.append((gearbox_msg, 100))
 
-    self.brake_error_msg = "HYBRID_BRAKE_ERROR" if CP.flags & HondaFlags.HYBRID else "STANDSTILL"
+  if CP.flags & HondaFlags.BOSCH_ALT_BRAKE:
+    messages.append(("BRAKE_MODULE", 50))
 
-    if CP.carFingerprint in (CAR.ACURA_MDX_3G, CAR.ACURA_TLX_1G) and not (CP.flags & HondaFlags.HYBRID):
-      self.steer_status_msg = "STEER_STATUS_LEGACY"
+  if CP.carFingerprint in (HONDA_BOSCH | {CAR.HONDA_CIVIC, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_CHN}):
+    messages.append(("EPB_STATUS", 50))
+
+  if CP.carFingerprint in HONDA_BOSCH:
+    # these messages are on camera bus on radarless cars
+    if not CP.openpilotLongitudinalControl and CP.carFingerprint not in HONDA_BOSCH_RADARLESS:
+      messages += [
+        ("ACC_HUD", 10),
+        ("ACC_CONTROL", 50),
+      ]
+  else:  # Nidec signals
+    if CP.carFingerprint == CAR.HONDA_ODYSSEY_CHN:
+      messages.append(("CRUISE_PARAMS", 10))
     else:
-      self.steer_status_msg = "STEER_STATUS"
+      messages.append(("CRUISE_PARAMS", 50))
 
-    self.steer_control_active = False  # whether EPS is reacting to steering messages
+  # TODO: clean this up
+  if CP.carFingerprint in (CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_CRV_HYBRID, CAR.HONDA_INSIGHT,
+                           CAR.ACURA_RDX_3G, CAR.HONDA_E, CAR.HONDA_CIVIC_2022, CAR.HONDA_HRV_3G, CAR.ACURA_INTEGRA):
+    pass
+  elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_CHN, CAR.HONDA_FREED, CAR.HONDA_HRV):
+    pass
+  else:
+    messages.append(("DOORS_STATUS", 3))
 
+  if CP.carFingerprint in HONDA_BOSCH_RADARLESS:
+    messages.append(("CRUISE_FAULT_STATUS", 50))
+  elif CP.openpilotLongitudinalControl:
+    messages.append(("STANDSTILL", 50))
+
+  return messages
+
+
+class CarState(CarStateBase):
+  def __init__(self, CP):
+    super().__init__(CP)
+    can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
+    self.gearbox_msg = "GEARBOX"
+    if CP.carFingerprint == CAR.HONDA_ACCORD and CP.transmissionType == TransmissionType.cvt:
+      self.gearbox_msg = "GEARBOX_15T"
+
+    self.main_on_sig_msg = "SCM_FEEDBACK"
+    if CP.carFingerprint in HONDA_NIDEC_ALT_SCM_MESSAGES:
+      self.main_on_sig_msg = "SCM_BUTTONS"
+
+    self.shifter_values = can_define.dv[self.gearbox_msg]["GEAR_SHIFTER"]
     self.steer_status_values = defaultdict(lambda: "UNKNOWN", can_define.dv["STEER_STATUS"]["STEER_STATUS"])
 
     self.brake_switch_prev = False
     self.brake_switch_active = False
-    self.low_speed_alert = False
-
-    self.dynamic_v_cruise_units = bool(self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_ALT_RADAR |
-                                                        HondaFlags.BOSCH_CANFD | HondaFlags.BOSCH_TJA_CONTROL))
     self.cruise_setting = 0
     self.v_cruise_pcm_prev = 0
 
     # When available we use cp.vl["CAR_SPEED"]["ROUGH_CAR_SPEED_2"] to populate vEgoCluster
     # However, on cars without a digital speedometer this is not always present (HRV, FIT, CRV 2016, ILX and RDX)
     self.dash_speed_seen = False
-    self.is_metric = False
-    self.v_cruise_factor = 1.
 
-    self.initial_accFault_cleared = False
-    self.initial_accFault_cleared_timer = int(10 / DT_CTRL) # 10 seconds after startup for initial faults to clear
-
-    # Applied gas pedal in PCM units (includes ACC-applied gas, not just driver PEDAL_GAS).
-    # Source message varies by platform: GAS_PEDAL_2 (0x130) or GAS_PEDAL (0x13C).
-    self.car_gas = 0.0
-    self.car_gas_available = False
-    # engine speed, used to distinguish EV/idle-stop from engine-on regimes on hybrids
-    self.engine_rpm = 0.0
-
-    self.radar_ref_counter = 0
-    self.radar_5hz_tick_counter = 0
-    self.radar_5hz_tick = False
-    self.supp_tick_counter = 0
-    self.supp_tick = False
-    self.hud_tick_counter = 0
-    self.hud_tick = False
-    self.radar_50hz_tick_counter = 0
-    self.radar_50hz_tick = False
-
-    self.scm_ambient_light = 0
-    # CAN FD deferred radar disable (see carcontroller): the stock radar is assumed alive until it has
-    # been silent for a few frames, and the relay is detected open once the camera's STEERING_CONTROL
-    # stops being physically visible on the PT bus.
-    self.stock_acc_counter = 0
-    self.stock_acc_alive = False
-    self.camera_steer_counter = 0
-    self.camera_steer_seen = False
-    self.canfd_frames = 0
-    self.canfd_relay_open = False
-
-    # Only radarless cars have a camera that emits HUD_OBJECTS to poll for secondary vehicle locations.
-    # On CAN FD cars the radar owned HUD_OBJECTS and it is disabled, so there is nothing to track.
-    self.hud_object_tracker = HudObjectTracker() if (self.CP.flags & HondaFlags.BOSCH_RADARLESS) else None
-
-    self.abs_prior_FL = self.abs_prior_FR = self.abs_prior_RL = self.abs_prior_RR = 0
-    self.abs_counter_prev = self.abs_checksum_prev = None
-    self.lowspeed_source = 0.0
-
-  def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
+  def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
-    if self.CP.flags & HondaFlags.HAS_BSM:
+    if self.CP.enableBsm:
       cp_body = can_parsers[Bus.body]
-    if self.CP.flags & HondaFlags.BOSCH_CANFD:
-      cp_radar = can_parsers[Bus.radar]
 
     ret = structs.CarState()
-    ret_sp = structs.CarStateSP()
 
     # car params
     v_weight_v = [0., 1.]  # don't trust smooth speed at low values to avoid premature zero snapping
@@ -122,96 +126,68 @@ class CarState(CarStateBase, CarStateExt):
     prev_cruise_setting = self.cruise_setting
     self.cruise_setting = cp.vl["SCM_BUTTONS"]["CRUISE_SETTING"]
     self.cruise_buttons = cp.vl["SCM_BUTTONS"]["CRUISE_BUTTONS"]
-    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
-      # The camera consumes SCM_BUTTONS content beyond the buttons (losing/zeroing this byte raises an
-      # adaptive high beam error), so it must be echoed on frames sent in the SCM's place.
-      self.scm_ambient_light = cp.vl["SCM_BUTTONS"]["AMBIENT_LIGHT_MAYBE"]
 
     # used for car hud message
-    # TODO: find CAR_SPEED for HONDA_ODYSSEY_TWN or use ACC_HUD w/ detection
-    self.is_metric = self.CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN,) or not cp.vl["CAR_SPEED"]["IMPERIAL_UNIT"]
-    self.v_cruise_factor = CV.MPH_TO_MS if self.dynamic_v_cruise_units and not self.is_metric else CV.KPH_TO_MS
+    self.is_metric = not cp.vl["CAR_SPEED"]["IMPERIAL_UNIT"]
 
     # ******************* parse out can *******************
-
-    # blend in transmission speed at low speed, since it has more low speed accuracy
     # STANDSTILL->WHEELS_MOVING bit can be noisy around zero, so use XMISSION_SPEED
-    if self.CP.carFingerprint == CAR.ACURA_INTEGRA:  # use ABS_SENSOR for Integra since no ENGINE_DATA message
-      abs_counter, abs_checksum = cp.vl["ABS_SENSOR"]["COUNTER"], cp.vl["ABS_SENSOR"]["CHECKSUM"]
-      if (self.abs_counter_prev != abs_counter) or (self.abs_checksum_prev != abs_checksum):  # checksum needed since safety tests jump to frame 0 after warm up
-        self.lowspeed_source = sum((cp.vl["ABS_SENSOR"][f"ABS_SENSOR_{s}"] - getattr(self, f"abs_prior_{s}")) % 256 for s in ("FL", "FR", "RL", "RR"))
-        for s in ("FL", "FR", "RL", "RR"):
-          setattr(self, f"abs_prior_{s}", cp.vl["ABS_SENSOR"][f"ABS_SENSOR_{s}"])
-        self.abs_counter_prev, self.abs_checksum_prev = abs_counter, abs_checksum
+    # panda checks if the signal is non-zero
+    if self.CP.carFingerprint == CAR.ACURA_INTEGRA:
+        ret.standstill = cp.vl["CAR_SPEED"]["CAR_SPEED"] < 1e-5
     else:
-      self.lowspeed_source = cp.vl["ENGINE_DATA"]["XMISSION_SPEED"]
-    v_wheel = sum([cp.vl["WHEEL_SPEEDS"][f"WHEEL_SPEED_{s}"] for s in ("FL", "FR", "RL", "RR")]) / 4.0 * CV.KPH_TO_MS
-    v_weight = float(np.interp(v_wheel, v_weight_bp, v_weight_v))
-    ret.vEgoRaw = (1. - v_weight) * self.lowspeed_source * CV.KPH_TO_MS * self.CP.wheelSpeedFactor + v_weight * v_wheel
-    ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
-    ret.standstill = self.lowspeed_source < 1e-5
-
-    # doorOpen is true if we can find any door open, but signal locations vary, and we may only see the driver's door
-    # TODO: Test the eight Nidec cars without SCM signals for driver's door state, may be able to consolidate further
-    if self.CP.flags & HondaFlags.HAS_ALL_DOOR_STATES:
-      ret.doorOpen = any([cp.vl["DOORS_STATUS"]["DOOR_OPEN_FL"], cp.vl["DOORS_STATUS"]["DOOR_OPEN_FR"],
-                          cp.vl["DOORS_STATUS"]["DOOR_OPEN_RL"], cp.vl["DOORS_STATUS"]["DOOR_OPEN_RR"]])
-    elif "DRIVERS_DOOR_OPEN" in cp.vl["SCM_BUTTONS"]:
+        ret.standstill = cp.vl["ENGINE_DATA"]["XMISSION_SPEED"] < 1e-5
+    # TODO: find a common signal across all cars
+    if self.CP.carFingerprint in (CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_CRV_HYBRID, CAR.HONDA_INSIGHT,
+                                  CAR.ACURA_RDX_3G, CAR.HONDA_E, CAR.HONDA_CIVIC_2022, CAR.HONDA_HRV_3G, CAR.ACURA_INTEGRA):
+      ret.doorOpen = bool(cp.vl["SCM_FEEDBACK"]["DRIVERS_DOOR_OPEN"])
+    elif self.CP.carFingerprint in (CAR.HONDA_ODYSSEY_CHN, CAR.HONDA_FREED, CAR.HONDA_HRV):
       ret.doorOpen = bool(cp.vl["SCM_BUTTONS"]["DRIVERS_DOOR_OPEN"])
     else:
-      ret.doorOpen = bool(cp.vl["SCM_FEEDBACK"]["DRIVERS_DOOR_OPEN"])
-
+      ret.doorOpen = any([cp.vl["DOORS_STATUS"]["DOOR_OPEN_FL"], cp.vl["DOORS_STATUS"]["DOOR_OPEN_FR"],
+                          cp.vl["DOORS_STATUS"]["DOOR_OPEN_RL"], cp.vl["DOORS_STATUS"]["DOOR_OPEN_RR"]])
     ret.seatbeltUnlatched = bool(cp.vl["SEATBELT_STATUS"]["SEATBELT_DRIVER_LAMP"] or not cp.vl["SEATBELT_STATUS"]["SEATBELT_DRIVER_LATCHED"])
 
-    steer_status = self.steer_status_values[cp.vl[self.steer_status_msg]["STEER_STATUS"]]
+    steer_status = self.steer_status_values[cp.vl["STEER_STATUS"]["STEER_STATUS"]]
     ret.steerFaultPermanent = steer_status not in ("NORMAL", "NO_TORQUE_ALERT_1", "NO_TORQUE_ALERT_2", "LOW_SPEED_LOCKOUT", "TMP_FAULT")
-    if self.CP.flags & (HondaFlags.BOSCH_ALT_RADAR | HondaFlags.BOSCH_CANFD):
-      # TODO: See if this logic works for all other Honda
-      min_steer_speed = max(CarControllerParams.STEER_GLOBAL_MIN_SPEED, self.CP.minSteerSpeed)
-      expected_low_speed_lockout = steer_status == "LOW_SPEED_LOCKOUT" and ret.vEgo < min_steer_speed
-      ret.steerFaultTemporary = steer_status != "NORMAL" and not expected_low_speed_lockout
+    # LOW_SPEED_LOCKOUT is not worth a warning
+    # NO_TORQUE_ALERT_2 can be caused by bump or steering nudge from driver
+    ret.steerFaultTemporary = steer_status not in ("NORMAL", "LOW_SPEED_LOCKOUT", "NO_TORQUE_ALERT_2")
+
+    if self.CP.carFingerprint in HONDA_BOSCH_RADARLESS:
+      ret.accFaulted = bool(cp.vl["CRUISE_FAULT_STATUS"]["CRUISE_FAULT"])
     else:
-      # LOW_SPEED_LOCKOUT is not worth a warning
-      # NO_TORQUE_ALERT_2 can be caused by bump or steering nudge from driver
-      # FIXME: the stock camera stops steering on NO_TORQUE_ALERT_1
-      ret.steerFaultTemporary = steer_status not in ("NORMAL", "LOW_SPEED_LOCKOUT", "NO_TORQUE_ALERT_2")
+      # On some cars, these two signals are always 1, this flag is masking a bug in release
+      # FIXME: find and set the ACC faulted signals on more platforms
+      if self.CP.openpilotLongitudinalControl:
+        ret.accFaulted = bool(cp.vl["STANDSTILL"]["BRAKE_ERROR_1"] or cp.vl["STANDSTILL"]["BRAKE_ERROR_2"])
 
-    self.steer_control_active = bool(cp.vl[self.steer_status_msg]["STEER_CONTROL_ACTIVE"])
-
-    if (self.CP.carFingerprint == CAR.ACURA_MDX_4G) and (steer_status == "TJA_LOW_SPEED_LOCKOUT"):
-      ret.steerFaultPermanent = False
-      ret.steerFaultTemporary = False
-
-    # All Honda EPS cut off slightly above standstill, some much higher
-    # Don't alert in the near-standstill range, but alert for per-vehicle configured minimums above that
-    if CarControllerParams.STEER_GLOBAL_MIN_SPEED < ret.vEgo < (self.CP.minSteerSpeed + 0.5):
-      self.low_speed_alert = True
-    elif ret.vEgo > (self.CP.minSteerSpeed + 1.):
-      # TODO: better handle delayed steering enablement on ALT_RADAR cars
-      self.low_speed_alert = False
-    ret.lowSpeedAlert = self.low_speed_alert
-
-    if self.CP.openpilotLongitudinalControl:
-      if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
-        ret.accFaulted = bool(cp.vl["CRUISE_FAULT_STATUS"]["CRUISE_FAULT"])
-      elif self.CP.flags & (HondaFlags.BOSCH_CANFD | HondaFlags.BOSCH_TJA_CONTROL) and (self.CP.flags & HondaFlags.BOSCH_ALT_BRAKE):
-        ret.accFaulted = bool(cp.vl["BRAKE_MODULE"]["CRUISE_FAULT"])
-      else:
-        ret.accFaulted = bool(cp.vl[self.brake_error_msg]["BRAKE_ERROR_1"] or cp.vl[self.brake_error_msg]["BRAKE_ERROR_2"])
-
-    # Log non-critical stock ACC/LKAS faults if Nidec (camera) or longitudinal CANFD alt-brake
-    if not (self.CP.flags & HondaFlags.BOSCH):
-      # RLX: the stock LKAS camera is on the steer bus; the bridge panda relays its LKAS_HUD onto the powertrain bus
-      lkas_hud_cp = cp if self.CP.carFingerprint == CAR.ACURA_RLX_HYBRID else cp_cam
-      ret.carFaultedNonCritical = bool(cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"] or lkas_hud_cp.vl["LKAS_HUD"]["LKAS_PROBLEM"])
+      # Log non-critical stock ACC/LKAS faults if Nidec (camera)
+      if self.CP.carFingerprint not in HONDA_BOSCH:
+        ret.carFaultedNonCritical = bool(cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"] or cp_cam.vl["LKAS_HUD"]["LKAS_PROBLEM"])
 
     ret.espDisabled = cp.vl["VSA_STATUS"]["ESP_DISABLED"] != 0
 
-    if self.CP.carFingerprint not in (CAR.HONDA_ODYSSEY_TWN,):
-      self.dash_speed_seen = self.dash_speed_seen or cp.vl["CAR_SPEED"]["ROUGH_CAR_SPEED_2"] > 1e-3
-      if self.dash_speed_seen:
-        conversion = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
-        ret.vEgoCluster = cp.vl["CAR_SPEED"]["ROUGH_CAR_SPEED_2"] * conversion
+    ret.wheelSpeeds = self.get_wheel_speeds(
+      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_FL"],
+      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_FR"],
+      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_RL"],
+      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_RR"],
+    )
+    v_wheel = (ret.wheelSpeeds.fl + ret.wheelSpeeds.fr + ret.wheelSpeeds.rl + ret.wheelSpeeds.rr) / 4.0
+
+    # blend in transmission speed at low speed, since it has more low speed accuracy
+    v_weight = float(np.interp(v_wheel, v_weight_bp, v_weight_v))
+    if self.CP.carFingerprint == CAR.ACURA_INTEGRA:
+        ret.vEgoRaw = (1. - v_weight) * cp.vl["CAR_SPEED"]["CAR_SPEED"] * CV.KPH_TO_MS * self.CP.wheelSpeedFactor + v_weight * v_wheel
+    else:
+        ret.vEgoRaw = (1. - v_weight) * cp.vl["ENGINE_DATA"]["XMISSION_SPEED"] * CV.KPH_TO_MS * self.CP.wheelSpeedFactor + v_weight * v_wheel
+    ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
+
+    self.dash_speed_seen = self.dash_speed_seen or cp.vl["CAR_SPEED"]["ROUGH_CAR_SPEED_2"] > 1e-3
+    if self.dash_speed_seen:
+      conversion = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
+      ret.vEgoCluster = cp.vl["CAR_SPEED"]["ROUGH_CAR_SPEED_2"] * conversion
 
     ret.steeringAngleDeg = cp.vl["STEERING_SENSORS"]["STEER_ANGLE"]
     ret.steeringRateDeg = cp.vl["STEERING_SENSORS"]["STEER_ANGLE_RATE"]
@@ -219,32 +195,35 @@ class CarState(CarStateBase, CarStateExt):
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_stalk(
       250, cp.vl["SCM_FEEDBACK"]["LEFT_BLINKER"], cp.vl["SCM_FEEDBACK"]["RIGHT_BLINKER"])
     ret.brakeHoldActive = cp.vl["VSA_STATUS"]["BRAKE_HOLD_ACTIVE"] == 1
-    ret.parkingBrake = bool(cp.vl[self.car_state_scm_msg]["PARKING_BRAKE_ON"])
 
-    if self.CP.transmissionType == TransmissionType.manual:
-      ret.gearShifter = GearShifter.reverse if bool(cp.vl[self.car_state_scm_msg]["REVERSE_LIGHT"]) else GearShifter.drive
-    else:
-      gear_position = self.shifter_values.get(cp.vl[self.gearbox_msg]["GEAR_SHIFTER"], None)
-      ret.gearShifter = self.parse_gear_shifter(gear_position)
+    # TODO: set for all cars
+    if self.CP.carFingerprint in (HONDA_BOSCH | {CAR.HONDA_CIVIC, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_CHN}):
+      ret.parkingBrake = cp.vl["EPB_STATUS"]["EPB_STATE"] != 0
 
-    ret.gasPressed = cp.vl["POWERTRAIN_DATA"]["PEDAL_GAS"] > 1e-5
+    gear = int(cp.vl[self.gearbox_msg]["GEAR_SHIFTER"])
+    ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(gear, None))
 
-    ret.steeringTorque = cp.vl[self.steer_status_msg]["STEER_TORQUE_SENSOR"]
+    ret.gas = cp.vl["POWERTRAIN_DATA"]["PEDAL_GAS"]
+    ret.gasPressed = ret.gas > 1e-5
+
+    ret.steeringTorque = cp.vl["STEER_STATUS"]["STEER_TORQUE_SENSOR"]
+    ret.steeringTorqueEps = cp.vl["STEER_MOTOR_TORQUE"]["MOTOR_TORQUE"]
     ret.steeringPressed = abs(ret.steeringTorque) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
 
-    if self.CP.flags & HondaFlags.BOSCH:
+    if self.CP.carFingerprint in HONDA_BOSCH:
       # The PCM always manages its own cruise control state, but doesn't publish it
-      if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
+      if self.CP.carFingerprint in HONDA_BOSCH_RADARLESS:
         ret.cruiseState.nonAdaptive = cp_cam.vl["ACC_HUD"]["CRUISE_CONTROL_LABEL"] != 0
 
       if not self.CP.openpilotLongitudinalControl:
         # ACC_HUD is on camera bus on radarless cars
-        acc_hud = cp_cam.vl["ACC_HUD"] if self.CP.flags & HondaFlags.BOSCH_RADARLESS else cp.vl["ACC_HUD"]
+        acc_hud = cp_cam.vl["ACC_HUD"] if self.CP.carFingerprint in HONDA_BOSCH_RADARLESS else cp.vl["ACC_HUD"]
         ret.cruiseState.nonAdaptive = acc_hud["CRUISE_CONTROL_LABEL"] != 0
         ret.cruiseState.standstill = acc_hud["CRUISE_SPEED"] == 252.
 
+        conversion = get_cruise_speed_conversion(self.CP.carFingerprint, self.is_metric)
         # On set, cruise set speed pulses between 254~255 and the set speed prev is set to avoid this.
-        ret.cruiseState.speed = self.v_cruise_pcm_prev if acc_hud["CRUISE_SPEED"] > 160.0 else acc_hud["CRUISE_SPEED"] * self.v_cruise_factor
+        ret.cruiseState.speed = self.v_cruise_pcm_prev if acc_hud["CRUISE_SPEED"] > 160.0 else acc_hud["CRUISE_SPEED"] * conversion
         self.v_cruise_pcm_prev = ret.cruiseState.speed
     else:
       ret.cruiseState.speed = cp.vl["CRUISE"]["CRUISE_SPEED_PCM"] * CV.KPH_TO_MS
@@ -264,125 +243,32 @@ class CarState(CarStateBase, CarStateExt):
         self.brake_switch_prev = brake_switch
       ret.brakePressed = (cp.vl["POWERTRAIN_DATA"]["BRAKE_PRESSED"] != 0) or self.brake_switch_active
 
-    ret.deprecated.brake = cp.vl["VSA_STATUS"]["USER_BRAKE"]
+    ret.brake = cp.vl["VSA_STATUS"]["USER_BRAKE"]
     ret.cruiseState.enabled = cp.vl["POWERTRAIN_DATA"]["ACC_STATUS"] != 0
-    ret.cruiseState.available = bool(cp.vl[self.car_state_scm_msg]["MAIN_ON"])
-
-    # Bosch cars take a few minutes after startup to clear prior faults
-    if ret.accFaulted:
-      if (self.CP.flags & HondaFlags.BOSCH) and not self.initial_accFault_cleared:
-        # block via cruiseState since accFaulted is not reversible until offroad
-        ret.accFaulted = False
-        ret.cruiseState.available = False
-    elif self.initial_accFault_cleared_timer == 0:
-      self.initial_accFault_cleared = True
-
-    if self.initial_accFault_cleared_timer > 0:
-      self.initial_accFault_cleared_timer -= 1
+    ret.cruiseState.available = bool(cp.vl[self.main_on_sig_msg]["MAIN_ON"])
 
     # Gets rid of Pedal Grinding noise when brake is pressed at slow speeds for some models
     if self.CP.carFingerprint in (CAR.HONDA_PILOT, CAR.HONDA_RIDGELINE):
-      if ret.deprecated.brake > 0.1:
+      if ret.brake > 0.1:
         ret.brakePressed = True
 
-    if self.CP.flags & HondaFlags.BOSCH:
+    if self.CP.carFingerprint in HONDA_BOSCH:
       # TODO: find the radarless AEB_STATUS bit and make sure ACCEL_COMMAND is correct to enable AEB alerts
-      if not (self.CP.flags & HondaFlags.BOSCH_RADARLESS):
+      if self.CP.carFingerprint not in HONDA_BOSCH_RADARLESS:
         ret.stockAeb = (not self.CP.openpilotLongitudinalControl) and bool(cp.vl["ACC_CONTROL"]["AEB_STATUS"] and cp.vl["ACC_CONTROL"]["ACCEL_COMMAND"] < -1e-5)
     else:
       ret.stockAeb = bool(cp_cam.vl["BRAKE_COMMAND"]["AEB_REQ_1"] and cp_cam.vl["BRAKE_COMMAND"]["COMPUTER_BRAKE"] > 1e-5)
 
     self.acc_hud = False
     self.lkas_hud = False
-    if not (self.CP.flags & HondaFlags.BOSCH):
+    if self.CP.carFingerprint not in HONDA_BOSCH:
       ret.stockFcw = cp_cam.vl["BRAKE_COMMAND"]["FCW"] != 0
       self.acc_hud = cp_cam.vl["ACC_HUD"]
       self.stock_brake = cp_cam.vl["BRAKE_COMMAND"]
-      # ENGINE_DATA and POWERTRAIN_DATA both carry ENGINE_RPM; MDX 3G hybrid only populates POWERTRAIN_DATA.
-      self.engine_rpm = max(cp.vl["ENGINE_DATA"]["ENGINE_RPM"], cp.vl["POWERTRAIN_DATA"]["ENGINE_RPM"])
-      gas_pedal_2_seen = cp.message_states.get(304) is not None and len(cp.message_states[304].timestamps) > 0
-      gas_pedal_seen = cp.message_states.get(316) is not None and len(cp.message_states[316].timestamps) > 0
-      if gas_pedal_2_seen:
-        self.car_gas_available = True
-        self.car_gas = cp.vl["GAS_PEDAL_2"]["CAR_GAS"]
-      elif gas_pedal_seen:
-        self.car_gas_available = True
-        self.car_gas = cp.vl["GAS_PEDAL"]["CAR_GAS"]
-      else:
-        self.car_gas_available = False
-    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
+    if self.CP.carFingerprint in HONDA_BOSCH_RADARLESS:
       self.lkas_hud = cp_cam.vl["LKAS_HUD"]
-    if self.CP.flags & HondaFlags.BOSCH_CANFD:
-      # The radar emits low-rate "tick reference" messages that keep running even while the radar's
-      # data messages are disabled, so we phase our look-alikes to the stock cadence off of them.
-      #
-      # There is a one-frame (10 ms) delay between reading a tick here in carstate and transmitting the
-      # response in carcontroller. The stock radar sends each data message in the SAME frame as its
-      # tick, so we pulse one frame BEFORE the next tick (counter == period-1): the +1 transmit delay
-      # then lands the message on the next tick frame, matching stock.
-      #   period (frames @100Hz): 0x710=100, 0x730=10, 0x750=2, RADAR_REFERENCE=20
-      self.radar_ref_counter = cp.vl["RADAR_REFERENCE"]["COUNTER"]
 
-      # 5 Hz: RADAR_REFERENCE (0x3A1) is on the powertrain bus (cp), not the radar bus (cp_radar).
-      # RADAR_LEAD does NOT ride with the reference; stock sends it ~120 ms (12 frames) after, so fire
-      # at frame 11 (+1 transmit delay -> ~120 ms).
-      ref_tick_vals = cp.vl_all.get("RADAR_REFERENCE", {}).get("COUNTER", [])
-      if len(ref_tick_vals) > 0:
-        self.radar_5hz_tick_counter = 0
-      else:
-        self.radar_5hz_tick_counter += 1
-      self.radar_5hz_tick = (self.radar_5hz_tick_counter == 11)
-
-      # 1 Hz: 0x710 -> BOSCH_SUPPLEMENTAL_CANFD, one frame before the next tick
-      supp_tick_vals = cp_radar.vl_all.get("RADAR_SUPP_TICK_REFERENCE", {}).get("IGNORE", [])
-      if len(supp_tick_vals) > 0:
-        self.supp_tick_counter = 0
-      else:
-        self.supp_tick_counter += 1
-      self.supp_tick = (self.supp_tick_counter == 99)
-
-      # 10 Hz: 0x730 -> RADAR_HUD_CANFD, one frame before the next tick
-      hud_tick_vals = cp_radar.vl_all.get("RADAR_HUD_TICK_REFERENCE", {}).get("IGNORE", [])
-      if len(hud_tick_vals) > 0:
-        self.hud_tick_counter = 0
-      else:
-        self.hud_tick_counter += 1
-      self.hud_tick = (self.hud_tick_counter == 9)
-
-      # 50 Hz: 0x750 -> LANE_PATH/HUD_OBJECTS, one frame before the next tick
-      tick_50hz_vals = cp_radar.vl_all.get("RADAR_50HZ_TICK_REFERENCE", {}).get("IGNORE", [])
-      if len(tick_50hz_vals) > 0:
-        self.radar_50hz_tick_counter = 0
-      else:
-        self.radar_50hz_tick_counter += 1
-      self.radar_50hz_tick = (self.radar_50hz_tick_counter == 1)
-
-      # Deferred radar disable (see carcontroller). The stock radar transmits ACC_CONTROL every 2
-      # frames, so 4 missed frames means it has been silenced; assume alive until then so the
-      # replacement stream never overlaps it.
-      self.canfd_frames += 1
-      if len(cp.vl_all.get("ACC_CONTROL", {}).get("COUNTER", [])) > 0:
-        self.stock_acc_counter = 0
-      else:
-        self.stock_acc_counter += 1
-      self.stock_acc_alive = self.stock_acc_counter < 4
-
-      # While the comma relay is closed the camera's STEERING_CONTROL is physically visible on the PT
-      # bus; when the relay opens it disappears (openpilot's own 0xE4 TX is not parsed as RX). As a
-      # fallback, assume the relay is open after 5 s of controls in case the camera was never seen.
-      if len(cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])) > 0:
-        self.camera_steer_counter = 0
-        self.camera_steer_seen = True
-      else:
-        self.camera_steer_counter += 1
-      self.canfd_relay_open = (self.camera_steer_seen and self.camera_steer_counter >= 5) or self.canfd_frames >= 500
-    else:
-      self.supp_tick = False
-      self.hud_tick = False
-      self.radar_5hz_tick = False
-      self.radar_50hz_tick = False
-
-    if self.CP.flags & HondaFlags.HAS_BSM:
+    if self.CP.enableBsm:
       # BSM messages are on B-CAN, requires a panda forwarding B-CAN messages to CAN 0
       # more info here: https://github.com/commaai/openpilot/pull/1867
       ret.leftBlindspot = cp_body.vl["BSM_STATUS_LEFT"]["BSM_ALERT"] == 1
@@ -393,45 +279,38 @@ class CarState(CarStateBase, CarStateExt):
       *create_button_events(self.cruise_setting, prev_cruise_setting, SETTINGS_BUTTONS_DICT),
     ]
 
-    CarStateExt.update(self, ret, ret_sp, can_parsers)
+    return ret
 
-    if self.hud_object_tracker is not None:
-      self.hud_object_tracker.update(cp_cam)
+  def get_can_parsers(self, CP):
+    pt_messages = get_can_messages(CP, self.gearbox_msg)
 
-    return ret, ret_sp
+    cam_messages = [
+      ("STEERING_CONTROL", 100),
+    ]
 
-  def get_can_parsers(self, CP, CP_SP):
-    # Optional on Nidec: some platforms send GAS_PEDAL (0x13C) instead of GAS_PEDAL_2 (0x130).
-    # Register before lazy vl access so missing messages do not count against canValid.
-    pt_messages = [("GAS_PEDAL_2", math.nan), ("GAS_PEDAL", math.nan)]
-    if CP.carFingerprint == CAR.ACURA_RLX_HYBRID:
-      # the bridged stock camera LKAS_HUD must stay alive on the powertrain bus
-      pt_messages.append(("LKAS_HUD", 10))
-    cam_messages = []
-    if self.CP.flags & HondaFlags.BOSCH_CANFD:
-      # Radar-alive and relay-open detection for the deferred radar disable (see carcontroller).
-      # Both messages intentionally go silent (the radar is disabled, the camera ends up behind the
-      # open relay), so subscribe with NaN frequency to skip the alive/timeout checks.
-      pt_messages += [("ACC_CONTROL", float('nan')), ("STEERING_CONTROL", float('nan'))]
-    if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
-      # HUD_OBJECTS is polled by the HudObjectTracker, but not every radarless camera emits it,
-      # so subscribe with NaN frequency to skip the alive/timeout checks.
-      cam_messages += [("HUD_OBJECTS", float('nan'))]
+    if CP.carFingerprint in HONDA_BOSCH_RADARLESS:
+      cam_messages += [
+        ("ACC_HUD", 10),
+        ("LKAS_HUD", 10),
+      ]
+
+    elif CP.carFingerprint not in HONDA_BOSCH:
+      cam_messages += [
+        ("ACC_HUD", 10),
+        ("LKAS_HUD", 10),
+        ("BRAKE_COMMAND", 50),
+      ]
+
+    body_messages = [
+      ("BSM_STATUS_LEFT", 3),
+      ("BSM_STATUS_RIGHT", 3),
+    ]
+
     parsers = {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, CanBus(CP).pt),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, CanBus(CP).camera),
     }
-    if CP.flags & HondaFlags.HAS_BSM:
-      parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], [], CanBus(CP).radar)
-    if self.CP.flags & HondaFlags.BOSCH_CANFD:
-      # These radar tick-reference messages are only read via vl_all, which (unlike vl) does not
-      # auto-subscribe messages, so they must be listed explicitly or they are never parsed.
-      #   0x710 RADAR_SUPP_TICK_REFERENCE (1 Hz), 0x730 RADAR_HUD_TICK_REFERENCE (10 Hz),
-      #   0x750 RADAR_50HZ_TICK_REFERENCE (50 Hz)
-      parsers[Bus.radar] = CANParser(DBC[CP.carFingerprint][Bus.radar], [
-        ("RADAR_SUPP_TICK_REFERENCE", 0),
-        ("RADAR_HUD_TICK_REFERENCE", 0),
-        ("RADAR_50HZ_TICK_REFERENCE", 0),
-      ], CanBus(CP).radar)
+    if CP.enableBsm:
+      parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], body_messages, CanBus(CP).radar)
 
     return parsers
