@@ -5,6 +5,7 @@ from opendbc.car import Bus, DT_CTRL, CanData, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR, DBC, HondaFlags, HondaSafetyFlags, CarControllerParams
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.honda.radar_counter_race import RadarCounterRace
 from opendbc.car.honda.radar_steer_bypass import (RadarSteerBypass, COUNTER_MOD, PERIOD_MS, TX_LATENCY_MS, RADAR_STALE_TICKS,
                                                   FEEDBACK_SETTLE_TICKS, FEEDBACK_WINDOW_TICKS, MIN_WRAP_INTERVAL_TICKS)
 
@@ -313,6 +314,24 @@ class TestCarController(unittest.TestCase):
     steer = [m for m in can_sends if m[0] == STEERING_CONTROL]
     self.assertEqual(len(steer), 2)
     self.assertEqual([m[2] for m in steer], [1, 0])
+
+
+class TestRadarCounterRace(unittest.TestCase):
+  def test_next_counter_leads_stock_by_one(self):
+    race = RadarCounterRace(PERIOD_MS)
+    for stock in range(4):
+      race.update([stock], requesting=False)
+      self.assertEqual(race.next_counter(), (stock + 1) % COUNTER_MOD)
+      race.sent((stock + 1) % COUNTER_MOD)
+
+  def test_next_counter_free_runs_when_radar_missing(self):
+    race = RadarCounterRace(PERIOD_MS)
+    race.update([], requesting=False)
+    sent = []
+    for _ in range(4):
+      sent.append(race.next_counter())
+      race.sent(sent[-1])
+    self.assertEqual(sent, [0, 1, 2, 3])
 
 
 if __name__ == "__main__":
