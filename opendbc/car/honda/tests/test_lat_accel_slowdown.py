@@ -50,16 +50,22 @@ class TestLatAccelSlowdown(unittest.TestCase):
     self.assertAlmostEqual(out, min(0.5, ctrl.cap_state))
     self.assertAlmostEqual(ctrl.cap_state, max(raw, las.LAT_SLOW_DECEL_FLOOR), delta=0.15)
 
+  def test_persisted_table_used_without_clipping(self):
+    table = las.load_max_lat_accel_table({"HondaLatAccelFactor30Params": 0.3}.get, default_mps2=1.8)
+    self.assertAlmostEqual(table["30"], 0.3)
+    table2 = las.load_max_lat_accel_table({"HondaLatAccelFactor30Params": 7.5}.get, default_mps2=1.8)
+    self.assertAlmostEqual(table2["30"], 7.5)
+
   def test_learn_max_only_when_saturated(self):
     table = las.load_max_lat_accel_table({}.get, default_mps2=2.0)
     mph_bucket = "15"
     las.update_max_lat_accel_learned(
-      table, v_ego_mps=15.0 * CV.MPH_TO_MS, steer_fraction=0.95, lat_accel_abs=2.5, learning_enabled=True,
+      table, v_ego_mps=15.0 * CV.MPH_TO_MS, steer_fraction=0.95, lat_accel_abs=7.0, learning_enabled=True,
     )
-    self.assertGreaterEqual(table[mph_bucket], 2.5)
+    self.assertGreaterEqual(table[mph_bucket], 7.0)
     before = table[mph_bucket]
     las.update_max_lat_accel_learned(
-      table, v_ego_mps=15.0 * CV.MPH_TO_MS, steer_fraction=0.5, lat_accel_abs=2.5, learning_enabled=True,
+      table, v_ego_mps=15.0 * CV.MPH_TO_MS, steer_fraction=0.5, lat_accel_abs=7.0, learning_enabled=True,
     )
     self.assertLess(table[mph_bucket], before)
 
