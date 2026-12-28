@@ -301,6 +301,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.lane_path_fitter = lane_path.LanePathFitter()
     self.dash_lane = lane_path.DashLane([lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS, 0.0, False, False)
     self.lkas_hud_key = None
+    # TEST: auto high beams stop working on the RLX once openpilot replaces the camera's HUD/brake messages
+    self.stock_hud_passthrough = CP.carFingerprint == CAR.ACURA_RLX
     self.lkas_state_change_frames = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
@@ -496,7 +498,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     }
 
   def update(self, CC, CC_SP, CS, now_nanos):
-    MadsCarController.update(self, self.CP, CC, CC_SP)
+    MadsCarController.update_mads(self, self.CP, CC, CC_SP)
     gas_pedal_force = 0.0
     actuators = CC.actuators
     hud_control = CC.hudControl
@@ -1231,7 +1233,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
           can_sends.append(hondacan.create_brake_command(self.packer, self.CAN, apply_brake, pump_on,
                                                          pcm_override, pcm_cancel_cmd, alert_fcw,
-                                                         CS.stock_brake, self.CP_SP))
+                                                         CS.stock_brake, self.CP_SP,
+                                                         stock_passthrough=self.stock_hud_passthrough))
           if self.CP_SP.enableGasInterceptor:
             gas_error = actuators.accel - CS.out.aEgo
             if (not CS.out.gasPressed) and (actuators.longControlState == LongCtrlState.pid) and (self.gasint_nolearn_ticks == 0):
@@ -1244,7 +1247,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                 self.windfactor = max(self.windfactor, self.windfactor_before_brake)
               else:
                 self.windfactor_before_brake = self.windfactor
-            can_sends.extend(GasInterceptorCarController.update(self, CC, CS, gas * self.gasfactor, brake, wind_brake, self.packer, self.frame))
+            can_sends.extend(GasInterceptorCarController.update_gas_interceptor(self, CC, CS, gas * self.gasfactor, brake, wind_brake, self.packer, self.frame))
             self.gasint_nolearn_ticks = max(0, self.gasint_nolearn_ticks - 1)
 
           # during a driver-gas override the wire now carries the pedal mirror set above, so
@@ -1284,9 +1287,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # the non-long safety config doesn't allowlist it.
     speed_control = 0 if self.CP.flags & HondaFlags.BOSCH else self.launch_active
     if (self.CP.flags & HondaFlags.BOSCH_CANFD) and CS.hud_tick and self.CP.openpilotLongitudinalControl and not CS.stock_acc_alive:
-        can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
-                                                 hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
-                                                 self.CP.openpilotLongitudinalControl))
+      can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
+                                               hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
+                                               self.CP.openpilotLongitudinalControl))
 
     # Send dashboard UI commands.
     if self.frame % 10 == 0:
@@ -1297,7 +1300,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                               not self.CP_SP.enableGasInterceptor and not (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL) else pcm_accel
           can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, acc_hud_pcm_accel,
                                                    hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
-                                                   self.CP.openpilotLongitudinalControl))
+                                                   self.CP.openpilotLongitudinalControl,
+                                                   stock_passthrough=self.stock_hud_passthrough, long_active=CC.longActive))
 
       steering_available = CS.out.cruiseState.available and CS.out.vEgo > max(self.params.STEER_GLOBAL_MIN_SPEED, self.CP.minSteerSpeed)
       reduced_steering = CS.out.steeringPressed
@@ -1318,7 +1322,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
       can_sends.extend(hondacan.create_lkas_hud(self.packer, self.CAN.lkas, self.CP, hud_control, CC.latActive,
                                                 steering_available, reduced_steering, alert_steer_required, CS.lkas_hud, self.dashed_lanes,
-                                                steer_maxed, CS, lkas_state_change=lkas_state_change))
+                                                steer_maxed, CS, lkas_state_change=lkas_state_change,
+                                                stock_passthrough=self.stock_hud_passthrough))
 
       if self.CP.openpilotLongitudinalControl:
         # TODO: combining with create_acc_hud block above will change message order and will need replay logs regenerated
@@ -1404,7 +1409,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                                                      CS.scm_ambient_light, self.CP, bus=self.CAN.camera))
 
     # Intelligent Cruise Button Management
-    can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CC_SP, CS, self.packer, self.frame,
+    can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame,
                                                                        self.last_button_frame, self.CAN))
 
     new_actuators = actuators.as_builder()
