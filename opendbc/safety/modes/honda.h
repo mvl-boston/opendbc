@@ -36,6 +36,13 @@ enum {
   HONDA_BTN_RESUME = 4,
 };
 
+static unsigned int honda_abs_prev_fl = 0U;
+static unsigned int honda_abs_prev_fr = 0U;
+static unsigned int honda_abs_prev_rl = 0U;
+static unsigned int honda_abs_prev_rr = 0U;
+static unsigned int honda_abs_prev_counter_checksum = 0xFFU;
+static int honda_op_buttons_fresh = 0;
+
 // counts down on each stock SCM_BUTTONS rx, topped up on each OP SCM_BUTTONS tx to the camera:
 // the stock buttons are only blocked from forwarding while OP's replacement stream is actually flowing
 static unsigned int honda_get_pt_bus(void) {
@@ -75,14 +82,14 @@ static void honda_rx_hook(const CANPacket_t *msg) {
 
   // sample speed - 0x158 used for all supported Hondas except Integra (use 0x20E abs_sensor message)
   if (safety_setup.honda_no_engine_data_msg && (msg->addr == 0x20EU)) {
-    if (msg->data[7] != safety.honda_abs_prev_counter_checksum) {  // occasionally car sends repeated abs_sensor messages, need to ignore
-      safety.vehicle_moving = ((msg->data[0] != safety.honda_abs_prev_fl) || (msg->data[1] != safety.honda_abs_prev_fr) || (msg->data[2] != safety.honda_abs_prev_rl) || (msg->data[3] != safety.honda_abs_prev_rr));
+    if (msg->data[7] != honda_abs_prev_counter_checksum) {  // occasionally car sends repeated abs_sensor messages, need to ignore
+      safety.vehicle_moving = ((msg->data[0] != honda_abs_prev_fl) || (msg->data[1] != honda_abs_prev_fr) || (msg->data[2] != honda_abs_prev_rl) || (msg->data[3] != honda_abs_prev_rr));
     }
-    safety.honda_abs_prev_fl = msg->data[0];
-    safety.honda_abs_prev_fr = msg->data[1];
-    safety.honda_abs_prev_rl = msg->data[2];
-    safety.honda_abs_prev_rr = msg->data[3];
-    safety.honda_abs_prev_counter_checksum = msg->data[7];
+    honda_abs_prev_fl = msg->data[0];
+    honda_abs_prev_fr = msg->data[1];
+    honda_abs_prev_rl = msg->data[2];
+    honda_abs_prev_rr = msg->data[3];
+    honda_abs_prev_counter_checksum = msg->data[7];
   } else if (msg->addr == 0x158U) {
     safety.vehicle_moving = msg->data[0] | msg->data[1];
   } else {
@@ -118,8 +125,8 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   // 0x1A6 for the ILX, 0x296 for the Civic Touring
   if (msg_matches(msg, 0x1A6U, pt_bus) || msg_matches(msg, 0x296U, pt_bus)) {
     // stock buttons act as the clock for the OP button takeover freshness (see honda_bosch_fwd_hook)
-    if (safety.honda_op_buttons_fresh > 0) {
-      safety.honda_op_buttons_fresh--;
+    if (honda_op_buttons_fresh > 0) {
+      honda_op_buttons_fresh--;
     }
 
     int button = (msg->data[0] & 0xE0U) >> 5;
@@ -320,7 +327,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // stops sending (e.g. it refuses to engage while the panda's button state machine allowed controls),
   // the stock buttons resume forwarding within ~10 button frames (~0.4 s).
   if (tx && (msg->addr == 0x296U) && (msg->bus == 2U)) {
-    safety.honda_op_buttons_fresh = 10;
+    honda_op_buttons_fresh = 10;
   }
 
   // Only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
@@ -375,7 +382,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_setup.honda_bosch_radarless = false;
   safety_setup.honda_bosch_canfd = false;
   safety_setup.honda_no_engine_data_msg = false;
-  safety.honda_op_buttons_fresh = 0;
+  honda_op_buttons_fresh = 0;
 
   safety_config ret;
 
@@ -527,15 +534,15 @@ static safety_config honda_bosch_init(uint16_t param) {
 
   safety_setup.honda_hw = HONDA_BOSCH;
   safety.honda_brake_switch_prev = false;
-  safety.honda_op_buttons_fresh = 0;
+  honda_op_buttons_fresh = 0;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
   safety_setup.honda_no_engine_data_msg = GET_FLAG(param, HONDA_PARAM_NO_ENGINE_DATA_MSG);
-  safety.honda_abs_prev_fl = 0U;
-  safety.honda_abs_prev_fr = 0U;
-  safety.honda_abs_prev_rl = 0U;
-  safety.honda_abs_prev_rr = 0U;
-  safety.honda_abs_prev_counter_checksum = 0xFFU;
+  honda_abs_prev_fl = 0U;
+  honda_abs_prev_fr = 0U;
+  honda_abs_prev_rl = 0U;
+  honda_abs_prev_rr = 0U;
+  honda_abs_prev_counter_checksum = 0xFFU;
   // Checking for alternate brake override from safety parameter
   safety_setup.honda_alt_brake_msg = GET_FLAG(param, HONDA_PARAM_ALT_BRAKE);
 
@@ -612,10 +619,10 @@ static bool honda_bosch_fwd_hook(int bus_num, int addr) {
   // On radarless and CAN FD, OP takes over SCM_BUTTONS (0x296) towards the camera when engaged, to
   // auto-disable stock LKAS and block the driver's LKAS button (the touch-steering-wheel timer would
   // otherwise force a disengagement). Only block the stock buttons while OP's replacement stream is
-  // actually flowing (safety.honda_op_buttons_fresh): the camera needs SCM_BUTTONS content beyond the buttons
+  // actually flowing (honda_op_buttons_fresh): the camera needs SCM_BUTTONS content beyond the buttons
   // (it raises an adaptive high beam error when the message goes missing), so a bare safety.controls_allowed
   // gate would starve it whenever the panda allows controls but OP refuses to engage.
-  if ((safety_setup.honda_bosch_radarless || safety_setup.honda_bosch_canfd) && safety.controls_allowed && (safety.honda_op_buttons_fresh > 0) &&
+  if ((safety_setup.honda_bosch_radarless || safety_setup.honda_bosch_canfd) && safety.controls_allowed && (honda_op_buttons_fresh > 0) &&
       (bus_num == 0) && (addr == 0x296)) {
     block_msg = true;
   }
