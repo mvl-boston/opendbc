@@ -84,6 +84,8 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     safety.honda_abs_prev_counter = abs_counter;
   } else if (msg->addr == 0x158U) {
     safety.vehicle_moving = (msg->data[0] | msg->data[1]) != 0U;
+  } else {
+    // speed not from this message
   }
 
   // check ACC main state
