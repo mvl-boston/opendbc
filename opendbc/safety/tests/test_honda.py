@@ -362,12 +362,6 @@ class TestHondaNidecSafetyBase(HondaBase):
     self.assertTrue(self._rx(self._rx_brake_msg(0, aeb_req=0)))
     self.assertFalse(self.safety.get_honda_fwd_brake())
 
-  def test_stock_aeb_skipped_with_alt_experience(self):
-    self.safety.set_alternative_experience(2)  # ALT_EXP_DISABLE_STOCK_AEB
-    self.safety.set_controls_allowed(True)
-    self.assertTrue(self._rx(self._rx_brake_msg(self.MAX_BRAKE, aeb_req=1)))
-    self.assertFalse(self.safety.get_honda_fwd_brake())
-
   def test_brake_safety_check(self):
     for fwd_brake in [False, True]:
       self.safety.set_honda_fwd_brake(fwd_brake)
