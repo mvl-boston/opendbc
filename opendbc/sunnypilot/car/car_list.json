@@ -1,15 +1,4 @@
 {
-  "Acura ADX 2025-26": {
-    "platform": "ACURA_ADX",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "ADX",
-    "year": [
-      "2025",
-      "2026"
-    ],
-    "package": "All"
-  },
   "Acura ILX 2016-18": {
     "platform": "ACURA_ILX",
     "make": "Acura",
@@ -22,63 +11,13 @@
     ],
     "package": "Technology Plus Package or AcuraWatch Plus"
   },
-  "Acura ILX 2019-22": {
+  "Acura ILX 2019": {
     "platform": "ACURA_ILX",
     "make": "Acura",
     "brand": "honda",
     "model": "ILX",
     "year": [
-      "2019",
-      "2020",
-      "2021",
-      "2022"
-    ],
-    "package": "All"
-  },
-  "Acura Integra 2023-26": {
-    "platform": "ACURA_INTEGRA",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "Integra",
-    "year": [
-      "2023",
-      "2024",
-      "2025",
-      "2026"
-    ],
-    "package": "All"
-  },
-  "Acura MDX 2014-16": {
-    "platform": "ACURA_MDX_3G",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "MDX",
-    "year": [
-      "2014",
-      "2015",
-      "2016"
-    ],
-    "package": "Advance Package"
-  },
-  "Acura MDX 2017-19": {
-    "platform": "ACURA_MDX_3G",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "MDX",
-    "year": [
-      "2017",
-      "2018",
       "2019"
-    ],
-    "package": "All"
-  },
-  "Acura MDX 2020": {
-    "platform": "ACURA_MDX_3G_MMR",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "MDX",
-    "year": [
-      "2020"
     ],
     "package": "All"
   },
@@ -105,28 +44,6 @@
     ],
     "package": "All except Type S"
   },
-  "Acura MDX Hybrid 2017-19": {
-    "platform": "ACURA_MDX_3G",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "MDX Hybrid",
-    "year": [
-      "2017",
-      "2018",
-      "2019"
-    ],
-    "package": "All"
-  },
-  "Acura MDX Hybrid 2020": {
-    "platform": "ACURA_MDX_3G_MMR",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "MDX Hybrid",
-    "year": [
-      "2020"
-    ],
-    "package": "All"
-  },
   "Acura RDX 2016-18": {
     "platform": "ACURA_RDX",
     "make": "Acura",
@@ -151,7 +68,7 @@
     ],
     "package": "All"
   },
-  "Acura RDX 2022-26": {
+  "Acura RDX 2022-24": {
     "platform": "ACURA_RDX_3G_MMR",
     "make": "Acura",
     "brand": "honda",
@@ -159,55 +76,27 @@
     "year": [
       "2022",
       "2023",
-      "2024",
-      "2025",
-      "2026"
+      "2024"
     ],
     "package": "All"
   },
-  "Acura TLX 2015-17": {
-    "platform": "ACURA_TLX_1G",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "TLX",
-    "year": [
-      "2015",
-      "2016",
-      "2017"
-    ],
-    "package": "Advance Package"
-  },
-  "Acura TLX 2018-20": {
-    "platform": "ACURA_TLX_1G",
-    "make": "Acura",
-    "brand": "honda",
-    "model": "TLX",
-    "year": [
-      "2018",
-      "2019",
-      "2020"
-    ],
-    "package": "All"
-  },
-  "Acura TLX 2021-23": {
+  "Acura TLX 2021-22": {
     "platform": "ACURA_TLX_2G",
     "make": "Acura",
     "brand": "honda",
     "model": "TLX",
     "year": [
       "2021",
-      "2022",
-      "2023"
+      "2022"
     ],
     "package": "All"
   },
-  "Acura TLX 2024-25": {
+  "Acura TLX 2025": {
     "platform": "ACURA_TLX_2G_MMR",
     "make": "Acura",
     "brand": "honda",
     "model": "TLX",
     "year": [
-      "2024",
       "2025"
     ],
     "package": "All"
@@ -260,6 +149,20 @@
       "2022",
       "2023",
       "2024"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
+  "Audi Q5 2013-17": {
+    "platform": "AUDI_Q5_MK1",
+    "make": "Audi",
+    "brand": "volkswagen",
+    "model": "Q5",
+    "year": [
+      "2013",
+      "2014",
+      "2015",
+      "2016",
+      "2017"
     ],
     "package": "Adaptive Cruise Control (ACC) & Lane Assist"
   },
@@ -1070,17 +973,6 @@
     ],
     "package": "Driver Alert Package II"
   },
-  "Honda Accord 2016-17": {
-    "platform": "HONDA_ACCORD_9G",
-    "make": "Honda",
-    "brand": "honda",
-    "model": "Accord",
-    "year": [
-      "2016",
-      "2017"
-    ],
-    "package": "Honda Sensing"
-  },
   "Honda Accord 2018-22": {
     "platform": "HONDA_ACCORD",
     "make": "Honda",
@@ -1095,7 +987,7 @@
     ],
     "package": "All"
   },
-  "Honda Accord 2023-26": {
+  "Honda Accord 2023-25": {
     "platform": "HONDA_ACCORD_11G",
     "make": "Honda",
     "brand": "honda",
@@ -1103,18 +995,7 @@
     "year": [
       "2023",
       "2024",
-      "2025",
-      "2026"
-    ],
-    "package": "All"
-  },
-  "Honda Accord Hybrid 2017": {
-    "platform": "HONDA_ACCORD_9G",
-    "make": "Honda",
-    "brand": "honda",
-    "model": "Accord Hybrid",
-    "year": [
-      "2017"
+      "2025"
     ],
     "package": "All"
   },
@@ -1132,7 +1013,7 @@
     ],
     "package": "All"
   },
-  "Honda Accord Hybrid 2023-26": {
+  "Honda Accord Hybrid 2023-25": {
     "platform": "HONDA_ACCORD_11G",
     "make": "Honda",
     "brand": "honda",
@@ -1140,8 +1021,7 @@
     "year": [
       "2023",
       "2024",
-      "2025",
-      "2026"
+      "2025"
     ],
     "package": "All"
   },
@@ -1179,7 +1059,7 @@
     ],
     "package": "All"
   },
-  "Honda Civic 2022-26": {
+  "Honda Civic 2022-24": {
     "platform": "HONDA_CIVIC_2022",
     "make": "Honda",
     "brand": "honda",
@@ -1187,9 +1067,7 @@
     "year": [
       "2022",
       "2023",
-      "2024",
-      "2025",
-      "2026"
+      "2024"
     ],
     "package": "All"
   },
@@ -1216,7 +1094,7 @@
     ],
     "package": "All"
   },
-  "Honda Civic Hatchback 2022-26": {
+  "Honda Civic Hatchback 2022-24": {
     "platform": "HONDA_CIVIC_2022",
     "make": "Honda",
     "brand": "honda",
@@ -1224,9 +1102,7 @@
     "year": [
       "2022",
       "2023",
-      "2024",
-      "2025",
-      "2026"
+      "2024"
     ],
     "package": "All"
   },
@@ -1364,17 +1240,6 @@
     ],
     "package": "Honda Sensing"
   },
-  "Honda Fit (Taiwan) 2024-25": {
-    "platform": "HONDA_FIT_4G",
-    "make": "Honda",
-    "brand": "honda",
-    "model": "Fit (Taiwan)",
-    "year": [
-      "2024",
-      "2025"
-    ],
-    "package": "All"
-  },
   "Honda Freed 2020": {
     "platform": "HONDA_FREED",
     "make": "Honda",
@@ -1398,7 +1263,7 @@
     ],
     "package": "Honda Sensing"
   },
-  "Honda HR-V 2023-26": {
+  "Honda HR-V 2023-25": {
     "platform": "HONDA_HRV_3G",
     "make": "Honda",
     "brand": "honda",
@@ -1406,8 +1271,7 @@
     "year": [
       "2023",
       "2024",
-      "2025",
-      "2026"
+      "2025"
     ],
     "package": "All"
   },
@@ -1534,7 +1398,7 @@
     ],
     "package": "Honda Sensing"
   },
-  "Honda Pilot 2023-26": {
+  "Honda Pilot 2023-25": {
     "platform": "HONDA_PILOT_4G",
     "make": "Honda",
     "brand": "honda",
@@ -1542,22 +1406,11 @@
     "year": [
       "2023",
       "2024",
-      "2025",
-      "2026"
+      "2025"
     ],
     "package": "All"
   },
-  "Honda Prelude 2026": {
-    "platform": "ACURA_INTEGRA",
-    "make": "Honda",
-    "brand": "honda",
-    "model": "Prelude",
-    "year": [
-      "2026"
-    ],
-    "package": "All"
-  },
-  "Honda Ridgeline 2017-26": {
+  "Honda Ridgeline 2017-25": {
     "platform": "HONDA_RIDGELINE",
     "make": "Honda",
     "brand": "honda",
@@ -1571,8 +1424,7 @@
       "2022",
       "2023",
       "2024",
-      "2025",
-      "2026"
+      "2025"
     ],
     "package": "Honda Sensing"
   },
@@ -2986,6 +2838,23 @@
     ],
     "package": "ProPILOT Assist"
   },
+  "Porsche Macan 2017-24": {
+    "platform": "PORSCHE_MACAN_MK1",
+    "make": "Porsche",
+    "brand": "volkswagen",
+    "model": "Macan",
+    "year": [
+      "2017",
+      "2018",
+      "2019",
+      "2020",
+      "2021",
+      "2022",
+      "2023",
+      "2024"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
   "Ram 1500 2019-24": {
     "platform": "RAM_1500_5TH_GEN",
     "make": "Ram",
@@ -3071,6 +2940,18 @@
       "2025"
     ],
     "package": "All"
+  },
+  "SEAT Alhambra 2018-20": {
+    "platform": "VOLKSWAGEN_SHARAN_MK2",
+    "make": "SEAT",
+    "brand": "volkswagen",
+    "model": "Alhambra",
+    "year": [
+      "2018",
+      "2019",
+      "2020"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
   },
   "SEAT Ateca 2016-23": {
     "platform": "SEAT_ATECA_MK1",
@@ -3956,6 +3837,18 @@
     ],
     "package": "All"
   },
+  "Toyota RAV4 Prime 2021-23": {
+    "platform": "TOYOTA_RAV4_PRIME",
+    "make": "Toyota",
+    "brand": "toyota",
+    "model": "RAV4 Prime",
+    "year": [
+      "2021",
+      "2022",
+      "2023"
+    ],
+    "package": "All"
+  },
   "Toyota Sienna 2018-20": {
     "platform": "TOYOTA_SIENNA",
     "make": "Toyota",
@@ -3965,6 +3858,29 @@
       "2018",
       "2019",
       "2020"
+    ],
+    "package": "All"
+  },
+  "Toyota Sienna 2021-23": {
+    "platform": "TOYOTA_SIENNA_4TH_GEN",
+    "make": "Toyota",
+    "brand": "toyota",
+    "model": "Sienna",
+    "year": [
+      "2021",
+      "2022",
+      "2023"
+    ],
+    "package": "All"
+  },
+  "Toyota Yaris (Non-US only) 2020, 2023": {
+    "platform": "TOYOTA_YARIS",
+    "make": "Toyota",
+    "brand": "toyota",
+    "model": "Yaris (Non-US only)",
+    "year": [
+      "2020",
+      "2023"
     ],
     "package": "All"
   },
@@ -4046,6 +3962,26 @@
       "2020",
       "2021",
       "2022"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
+  "Volkswagen Caddy 2019": {
+    "platform": "VOLKSWAGEN_CADDY_MK3",
+    "make": "Volkswagen",
+    "brand": "volkswagen",
+    "model": "Caddy",
+    "year": [
+      "2019"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
+  "Volkswagen Caddy Maxi 2019": {
+    "platform": "VOLKSWAGEN_CADDY_MK3",
+    "make": "Volkswagen",
+    "brand": "volkswagen",
+    "model": "Caddy Maxi",
+    "year": [
+      "2019"
     ],
     "package": "Adaptive Cruise Control (ACC) & Lane Assist"
   },
@@ -4253,6 +4189,19 @@
     ],
     "package": "Adaptive Cruise Control (ACC) & Lane Assist"
   },
+  "Volkswagen Jetta 2015-18": {
+    "platform": "VOLKSWAGEN_JETTA_MK6",
+    "make": "Volkswagen",
+    "brand": "volkswagen",
+    "model": "Jetta",
+    "year": [
+      "2015",
+      "2016",
+      "2017",
+      "2018"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
   "Volkswagen Jetta 2019-23": {
     "platform": "VOLKSWAGEN_JETTA_MK7",
     "make": "Volkswagen",
@@ -4330,6 +4279,21 @@
     ],
     "package": "Adaptive Cruise Control (ACC) & Lane Assist"
   },
+  "Volkswagen Passat NMS 2017-22": {
+    "platform": "VOLKSWAGEN_PASSAT_NMS",
+    "make": "Volkswagen",
+    "brand": "volkswagen",
+    "model": "Passat NMS",
+    "year": [
+      "2017",
+      "2018",
+      "2019",
+      "2020",
+      "2021",
+      "2022"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
   "Volkswagen Polo 2018-23": {
     "platform": "VOLKSWAGEN_POLO_MK6",
     "make": "Volkswagen",
@@ -4357,6 +4321,20 @@
       "2021",
       "2022",
       "2023"
+    ],
+    "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
+  "Volkswagen Sharan 2018-22": {
+    "platform": "VOLKSWAGEN_SHARAN_MK2",
+    "make": "Volkswagen",
+    "brand": "volkswagen",
+    "model": "Sharan",
+    "year": [
+      "2018",
+      "2019",
+      "2020",
+      "2021",
+      "2022"
     ],
     "package": "Adaptive Cruise Control (ACC) & Lane Assist"
   },
