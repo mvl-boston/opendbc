@@ -623,7 +623,7 @@ FW_VERSIONS = {
       b'8S302-TYA-A020\x00\x00',
     ],
   },
-  CAR.ACURA_RLX_HYBRID: {
+  CAR.ACURA_RLX_PRE_MMR: {
     (Ecu.fwdRadar, 0x18dab0f1, None): [
       b'36161-TY3-A030\x00\x00',
     ],
