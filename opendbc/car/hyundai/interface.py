@@ -222,6 +222,7 @@ class CarInterface(CarInterfaceBase):
           stock_cp.openpilotLongitudinalControl = True
           stock_cp.pcmCruise = False
           stock_cp.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.LONG.value
+
     if ret.flags & HyundaiFlagsSP.CCNC and lka_steering:
       # this needs to be figured out for ccNC cars with an ADAS Driving ECU
       stock_cp.alphaLongitudinalAvailable = False
