@@ -202,7 +202,7 @@
     "package": "All"
   },
   "Acura TLX 2024-25": {
-    "platform": "HONDA_ACCORD_11G",
+    "platform": "ACURA_TLX_2G_MMR",
     "make": "Acura",
     "brand": "honda",
     "model": "TLX",
@@ -346,7 +346,7 @@
       "2022",
       "2023"
     ],
-    "package": "Premier or Premier Redline Trim without Super Cruise Package"
+    "package": "Premier or Premier Redline Trim, without Super Cruise Package"
   },
   "Chevrolet Bolt EV 2022-23": {
     "platform": "CHEVROLET_BOLT_EUV",
