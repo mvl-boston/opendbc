@@ -222,7 +222,7 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kf = 0.000035
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.115], [0.052]]
 
-    elif candidate == CAR.ACURA_RLX_HYBRID:
+    elif candidate == CAR.ACURA_RLX_PRE_MMR:
       # STEERING_CONTROL is bridged to the EPS on the steer bus by a pre-flashed red panda.
       ret.autoResumeSng = True
       ret.minEnableSpeed = -1
@@ -274,7 +274,7 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_CANFD.value
     if (ret.flags & HondaFlags.NIDEC) and (ret.flags & HondaFlags.HYBRID):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.NIDEC_HYBRID.value
-    if candidate == CAR.ACURA_RLX_HYBRID:
+    if candidate == CAR.ACURA_RLX_PRE_MMR:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
@@ -285,7 +285,7 @@ class CarInterface(CarInterfaceBase):
     elif (ret.transmissionType == TransmissionType.manual) and (not ret.openpilotLongitudinalControl):
       ret.autoResumeSng = False
     else:
-      ret.autoResumeSng = bool(ret.flags & HondaFlags.BOSCH) or candidate in (CAR.HONDA_CIVIC, CAR.ACURA_MDX_3G, CAR.ACURA_RLX_HYBRID,
+      ret.autoResumeSng = bool(ret.flags & HondaFlags.BOSCH) or candidate in (CAR.HONDA_CIVIC, CAR.ACURA_MDX_3G, CAR.ACURA_RLX_PRE_MMR,
                                                                              CAR.ACURA_TLX_1G, CAR.HONDA_CLARITY)
     if ret.autoResumeSng:
       ret.minEnableSpeed = -1.
