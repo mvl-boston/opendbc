@@ -1,7 +1,6 @@
 import math
 import unittest
 
-from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda import lat_accel_slowdown as las
 
 
@@ -50,18 +49,12 @@ class TestLatAccelSlowdown(unittest.TestCase):
     self.assertAlmostEqual(out, min(0.5, ctrl.cap_state))
     self.assertAlmostEqual(ctrl.cap_state, max(raw, las.LAT_SLOW_DECEL_FLOOR), delta=0.15)
 
-  def test_learn_max_only_when_saturated(self):
-    table = las.load_max_lat_accel_table({}.get, default_mps2=2.0)
-    mph_bucket = "15"
-    las.update_max_lat_accel_learned(
-      table, v_ego_mps=15.0 * CV.MPH_TO_MS, steer_fraction=0.95, lat_accel_abs=2.5, learning_enabled=True,
+  def test_headroom_scales_cap(self):
+    lat_cap = las.LAT_SLOW_HEADROOM * 2.0
+    self.assertAlmostEqual(
+      las.required_long_accel_for_point(20.0, 50.0, 20.0, 4.0, lat_cap),
+      las.required_long_accel_for_point(20.0, 50.0, 20.0, 4.0, 1.8),
     )
-    self.assertGreaterEqual(table[mph_bucket], 2.5)
-    before = table[mph_bucket]
-    las.update_max_lat_accel_learned(
-      table, v_ego_mps=15.0 * CV.MPH_TO_MS, steer_fraction=0.5, lat_accel_abs=2.5, learning_enabled=True,
-    )
-    self.assertLess(table[mph_bucket], before)
 
 
 if __name__ == "__main__":

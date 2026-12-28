@@ -2,8 +2,6 @@
 import math
 from types import SimpleNamespace
 
-import numpy as np
-
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 
@@ -19,56 +17,6 @@ LAT_SLOW_CAP_RATE = 1.0
 LAT_SLOW_MIN_SPEED_MPS = 5.0 * CV.MPH_TO_MS
 # Minimum look-ahead distance used in v^2 = v0^2 + 2ad.
 LAT_SLOW_MIN_DISTANCE_M = 0.5
-
-# MPH (5..60 step 5) -> Params key suffix without "HondaLatAccelFactor" / "Params"
-LAT_SPEED_BUCKET_MPH = tuple(range(5, 65, 5))
-LAT_SPEED_PARAM_SUFFIX = {mph: f"{mph:02d}" for mph in LAT_SPEED_BUCKET_MPH}
-
-
-def lat_speed_bucket_mph(v_ego_mps: float) -> int:
-  mph = v_ego_mps * CV.MS_TO_MPH
-  return int(np.clip(round(mph / 5.0) * 5, 5, 60))
-
-
-def load_max_lat_accel_table(param_get, default_mps2: float) -> dict[str, float]:
-  """Load per-speed max lateral accel (m/s^2) from HondaLatAccelFactor*Params."""
-  table: dict[str, float] = {}
-  for _mph, suffix in LAT_SPEED_PARAM_SUFFIX.items():
-    key = f"HondaLatAccelFactor{suffix}Params"
-    val = param_get(key)
-    # Legacy defaults stored 1.0 before these keys held m/s^2.
-    if val is None or val <= 1.5:
-      table[suffix] = float(default_mps2)
-    else:
-      table[suffix] = float(np.clip(val, 0.3, 6.0))
-  return table
-
-
-def max_lat_accel_at_speed(table: dict[str, float], v_ego_mps: float) -> float:
-  return float(table[f"{lat_speed_bucket_mph(v_ego_mps):02d}"])
-
-
-def update_max_lat_accel_learned(
-  table: dict[str, float],
-  *,
-  v_ego_mps: float,
-  steer_fraction: float,
-  lat_accel_abs: float,
-  learning_enabled: bool,
-  learn_fraction: float = 0.9,
-  shrink: float = 1.0 / 1.001,
-) -> None:
-  """Raise the speed bucket when the EPS runs near its bound at that lateral accel."""
-  if not learning_enabled or lat_accel_abs < 0.05:
-    return
-  suffix = f"{lat_speed_bucket_mph(v_ego_mps):02d}"
-  if suffix not in table:
-    return
-  if steer_fraction >= learn_fraction:
-    table[suffix] = min(6.0, max(table[suffix], lat_accel_abs))
-  elif steer_fraction < learn_fraction * 0.8:
-    # Gentle decay when not saturated so learned caps track seasonal tire wear down too.
-    table[suffix] = max(0.3, table[suffix] * shrink)
 
 
 def _model_lat_points(model) -> list[tuple[float, float, float, float]]:
