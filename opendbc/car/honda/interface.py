@@ -87,6 +87,7 @@ class CarInterface(CarInterfaceBase):
     if candidate in HONDA_BOSCH:
       ret.longitudinalActuatorDelay = 0.5 # s
       # longitudinal gas-only tuning for Bosch hondas is in carcontroller
+      ret.stoppingDecelRate = 0.4  # drivers reporting braking was too harsh before standstill
       if candidate in HONDA_BOSCH_RADARLESS:
         ret.stopAccel = CarControllerParams.BOSCH_ACCEL_MIN  # stock uses -4.0 m/s^2 once stopped but limited by safety model
     else:
@@ -165,7 +166,7 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate in (CAR.HONDA_CRV_HYBRID_6G, CAR.HONDA_CRV_6G):
       if candidate == CAR.HONDA_CRV_HYBRID_6G:
-        ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 5000], [0, 5000]] 
+        ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 5000], [0, 5000]]
       else:
         ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 4096], [0, 4096]]  # TODO: determine if there is a dead zone at the top end
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.6], [0.18]]
