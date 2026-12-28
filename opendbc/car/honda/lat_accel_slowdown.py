@@ -17,8 +17,15 @@ LAT_SLOW_DECEL_FLOOR = -1.0
 LAT_SLOW_CAP_RATE = 1.0
 # Minimum target speed when slowing for curvature (5 mph).
 LAT_SLOW_MIN_SPEED_MPS = 5.0 * CV.MPH_TO_MS
-# Minimum look-ahead distance used in v^2 = v0^2 + 2ad.
-LAT_SLOW_MIN_DISTANCE_M = 0.5
+# Minimum look-ahead distance used in v^2 = v0^2 + 2ad (avoids -1 m/s² from model points at 1–3 m).
+LAT_SLOW_MIN_LOOKAHEAD_S = 2.0
+LAT_SLOW_MIN_BRAKE_DIST_M = 12.0
+# Ignore borderline |lat| barely above the cap (reduces slowdown on gentle bends).
+LAT_SLOW_LAT_MARGIN = 1.08
+# Values above this in HondaLatAccelFactor*Params are legacy steering-angle junk, not m/s².
+LEGACY_LAT_PARAM_CEILING = 4.0
+# Never learn or decay below this (m/s²); avoids shrink driving caps toward 0.3 on gentle straightaways.
+LAT_LEARN_MIN_MPS2 = 1.5
 
 # MPH (5..60 step 5) -> Params key suffix without "HondaLatAccelFactor" / "Params"
 LAT_SPEED_BUCKET_MPH = tuple(range(5, 65, 5))
@@ -36,11 +43,11 @@ def load_max_lat_accel_table(param_get, default_mps2: float) -> dict[str, float]
   for _mph, suffix in LAT_SPEED_PARAM_SUFFIX.items():
     key = f"HondaLatAccelFactor{suffix}Params"
     val = param_get(key)
-    # Legacy defaults stored 1.0 before these keys held m/s^2.
-    if val is None or val <= 1.5:
+    # Legacy: unset (1.0) or pre-fix learner stored steering angle (~8–15) in these keys.
+    if val is None or val <= 1.5 or val > LEGACY_LAT_PARAM_CEILING:
       table[suffix] = float(default_mps2)
     else:
-      table[suffix] = float(np.clip(val, 0.3, 6.0))
+      table[suffix] = float(np.clip(val, LAT_LEARN_MIN_MPS2, LEGACY_LAT_PARAM_CEILING))
   return table
 
 
@@ -68,7 +75,7 @@ def update_max_lat_accel_learned(
     table[suffix] = min(6.0, max(table[suffix], lat_accel_abs))
   elif steer_fraction < learn_fraction * 0.8:
     # Gentle decay when not saturated so learned caps track seasonal tire wear down too.
-    table[suffix] = max(0.3, table[suffix] * shrink)
+    table[suffix] = max(LAT_LEARN_MIN_MPS2, table[suffix] * shrink)
 
 
 def _model_lat_points(model) -> list[tuple[float, float, float, float]]:
@@ -87,7 +94,7 @@ def _model_lat_points(model) -> list[tuple[float, float, float, float]]:
   roll = 0.0
   out: list[tuple[float, float, float, float]] = []
   for t, d, v, yaw_rate in zip(t_arr, d_arr, v_arr, yaw_arr, strict=False):
-    if t < 0.05 or d < LAT_SLOW_MIN_DISTANCE_M:
+    if t < 0.05:
       continue
     v_eff = max(float(v), LAT_SLOW_MIN_SPEED_MPS * 0.5)
     lat = abs(float(v_eff) * float(yaw_rate) - ACCELERATION_DUE_TO_GRAVITY * roll)
@@ -103,13 +110,15 @@ def required_long_accel_for_point(
   lat_cap: float,
 ) -> float | None:
   """Constant accel (m/s^2) to reach a safe speed before `distance_m` for this curvature."""
-  if lat_pred <= lat_cap + 1e-3:
+  if lat_pred <= lat_cap * LAT_SLOW_LAT_MARGIN:
     return None
   ratio = lat_cap / lat_pred
   if ratio <= 0.0:
     return LAT_SLOW_DECEL_FLOOR
   v_target = max(v_pred * math.sqrt(ratio), LAT_SLOW_MIN_SPEED_MPS)
-  dist = max(distance_m, LAT_SLOW_MIN_DISTANCE_M)
+  if v_target >= v_ego - 0.15:
+    return None
+  dist = max(distance_m, v_ego * LAT_SLOW_MIN_LOOKAHEAD_S, LAT_SLOW_MIN_BRAKE_DIST_M)
   return (v_target * v_target - v_ego * v_ego) / (2.0 * dist)
 
 
