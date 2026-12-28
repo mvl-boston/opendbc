@@ -261,7 +261,6 @@ class HondaBase(common.CarSafetyTest):
 
 class TestHondaNidecSafetyBase(HondaBase):
   DBC = "honda_civic_touring_2016_can_generated"
-
   SAFETY_MODEL = CarParams.SafetyModel.hondaNidec
 
   TX_MSGS = HONDA_N_COMMON_TX_MSGS
@@ -398,6 +397,7 @@ class TestHondaNidecPcmAltSafety(TestHondaNidecPcmSafety):
     Covers the Honda Nidec safety mode with alt SCM messages
   """
   DBC = "acura_ilx_2016_can_generated"
+
   SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT
 
   def _acc_state_msg(self, main_on):
