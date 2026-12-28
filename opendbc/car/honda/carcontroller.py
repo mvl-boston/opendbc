@@ -6,7 +6,7 @@ from collections import deque
 from queue import Empty, Queue
 
 import numpy as np
-from openpilot.common.params import Params
+from opendbc.common.params import Params
 from opendbc.car.common.conversions import Conversions as CV
 
 from opendbc.can import CANPacker
