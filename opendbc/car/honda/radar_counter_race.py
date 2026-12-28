@@ -32,3 +32,11 @@ class RadarCounterRace(RadarSteerBypass):
     feedback_valid: bool = False,
   ) -> None:
     super().update(radar_counters, requesting=requesting, eps_active=eps_active, feedback_valid=feedback_valid)
+
+  def next_counter(self) -> int:
+    # Longitudinal race: always lead the radar's next counter by one step (+1, not +2).
+    if self.last_radar_counter is not None and self.ticks_since_radar == 0:
+      return (self.last_radar_counter + 1) % self.counter_mod
+    if self.last_sent_counter is not None:
+      return (self.last_sent_counter + 1) % self.counter_mod
+    return 0
