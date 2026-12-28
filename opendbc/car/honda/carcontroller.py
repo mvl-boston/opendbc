@@ -254,7 +254,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
               self.windfactor = max(self.windfactor, self.windfactor_before_brake)
             else:
               self.windfactor_before_brake = self.windfactor
-            if gas_pedal_force >= self.params.BOSCH_ACCEL_MAX): # don't increase gasfactor nor windfactor at accel max, allow decreases
+            if gas_pedal_force >= self.params.BOSCH_ACCEL_MAX: # don't increase gasfactor nor windfactor at accel max, allow decreases
               self.gasfactor = min(self.gasfactor, self.gasfactor_before_gasmax)
               self.windfactor = min(self.windfactor, self.windfactor_before_gasmax)
             else:
@@ -332,7 +332,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     new_actuators.gas = float(self.gasfactor)
     new_actuators.brake = float(self.windfactor)
     new_actuators.torque = self.last_torque
-    new_actuators.torqueOutputCan = apply_torque
+    new_actuators.torqueOutputCan = apply_torque # force new CI
 
     self.frame += 1
     return new_actuators, can_sends
