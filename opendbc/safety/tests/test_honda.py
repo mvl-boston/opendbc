@@ -613,7 +613,9 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
   def test_vehicle_moving_any_wheel(self):
     idx = {"FL": 0, "FR": 1, "RL": 2, "RR": 3}
     for wheel in idx:
+      self._reset_safety_hooks()
       self._honda_abs_counter = 0
+      self._rx(self._abs_sensor_msg(0, 0, 0, 0))
       self._rx(self._abs_sensor_msg(0, 0, 0, 0))
       self.assertFalse(self.safety.get_vehicle_moving())
       speeds = [0, 0, 0, 0]
