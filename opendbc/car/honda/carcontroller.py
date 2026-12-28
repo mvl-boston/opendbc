@@ -4,16 +4,7 @@ from collections import deque
 from queue import Empty, Queue
 
 import numpy as np
-
-try:
-  from openpilot.common.params import Params
-except ImportError:  # standalone opendbc (no host openpilot on PYTHONPATH)
-  class Params:
-    def get(self, key, block=False, return_default=False):
-      return None
-
-    def put(self, key, dat, block=False):
-      pass
+from openpilot.common.params import Params
 
 from opendbc.car.common.conversions import Conversions as CV
 
