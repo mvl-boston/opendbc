@@ -2,9 +2,6 @@
 from opendbc.car.structs import CarParams
 from opendbc.car.honda.values import CAR
 
-from opendbc.sunnypilot.car.fingerprints_ext import merge_fw_versions
-from opendbc.sunnypilot.car.honda.fingerprints_ext import FW_VERSIONS_EXT
-
 Ecu = CarParams.Ecu
 
 # Modified FW can be identified by the second dash being replaced by a comma
@@ -1251,6 +1248,18 @@ FW_VERSIONS = {
     (Ecu.fwdCamera, 0x18dab5f1, None): [
       b'8S102-TGV-A030\x00\x00',
     ],
+    (Ecu.fwdRadar, 0x18dab0f1, None): [
+      b'8S102-3S5-AA10\x00\x00',
+    ],
+    (Ecu.transmission, 0x18da1ef1, None): [
+      b'28101-6LP-A010\x00\x00',
+    ],
+    (Ecu.hud, 0x18da61f1, None): [
+      b'78209-3S5-A030\x00\x00',
+    ],
+    (Ecu.electricBrakeBooster, 0x18da2bf1, None): [
+      b'39494-T20-A010\x00\x00',
+    ],
   },
   CAR.ACURA_ADX: {
     (Ecu.fwdRadar, 0x18dab0f1, None): [
@@ -1277,5 +1286,3 @@ FW_VERSIONS = {
     ],
   },
 }
-
-FW_VERSIONS = merge_fw_versions(FW_VERSIONS, FW_VERSIONS_EXT)
