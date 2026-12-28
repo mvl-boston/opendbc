@@ -40,7 +40,8 @@ class Params:
       return str(self._dir / key)
     return self.d
 
-  def get(self, key: str, block: bool = False, return_default: bool = False):  # noqa: ARG002
+  def get(self, key: str, block: bool = False, return_default: bool = False):
+    del block, return_default
     path = Path(self.get_param_path(key))
     try:
       data = path.read_text().strip()
