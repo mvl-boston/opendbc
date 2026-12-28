@@ -120,15 +120,15 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.steeringTorque_last = 0.0 # last driver torque
     # try new Bosch pid
     #self.gasonly_pid = PIDController(k_p=([0,], [0.5,]),
-                                     #k_i=([0,], [0.,]),
-                                     # k_i= ([0., 5., 35.], [1.2, 0.8, 0.5]),
-                                     #k_f=1, rate= 1 / DT_CTRL / 2)
+    #                                 #k_i=([0,], [0.,]),
+    #                                 # k_i= ([0., 5., 35.], [1.2, 0.8, 0.5]),
+    #                                 #k_f=1, rate= 1 / DT_CTRL / 2)
     self.gasfactor = 1.0
     self.windfactor = 1.0
     self.pitch = 0.0
 
   def update(self, CC, CC_SP, CS, now_nanos):
-    pid_output = 0.0
+    # pid_output = 0.0
     gas_pedal_force = 0.0
 
     MadsCarController.update(self, self.CP, CC, CC_SP)
@@ -256,7 +256,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             gas_error = self.accel - CS.out.aEgo
             if gas_error != 0.0 and gas_pedal_force > 0.0:
               self.windfactor *= 1.002 if (gas_error > 0) else 1.0/1.002 # doubling in 10 sec if always in same direction
-              self.gasfactor = np.clip (self.gasfactor + gas_error / 50 / gas_pedal_force, 1.0/5.0, 5.0) # correct over 1 sec at 50 fps            
+              self.gasfactor = np.clip (self.gasfactor + gas_error / 50 / gas_pedal_force, 1.0/5.0, 5.0) # correct over 1 sec at 50 fps
           else:
             gas_pedal_force = self.accel
             # self.gasonly_pid.reset()
