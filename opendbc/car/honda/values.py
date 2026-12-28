@@ -85,6 +85,7 @@ class HondaSafetyFlags(IntFlag):
   # RLX: a bridge panda relays the stock camera's LKAS_HUD from the steer bus onto the powertrain bus
   RLX_STEER_BRIDGE = 64
   NO_ENGINE_DATA_MSG = 128
+  INSIGHT_GAS = 256
 
 
 class HondaFlags(IntFlag):
