@@ -302,8 +302,6 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.lane_path_fitter = lane_path.LanePathFitter()
     self.dash_lane = lane_path.DashLane([lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS, 0.0, False, False)
     self.lkas_hud_key = None
-    # TEST: auto high beams stop working on the RLX once openpilot replaces the camera's HUD/brake messages
-    self.stock_hud_passthrough = CP.carFingerprint == CAR.ACURA_RLX
     self.lkas_state_change_frames = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
@@ -1348,8 +1346,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
       can_sends.extend(hondacan.create_lkas_hud(self.packer, self.CAN.lkas, self.CP, hud_control, CC.latActive,
                                                 steering_available, reduced_steering, alert_steer_required, CS.lkas_hud, self.dashed_lanes,
-                                                steer_maxed, CS, lkas_state_change=lkas_state_change,
-                                                stock_passthrough=self.stock_hud_passthrough))
+                                                steer_maxed, CS, lkas_state_change=lkas_state_change)
 
       if self.CP.openpilotLongitudinalControl:
         # TODO: combining with create_acc_hud block above will change message order and will need replay logs regenerated
