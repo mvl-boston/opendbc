@@ -20,7 +20,7 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
 
-def get_can_messages(CP, gearbox_msg):
+def get_can_messages(CP):
   messages = [
     ("WHEEL_SPEEDS", 50),
     ("STEERING_SENSORS", 100),
@@ -28,17 +28,21 @@ def get_can_messages(CP, gearbox_msg):
     ("CRUISE", 10),
     ("POWERTRAIN_DATA", 100),
     ("VSA_STATUS", 50),
-    ("STEER_MOTOR_TORQUE", 0),  # TODO: not on every car
     ("SCM_FEEDBACK", 10),  # FIXME: there are different frequencies for different arb IDs
     ("SCM_BUTTONS", 25),  # FIXME: there are different frequencies for different arb IDs
   ]
-  
+
   if  CP.carFingerprint == CAR.ACURA_RLX_HYBRID:
     messages += [
       ("CAR_SPEED", 0), # missing on RLX
     ]
   else:
     messages += [("CAR_SPEED", 10),]
+
+  if CP.transmissionType == TransmissionType.automatic:
+    messages.append(("GEARBOX_AUTO", 50))
+  elif CP.transmissionType == TransmissionType.cvt:
+    messages.append(("GEARBOX_CVT", 100))
 
   if  CP.carFingerprint in SERIAL_STEERING:
     messages += [
@@ -52,23 +56,17 @@ def get_can_messages(CP, gearbox_msg):
     messages +=[
       ("STEER_STATUS", 100),
     ]
-  
+
   if CP.carFingerprint != CAR.ACURA_INTEGRA:
     messages += [
       ("ENGINE_DATA", 100), # Not found on Integra, but still want to check all others
     ]
 
-  if CP.carFingerprint in (CAR.HONDA_CRV_HYBRID, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.ACURA_RDX_3G, CAR.HONDA_E, *HONDA_BOSCH_ALT_RADAR, \
-                           CAR.ACURA_INTEGRA, CAR.ACURA_RLX_HYBRID):
-    messages.append((gearbox_msg, 50))
-  else:
-    messages.append((gearbox_msg, 100))
-
   if CP.carFingerprint in HONDA_NIDEC_HYBRID:
     messages += [
       ("HYBRID_STATUS", 100),
     ]
-  
+
   if CP.flags & HondaFlags.BOSCH_ALT_BRAKE:
     messages.append(("BRAKE_MODULE", 50))
 
@@ -100,15 +98,12 @@ class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
-    self.gearbox_msg = "GEARBOX"
-    if CP.carFingerprint in (CAR.HONDA_ACCORD, CAR.HONDA_ACCORD_11G) and CP.transmissionType == TransmissionType.cvt:
-      self.gearbox_msg = "GEARBOX_15T"
-    elif CP.carFingerprint == CAR.HONDA_CRV_6G:
-      self.gearbox_msg = "GEARBOX_15T"
-    elif CP.carFingerprint in (CAR.HONDA_CIVIC_2022, CAR.HONDA_HRV_3G) and CP.transmissionType == TransmissionType.cvt:
-      self.gearbox_msg = "GEARBOX_ALT"
-    elif CP.transmissionType == TransmissionType.manual:
-      self.gearbox_msg = "GEARBOX_ALT_2"
+
+    if CP.transmissionType != TransmissionType.manual:
+      self.gearbox_msg = "GEARBOX_AUTO"
+      if CP.transmissionType == TransmissionType.cvt:
+        self.gearbox_msg = "GEARBOX_CVT"
+      self.shifter_values = can_define.dv[self.gearbox_msg]["GEAR_SHIFTER"]
 
     self.main_on_sig_msg = "SCM_FEEDBACK"
     if CP.carFingerprint in HONDA_NIDEC_ALT_SCM_MESSAGES:
@@ -200,15 +195,8 @@ class CarState(CarStateBase):
 
     ret.espDisabled = cp.vl["VSA_STATUS"]["ESP_DISABLED"] != 0
 
-    ret.wheelSpeeds = self.get_wheel_speeds(
-      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_FL"],
-      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_FR"],
-      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_RL"],
-      cp.vl["WHEEL_SPEEDS"]["WHEEL_SPEED_RR"],
-    )
-    v_wheel = (ret.wheelSpeeds.fl + ret.wheelSpeeds.fr + ret.wheelSpeeds.rl + ret.wheelSpeeds.rr) / 4.0
-
     # blend in transmission speed at low speed, since it has more low speed accuracy
+    v_wheel = sum([cp.vl["WHEEL_SPEEDS"][f"WHEEL_SPEED_{s}"] for s in ("FL", "FR", "RL", "RR")]) / 4.0 * CV.KPH_TO_MS
     v_weight = float(np.interp(v_wheel, v_weight_bp, v_weight_v))
     if self.CP.carFingerprint == CAR.ACURA_INTEGRA:
         ret.vEgoRaw = (1. - v_weight) * cp.vl["CAR_SPEED"]["CAR_SPEED"] * CV.KPH_TO_MS * self.CP.wheelSpeedFactor + v_weight * v_wheel
@@ -232,24 +220,20 @@ class CarState(CarStateBase):
       ret.parkingBrake = cp.vl["EPB_STATUS"]["EPB_STATE"] != 0
 
     if self.CP.transmissionType == TransmissionType.manual:
-      ret.clutchPressed = cp.vl["GEARBOX_ALT_2"]["GEAR_MT"] == 0
-      if cp.vl["GEARBOX_ALT_2"]["GEAR_MT"] == 14:
-        ret.gearShifter = GearShifter.reverse
-      else:
-        ret.gearShifter = GearShifter.drive
+      ret.gearShifter = GearShifter.reverse if bool(cp.vl["SCM_FEEDBACK"]["REVERSE_LIGHT"]) else GearShifter.drive
     else:
-      gear = int(cp.vl[self.gearbox_msg]["GEAR_SHIFTER"])
-      ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(gear, None))
+      gear_position = self.shifter_values.get(cp.vl[self.gearbox_msg]["GEAR_SHIFTER"], None)
+      ret.gearShifter = self.parse_gear_shifter(gear_position)
 
     ret.gas = cp.vl["POWERTRAIN_DATA"]["PEDAL_GAS"]
     ret.gasPressed = ret.gas > 1e-5
 
+    ret.steeringPressed = abs(cp.vl["STEER_STATUS"]["STEER_TORQUE_SENSOR"]) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
     if self.CP.carFingerprint == CAR.ACURA_RLX_HYBRID:
       ret.steeringTorque = cp.vl["STEER_MOTOR_TORQUE"]["MOTOR_TORQUE"] # temp until steering fixed
     else:
       ret.steeringTorque = cp.vl["STEER_STATUS"]["STEER_TORQUE_SENSOR"]
     ret.steeringTorqueEps = cp.vl["STEER_MOTOR_TORQUE"]["MOTOR_TORQUE"]
-    ret.steeringPressed = abs(ret.steeringTorque) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
 
     if self.CP.carFingerprint in HONDA_BOSCH:
       # The PCM always manages its own cruise control state, but doesn't publish it
@@ -328,10 +312,10 @@ class CarState(CarStateBase):
     return ret
 
   def get_can_parsers(self, CP):
-    pt_messages = get_can_messages(CP, self.gearbox_msg)
+    pt_messages = get_can_messages(CP)
 
     cam_messages = []
-    
+
     if (CP.carFingerprint in (SERIAL_STEERING)) or (CP.carFingerprint in (CAR.ACURA_RLX_HYBRID)):
       pt_messages += [
         ("STEERING_CONTROL", 0), # no stock message on serial steering, temp disable on RLX
@@ -340,7 +324,7 @@ class CarState(CarStateBase):
       cam_messages += [
         ("STEERING_CONTROL", 100),
       ]
-    
+
     if CP.carFingerprint in HONDA_BOSCH_RADARLESS:
       cam_messages += [
         ("ACC_HUD", 10),
