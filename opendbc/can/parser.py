@@ -91,7 +91,7 @@ class MessageState:
 
     if self.frequency < 1e-5 and len(self.timestamps) >= 3:
       dt = (self.timestamps[-1] - self.timestamps[0]) * 1e-9
-      if (dt > 1.0 or (self.timestamps.maxlen is not None and len(self.timestamps) >= self.timestamps.maxlen)) and dt != 0:
+      if (dt > 1.0 or len(self.timestamps) >= self.timestamps.maxlen) and dt != 0:
         self.frequency = min(len(self.timestamps) / dt, 100.0)
         self.timeout_threshold = (1_000_000_000 / self.frequency) * 10
     return True
@@ -129,7 +129,7 @@ class CANParser:
   def __init__(self, dbc_name: str, messages: list[tuple[str | int, int]], bus: int):
     self.dbc_name: str = dbc_name
     self.bus: int = bus
-    self.dbc = DBC(dbc_name)
+    self.dbc: DBC = DBC(dbc_name)
 
     self.vl: dict[int | str, dict[str, float]] = VLDict(self)
     self.vl_all: dict[int | str, dict[str, list[float]]] = {}
@@ -152,9 +152,8 @@ class CANParser:
     self.can_invalid_cnt: int = CAN_INVALID_CNT
     self.last_nonempty_nanos: int = 0
     self._last_update_nanos: int = 0
-    self._prev_can_valid: bool = False
 
-  def _add_message(self, name_or_addr: str | int, freq: int | None = None) -> None:
+  def _add_message(self, name_or_addr: str | int, freq: int = None) -> None:
     if isinstance(name_or_addr, numbers.Number):
       msg = self.dbc.addr_to_msg.get(int(name_or_addr))
     else:
@@ -202,29 +201,19 @@ class CANParser:
     valid = True
     counters_valid = True
     bus_timeout = self.bus_timeout
-    is_honda = 'honda' in self.dbc_name or 'acura' in self.dbc_name
     for state in self.message_states.values():
       if state.counter_fail >= MAX_BAD_COUNTER:
         counters_valid = False
         state.rate_limited_log(self._last_update_nanos, f"counter invalid, {state.counter_fail=} {MAX_BAD_COUNTER=}")
+        carlog.error({"counter invalid - message": state, "bus": self.bus})
       if not state.valid(self._last_update_nanos, bus_timeout):
         valid = False
         state.rate_limited_log(self._last_update_nanos, "not valid (timeout or missing)")
+        carlog.error({"can invalid - message": state, "bus": self.bus})
 
     # TODO: probably only want to increment this once per update() call
     self.can_invalid_cnt = 0 if valid else min(self.can_invalid_cnt + 1, CAN_INVALID_CNT)
-    result = self.can_invalid_cnt < CAN_INVALID_CNT and counters_valid
-    log_invalid = is_honda and self._prev_can_valid and not result
-
-    if log_invalid:
-      for state in self.message_states.values():
-        if state.counter_fail >= MAX_BAD_COUNTER:
-          carlog.error({"counter invalid - message": state, "bus": self.bus})
-        if not state.valid(self._last_update_nanos, bus_timeout):
-          carlog.error({"can invalid - message": state, "bus": self.bus})
-
-    self._prev_can_valid = result
-    return result
+    return self.can_invalid_cnt < CAN_INVALID_CNT and counters_valid
 
   def update(self, strings, sendcan: bool = False):
     if strings and not isinstance(strings[0], list | tuple):
