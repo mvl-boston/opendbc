@@ -349,17 +349,6 @@ typedef struct {
   bool volkswagen_brake_pressure_detected;
 } SafetyState;
 
-//#define ALT_EXP_DISABLE_DISENGAGE_ON_GAS 1  // not used anymore, but reserved
-
-// If using this flag, be aware that harder braking is more likely to lead to rear endings,
-//   and that alone this flag doesn't make braking compliant because there's also a time element.
-// Setting this flag is used for allowing the full -5.0 to +4.0 m/s^2 at lower speeds
-// See ISO 15622:2018 for more information.
-#define ALT_EXP_RAISE_LONGITUDINAL_LIMITS_TO_ISO_MAX 8
-
-// This flag allows AEB to be commanded from openpilot.
-#define ALT_EXP_ALLOW_AEB 16
-
 typedef struct {
   uint16_t current_safety_mode;
   uint16_t current_safety_param;
