@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Paired mvl-boston/openpilot ref for GitHub Actions (sourced from setup.sh).
+# op-honda-100-dev needs mvl-boston/panda (PT-bus steer bypass) and opendbc 814ca522+.
 PARENT_MVL_BRANCH=op-honda-100
+if [[ "${GITHUB_REF_NAME:-}" == "op-honda-100-dev" ]] || [[ "${GITHUB_HEAD_REF:-}" == "op-honda-100-dev" ]]; then
+  PARENT_MVL_BRANCH=op-honda-100-dev
+fi
 
 set -euo pipefail
 [ -n "${MVL_PARENT_CI_DONE:-}" ] && return 0
