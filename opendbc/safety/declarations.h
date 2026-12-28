@@ -5,7 +5,6 @@
 #include <stdbool.h>
 
 #include "opendbc/safety/can.h"
-#include "opendbc/safety/sunnypilot/mads_declarations.h"
 
 // from cereal.car.CarParams.SafetyModel
 #define SAFETY_SILENT 0U
@@ -192,7 +191,6 @@ typedef struct {
   const bool ignore_counter : 1;      // counter check is not performed when set to true
   const unsigned int max_counter : 8; // maximum value of the counter, nonzero exactly when the counter is checked
   const bool ignore_quality_flag : 1; // true if quality flag check is skipped
-  const bool ignore_frequency_check : 1; // true if the 10Hz minimum is skipped, lag threshold scales with frequency
 } CanMsgCheck;
 
 // dynamic state of an RX check, reset on safety mode init
@@ -253,11 +251,6 @@ void safety_tick(void);
 void safety_heartbeat(bool engaged);
 void safety_heartbeat_check(void);
 void safety_alternative_experience(int alt_exp);
-
-// sunnypilot
-void safety_param_sp(uint16_t param_sp);
-void safety_mads_alternative_experience(void);
-void safety_heartbeat_mads(bool engaged_mads);
 
 typedef enum {
   CHRYSLER_RAM_DT,
@@ -332,12 +325,14 @@ typedef struct {
   uint32_t honda_brake;
   bool honda_brake_switch_prev;
   bool honda_fwd_brake;
+  uint8_t honda_abs_prev_fl;
+  uint8_t honda_abs_prev_fr;
+  uint8_t honda_abs_prev_rl;
+  uint8_t honda_abs_prev_rr;
+  uint8_t honda_abs_prev_counter_checksum;
+  int honda_op_buttons_fresh;
 
   uint8_t hyundai_last_button_interaction;  // button messages since the user pressed an enable button
-  bool hyundai_main_button_prev;
-  bool hyundai_acc_main_on_prev;
-  bool hyundai_acc_main_on_tx;
-  uint32_t hyundai_acc_main_on_mismatches;
 
   bool tesla_stock_aeb;
   // Only rising edges while controls are not allowed are considered for these systems:
@@ -352,16 +347,6 @@ typedef struct {
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;
   bool volkswagen_brake_pressure_detected;
-
-  // sunnypilot
-  int gas_interceptor_prev;
-
-  // MADS, see sunnypilot/mads.h
-  ButtonState mads_button_press;
-  MADSState m_mads_state;
-  bool controls_allowed_lateral;
-  bool heartbeat_engaged_mads;                 // MADS enabled, passed in heartbeat USB command
-  uint32_t heartbeat_engaged_mads_mismatches;  // count of mismatches between heartbeat_engaged_mads and controls_allowed_lateral
 } SafetyState;
 
 typedef struct {
@@ -382,6 +367,8 @@ typedef struct {
   bool honda_bosch_radarless;
   bool honda_bosch_canfd;
   HondaHw honda_hw;
+  bool honda_nidec_hybrid;
+  bool honda_no_engine_data_msg;
 
   bool hyundai_ev_gas_signal;
   bool hyundai_hybrid_gas_signal;
@@ -406,30 +393,10 @@ typedef struct {
   bool toyota_alt_brake;
   bool toyota_stock_longitudinal;
   bool toyota_lta;
-  bool toyota_enhanced_bsm;
   int toyota_dbc_eps_torque_factor;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
 
   bool volkswagen_longitudinal;
   bool volkswagen_meb_alt_crc;
-
-  // sunnypilot
-  uint16_t current_safety_param_sp;
-  bool enable_gas_interceptor;
-
-  bool gm_non_acc;
-
-  bool honda_nidec_hybrid;
-
-  bool hyundai_escc;
-  bool hyundai_longitudinal_main_cruise_toggleable;
-  bool hyundai_has_lda_button;
-  bool hyundai_non_scc;
-  bool hyundai_ccnc;
-
-  bool subaru_stop_and_go;
-
-  bool tesla_fsd_14;
-  uint8_t tesla_mads_screen_button_fingers;  // touch points for a MADS button press, 0 = disabled
 } SafetySetup;
 
 typedef struct {
