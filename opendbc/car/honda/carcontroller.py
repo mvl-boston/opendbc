@@ -6,7 +6,7 @@ from opendbc.can.packer import CANPacker
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
 from opendbc.car.honda import hondacan
 from opendbc.car.honda.values import CruiseButtons, VISUAL_HUD, HONDA_BOSCH, HONDA_BOSCH_RADARLESS, HONDA_NIDEC_ALT_PCM_ACCEL, HONDA_BOSCH_CANFD, \
-                                                 CarControllerParams, HONDA_BOSCH_ALT_RADAR, HONDA_NIDEC_HYBRID
+                                                 CarControllerParams, HONDA_BOSCH_ALT_RADAR, HONDA_NIDEC_HYBRID, CAR
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.common.pid import PIDController
 from opendbc.car.common.conversions import Conversions as CV
@@ -145,7 +145,7 @@ class CarController(CarControllerBase):
     if len(CC.orientationNED) == 3:
       self.pitch = CC.orientationNED[1]
     hill_brake = math.sin(self.pitch) * ACCELERATION_DUE_TO_GRAVITY
-    
+
     if CC.longActive:
       accel = actuators.accel
       if (self.CP.carFingerprint in (HONDA_NIDEC_HYBRID)) and (accel > max ( 0, CS.out.aEgo) + 0.1):
@@ -293,11 +293,11 @@ class CarController(CarControllerBase):
     # Send dashboard UI commands.
     # On Nidec, this controls longitudinal positive acceleration
     if self.frame % 10 == 0:
-      if CC.longActive and self.CP.carFingerprint in HONDA_NIDEC_HYBRID
+      if CC.longActive and self.CP.carFingerprint in HONDA_NIDEC_HYBRID:
         # standstill disengage
         if ( accel >= 0.01 ) and (CS.out.vEgo < 4.0 ) and ( pcm_speed < 25.0 / 3.6):
           pcm_speed = 25.0 / 3.6
-          
+
       display_lines = hud_control.lanesVisible and CS.show_lanelines and (abs(apply_torque) < self.params.STEER_MAX) and not steerDisable
       hud = HUDData(int(pcm_accel), int(round(hud_v_cruise)), hud_control.leadVisible,
                     display_lines, fcw_display, acc_alert, steer_required, hud_control.leadDistanceBars)
