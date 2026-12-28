@@ -302,7 +302,6 @@ class CarState(CarStateBase, CarStateExt):
 
     if self.initial_accFault_cleared_timer > 0:
       self.initial_accFault_cleared_timer -= 1
-
     # Gets rid of Pedal Grinding noise when brake is pressed at slow speeds for some models
     if self.CP.carFingerprint in (CAR.HONDA_PILOT, CAR.HONDA_RIDGELINE):
       if ret.deprecated.brake > 0.1:

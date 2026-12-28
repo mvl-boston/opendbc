@@ -19,8 +19,9 @@ jobs:
         include:
           - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-24.04' }}
             name: Linux
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
-            name: macOS
+          # TODO-SP: re-enable macOS when GitHub has enough macOS runners for the fork
+          # - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
+          #   name: macOS
     steps:
     - uses: actions/checkout@v7
       with:
@@ -70,8 +71,9 @@ jobs:
         include:
           - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
             name: Linux
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
-            name: macOS
+          # TODO-SP: re-enable macOS when GitHub has enough macOS runners for the fork
+          # - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
+          #   name: macOS
     steps:
       - uses: actions/checkout@v7
       - name: Run mutation tests
