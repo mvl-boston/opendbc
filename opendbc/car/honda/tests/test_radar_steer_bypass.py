@@ -244,7 +244,8 @@ class TestCarController(unittest.TestCase):
     fingerprint = {bus: {} for bus in range(7)}
     CarInterface = interfaces[car]
     CP = CarInterface.get_params(car, fingerprint, [], alpha_long=alpha_long, is_release=False, docs=False)
-    return CarInterface(CP)
+    CP_SP = CarInterface.get_params_sp(CP, car, fingerprint, [], alpha_long=alpha_long, is_release_sp=False, docs=False)
+    return CarInterface(CP, CP_SP)
 
   def test_flag_limited_to_rdx_and_odyssey(self):
     flagged = {c for c in CAR if c.config.flags & HondaFlags.BOSCH_PT_STEER_BYPASS}
@@ -265,6 +266,7 @@ class TestCarController(unittest.TestCase):
         CC.enabled = True
         CC.latActive = True
         CC = CC.as_reader()
+        CC_SP = structs.CarControlSP()
         radar_counter = 2
         now_nanos = 0
         bus0_counters, bus1_counters = [], []
@@ -272,7 +274,7 @@ class TestCarController(unittest.TestCase):
           # the radar's STEERING_CONTROL on the powertrain bus (bus 1), one per tick
           radar_frame = radar.make_can_msg("STEERING_CONTROL", 1, {"COUNTER": radar_counter})
           CI.update([(now_nanos, [CanData(radar_frame[0], radar_frame[1], 1)])])
-          _, can_sends = CI.apply(CC, now_nanos)
+          _, can_sends = CI.apply(CC, CC_SP, now_nanos)
           steer = [m for m in can_sends if m[0] == STEERING_CONTROL]
           self.assertEqual([m[2] for m in steer], [1, 0])  # direct-to-EPS frame first, then the one for the radar
           bus1_counters.append(steer_counter(steer[0][1]))
@@ -286,9 +288,10 @@ class TestCarController(unittest.TestCase):
         for prev, cur in zip(bus0_counters[:-1], bus0_counters[1:], strict=True):
           self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
 
-  def test_pt_bypass_max_speed_cap(self):
-    # PT bypass stays active for any realistic road speed (see values.py).
-    self.assertEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 999.0)
+  def test_pt_bypass_max_speed_overlaps_the_radar_cutoff(self):
+    # the radar starts passing torque somewhere above ~70 kph: keep racing it a little past that, so there is
+    # no band where neither path steers
+    self.assertEqual(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 21.0)
     self.assertGreater(CarControllerParams.PT_STEER_BYPASS_MAX_VEGO, 70. * CV.KPH_TO_MS)
 
   def test_min_steerspeed_with_stock_acc_on_bypass_cars(self):
@@ -305,7 +308,7 @@ class TestCarController(unittest.TestCase):
     CC.enabled = True
     CC.latActive = True
     CI.update([])
-    _, can_sends = CI.apply(CC.as_reader(), 0)
+    _, can_sends = CI.apply(CC.as_reader(), structs.CarControlSP(), 0)
     self.assertEqual(len([m for m in can_sends if m[0] == STEERING_CONTROL]), 1)
 
 
