@@ -2,11 +2,16 @@
 Alpha longitudinal on Bosch radar cars: race the stock radar's counter on the powertrain bus
 so openpilot's ACC / HUD frames land ~5 ms ahead of the radar frame with the same counter.
 
-Panda firmware buffers ACC_CONTROL, ACC_HUD, and LKAS_HUD TXes on the powertrain bus and
-releases them on a timer after each matching stock radar RX (stamping radar_counter + 1).
-Classic Bosch uses PT bus 1; CAN FD uses bus 0 and mirrors timed HUD/ACC frames to the camera
-bus. The counter/timing logic here only seeds values for the packer; the stamped counter on the
-wire comes from panda (see radar_steer_bypass.py).
+Panda firmware buffers raced TX and releases on a timer after each matching stock radar RX,
+stamping radar_counter + 1 on the wire (~5 ms lead before the stock frame with that counter):
+
+- ACC_CONTROL (50 Hz, 15 ms delay after stock RX)
+- ACC_HUD (10 Hz, 95 ms)
+- LKAS_HUD 5- or 8-byte (10 Hz, 95 ms)
+- RADAR_LEAD on CAN FD only (5 Hz, 195 ms)
+
+Classic Bosch uses PT bus 1 (no camera mirror). CAN FD uses PT bus 0 and mirrors ACC/HUD/LKAS
+to the camera bus. Python only seeds the packer counter; panda owns timing and the on-wire counter.
 """
 
 from opendbc.car.honda.radar_steer_bypass import COUNTER_MOD, RadarSteerBypass
