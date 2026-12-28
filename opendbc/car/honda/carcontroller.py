@@ -2,7 +2,7 @@ import numpy as np
 from collections import namedtuple
 import math
 
-from opendbc.can.packer import CANPacker
+from opendbc.can import CANPacker
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
 from opendbc.car.honda import hondacan
 from opendbc.car.honda.values import CruiseButtons, VISUAL_HUD, HONDA_BOSCH, HONDA_BOSCH_RADARLESS, HONDA_NIDEC_ALT_PCM_ACCEL, HONDA_BOSCH_CANFD, \
@@ -135,11 +135,8 @@ class CarController(CarControllerBase):
     hud_control = CC.hudControl
 
     if self.CP.carFingerprint == CAR.ACURA_RLX_HYBRID:
-      conversion = CV.MPH_TO_MS
-    else:
-      conversion = hondacan.get_cruise_speed_conversion(self.CP.carFingerprint, CS.is_metric)
-
-    hud_v_cruise = hud_control.setSpeed / conversion if hud_control.speedVisible else 255
+      CS.v_cruise_factor = CV.MPH_TO_MS
+    hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if hud_control.speedVisible else 255
     pcm_cancel_cmd = CC.cruiseControl.cancel
 
     if len(CC.orientationNED) == 3:
@@ -223,7 +220,7 @@ class CarController(CarControllerBase):
                      np.clip(CS.out.vEgo + 5.0, 0.0, 100.0)]
       pcm_speed = float(np.interp(gas - brake, pcm_speed_BP, pcm_speed_V))
       pcm_accel = int(1.0 * self.params.NIDEC_GAS_MAX)
-    elif self.CP.carFingerprint in HONDA_NIDEC_HYBRID:
+    elif (self.CP.carFingerprint in HONDA_NIDEC_HYBRID) or (self.CP.carFingerprint in CAR.ACURA_MDX_3G):
       pcm_speed_V = [0.0,
                      np.clip(CS.out.vEgo - 2.0, 0.0, 100.0),
                      np.clip(CS.out.vEgo + 2.0, 0.0, 100.0),
