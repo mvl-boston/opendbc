@@ -36,11 +36,10 @@ def load_max_lat_accel_table(param_get, default_mps2: float) -> dict[str, float]
   for _mph, suffix in LAT_SPEED_PARAM_SUFFIX.items():
     key = f"HondaLatAccelFactor{suffix}Params"
     val = param_get(key)
-    # Legacy defaults stored 1.0 before these keys held m/s^2.
-    if val is None or val <= 1.5:
+    if val is None:
       table[suffix] = float(default_mps2)
     else:
-      table[suffix] = float(np.clip(val, 0.3, 6.0))
+      table[suffix] = float(val)
   return table
 
 
@@ -65,10 +64,10 @@ def update_max_lat_accel_learned(
   if suffix not in table:
     return
   if steer_fraction >= learn_fraction:
-    table[suffix] = min(6.0, max(table[suffix], lat_accel_abs))
+    table[suffix] = max(table[suffix], lat_accel_abs)
   elif steer_fraction < learn_fraction * 0.8:
     # Gentle decay when not saturated so learned caps track seasonal tire wear down too.
-    table[suffix] = max(0.3, table[suffix] * shrink)
+    table[suffix] = table[suffix] * shrink
 
 
 def _model_lat_points(model) -> list[tuple[float, float, float, float]]:
