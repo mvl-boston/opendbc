@@ -16,9 +16,6 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE, DLC_TO_LEN
 from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.car.lateral import MAX_LATERAL_ACCEL, MAX_LATERAL_JERK
 
-from opendbc.safety.tests.mads_common import MadsSafetyTestBase
-from opendbc.safety.tests.rx_checks_common import RxChecksSafetyTestBase
-
 MAX_WRONG_COUNTERS = 5
 MAX_SAMPLE_VALS = 6
 VEHICLE_SPEED_FACTOR = 1000
@@ -93,14 +90,11 @@ class SafetyTestBase(unittest.TestCase):
   packer: CANPackerSafety
   SAFETY_MODEL: int | None
   SAFETY_PARAM = 0
-  _safety_param_sp = 0
 
   def setUp(self):
     self.safety = libsafety_py.libsafety
     if self.DBC is not None:
       self.packer = CANPackerSafety(self.DBC)
-    # sunnypilot: never inherit the previous class's sunnypilot safety param
-    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     if self.SAFETY_MODEL is not None:
       self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
     self.safety.init_tests()
@@ -116,7 +110,6 @@ class SafetyTestBase(unittest.TestCase):
       raise unittest.SkipTest
 
   def _reset_safety_hooks(self):
-    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(self.safety.get_current_safety_mode(),
                                  self.safety.get_current_safety_param())
 
@@ -1133,20 +1126,13 @@ class SafetyTest(SafetyTestBase):
             if {attr, current_test}.issubset({'TestVolkswagenPqSafety', 'TestVolkswagenPqStockSafety', 'TestVolkswagenPqLongSafety'}):
               continue
             if {attr, current_test}.issubset({'TestGmCameraSafety', 'TestGmCameraLongitudinalSafety', 'TestGmAscmSafety',
-                                              'TestGmCameraEVSafety', 'TestGmCameraLongitudinalEVSafety', 'TestGmAscmEVSafety',
-                                              'TestGmCameraNonACCSafety', 'TestGmCameraEVNonACCSafety'}):
+                                              'TestGmCameraEVSafety', 'TestGmCameraLongitudinalEVSafety', 'TestGmAscmEVSafety'}):
               continue
             if attr.startswith('TestFord') and current_test.startswith('TestFord'):
-              continue
-            if attr.startswith('TestChryslerRamHD') and current_test.startswith('TestChryslerRamHD'):
               continue
             if attr.startswith('TestHyundaiCanfd') and current_test.startswith('TestHyundaiCanfd'):
               continue
             if {attr, current_test}.issubset({'TestHyundaiLongitudinalSafety', 'TestHyundaiLongitudinalSafetyCameraSCC', 'TestHyundaiSafetyFCEVLong'}):
-              continue
-            base_tests = {'TestHyundaiLongitudinalSafety', 'TestHyundaiLongitudinalSafetyCameraSCC', 'TestHyundaiSafetyFCEVLong',
-                          'TestHyundaiLongitudinalESCCSafety'}
-            if any(attr.startswith(test) for test in base_tests) and any(current_test.startswith(test) for test in base_tests):
               continue
             volkswagen_shared = ('TestVolkswagenMqb', 'TestVolkswagenMlb', 'TestVolkswagenMeb')
             if attr.startswith(volkswagen_shared) and current_test.startswith(volkswagen_shared):
@@ -1155,8 +1141,6 @@ class SafetyTest(SafetyTestBase):
             # overlapping TX addrs, but they're not actuating messages for either car
             if attr == 'TestHyundaiCanfdLKASteeringLongEV' and current_test.startswith('TestToyota'):
               tx = list(filter(lambda m: m[0] not in [0x160, ], tx))
-            if attr.startswith('TestHyundaiCanfdLFASteeringCCNC') and current_test.startswith('TestSubaruPreglobal'):
-              tx = list(filter(lambda m: m[0] not in [0x161, ], tx))
 
             # Volkswagen MQB longitudinal actuating message overlaps with the Subaru lateral actuating message
             if attr == 'TestVolkswagenMqbLongSafety' and current_test.startswith('TestSubaru'):
@@ -1168,6 +1152,10 @@ class SafetyTest(SafetyTestBase):
 
             # Volkswagen MQB and Honda Bosch Radarless ACC HUD messages overlap
             if attr == 'TestVolkswagenMqbLongSafety' and current_test.startswith('TestHondaBoschRadarless'):
+              tx = list(filter(lambda m: m[0] not in [0x30c, ], tx))
+
+            # Volkswagen MQB and Honda Bosch Canfd ACC HUD messages overlap
+            if attr == 'TestVolkswagenMqbLongSafety' and current_test.startswith('TestHondaBoschCANFD'):
               tx = list(filter(lambda m: m[0] not in [0x30c, ], tx))
 
             # TODO: Temporary, should be fixed in panda firmware, safety_honda.h
@@ -1194,7 +1182,7 @@ class SafetyTest(SafetyTestBase):
 
 
 @add_regen_tests
-class CarSafetyTest(SafetyTest, MadsSafetyTestBase, RxChecksSafetyTestBase):
+class CarSafetyTest(SafetyTest):
   STANDSTILL_THRESHOLD: float = 0.0
   GAS_PRESSED_THRESHOLD = 0
   RELAY_MALFUNCTION_ADDRS: dict[int, tuple[int, ...]]
@@ -1248,15 +1236,13 @@ class CarSafetyTest(SafetyTest, MadsSafetyTestBase, RxChecksSafetyTestBase):
     return builders
 
   def _rx_invalid(self, msg, err_msg):
-    """Whether msg fails RX. A failing msg must disengage, and change nothing but the RX status and the MADS edges"""
+    """Whether msg fails RX. A failing msg must disengage, and change nothing but the RX status"""
     rx_status_start = libsafety_py.ffi.offsetof("SafetyState", "rx_status")
     rx_status_end = rx_status_start + libsafety_py.ffi.sizeof(self.safety.safety_a.state.rx_status)
-    mads_start = libsafety_py.ffi.offsetof("SafetyState", "m_mads_state")
-    mads_end = mads_start + libsafety_py.ffi.sizeof("MADSState")
 
     def state():
       buf = state_buffer("safety_a")[:]
-      return buf[:rx_status_start] + buf[rx_status_end:mads_start] + buf[mads_end:]
+      return buf[:rx_status_start] + buf[rx_status_end:]
 
     self.safety.set_controls_allowed(True)
     before = state()
@@ -1573,13 +1559,10 @@ class CarSafetyTest(SafetyTest, MadsSafetyTestBase, RxChecksSafetyTestBase):
         self.assertFalse(self.safety.safety_config_valid())
 
   def test_rx_lagging(self):
-    # a check lags after 10 missed messages or 1 s, whichever is longer. checks are at least 10 Hz, so it is 1 s
-    # unless the check skips the 10 Hz minimum
-    cfg = libsafety_py.libsafety.safety_a.setup.current_safety_config
+    # a check lags after 10 missed messages or 1 s, whichever is longer. checks are at least 10 Hz, so it is always 1 s
+    lag_us = 1000000
     self.assertGreater(self.safety.get_rx_checks_len(), 0)
     for stale in range(self.safety.get_rx_checks_len()):
-      m = cfg.rx_checks[stale].msg[0]
-      lag_us = 10 * (1000000 // m.frequency) if m.ignore_frequency_check else 1000000
       for age, allowed in ((lag_us, True), (lag_us + 1, False)):
         with self.subTest(stale=stale, age=age):
           self._reset_safety_hooks()
