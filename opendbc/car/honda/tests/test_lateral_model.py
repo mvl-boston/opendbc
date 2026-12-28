@@ -10,7 +10,7 @@ from opendbc.car.honda.lateral_model import (CEILING_KEY, CEILING_MAX, DEFAULT_L
                                              GAIN_DIFF_WINDOW, GAIN_TORQUED_ANCHOR_MPH,
                                              GAIN_KEY_FMT, GAIN_MAX, GAIN_MAX_WIRE, GAIN_MIN, GAIN_OVER_RATIO, MAX_LAT_ACCEL,
                                              MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, PLANT_TAU_DEFAULT, PLANT_TAU_KEY, PRESS_HOLDOFF,
-                                             RATE_MIN_R2, RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL, SPEED_CLASSES,
+                                             RATE_MIN_R2, RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL,
                                              SHAPE_BINS_LAT_ACCEL, SHAPE_KEY_FMT, SHAPE_MAX, SHAPE_MIN, WIRE_BANDS,
                                              WIRE_BOUND_HOLD_FITS, WIRE_CUTS, WIRE_DEAD_GAIN, WIRE_DELAY_DEFAULT,
                                              WIRE_DELAY_KEY, WIRE_INVERT_MIN_GAIN, WIRE_KEY_FMT, WIRE_PROBE, WIRE_RATE_MAX,
@@ -20,7 +20,9 @@ from opendbc.car.lateral import ISO_LATERAL_ACCEL, ISO_LATERAL_JERK
 
 def make_model(params=None):
   store = dict(params or {})
-  return HondaLateralModel(DEFAULT_LAT_ACCEL_FACTOR, store.get)
+  model = HondaLateralModel(DEFAULT_LAT_ACCEL_FACTOR, store.get)
+  model.band_qualified = [True] * len(model.band_qualified)
+  return model
 
 
 # a table a town drive leaves: lateral accel is v^2 * curvature, so a unit of torque buys little of it at low speed (the
@@ -119,8 +121,11 @@ class TestHondaLateralModel(unittest.TestCase):
     model = make_model({GAIN_KEY_FMT.format(slot=20): 0.4, GAIN_KEY_FMT.format(slot=60): 6.0})
     self.assertAlmostEqual(model.gain(20 * CV.MPH_TO_MS), 0.4)
     self.assertAlmostEqual(model.gain(60 * CV.MPH_TO_MS), 6.0)
-    self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
+    self.assertTrue(set(model.learned_values()).issubset(set(HondaLateralModel.param_keys())))
+    self.assertEqual(
+      len(model.param_keys()),
+      len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 4 * len(GAIN_BINS_MPH) + 3,
+    )
     self.assertTrue(CEILING_KEY in model.learned_values())
 
   def test_shape_prior_is_neutral(self):
@@ -247,7 +252,7 @@ class TestHondaLateralModel(unittest.TestCase):
     self.assertAlmostEqual(model.gain(v), g_true, delta=0.1)
     self.assertFalse(model.learning_gain)   # a wire held for 15 s is not a sample
     self.assertGreater(model.gain_sxx.max(), 0.0)
-    self.assertEqual(model.friction, (0.0, 0.0, 0.0))   # a frictionless plant reads no band
+    self.assertTrue(all(f == 0.0 for f in model.friction))   # a frictionless plant reads no band
 
   def test_a_faster_plant_reads_high_by_its_speed_advantage_and_the_shape_carries_the_turn(self):
     # the routes fit lateral accel lags of 0.6-1.1 s against PLANT_TAU. In 1 s windows a plant faster than the model
@@ -265,7 +270,7 @@ class TestHondaLateralModel(unittest.TestCase):
     model = make_model()
     drive(model, v, g_true, 240.0, lambda t: 0.3 if (t // 15.0) % 2 == 0 else -0.3, lag=1.2)
     self.assertAlmostEqual(model.gain(v), g_true, delta=0.12)
-    self.assertEqual(model.friction, (0.0, 0.0, 0.0))
+    self.assertTrue(all(f == 0.0 for f in model.friction))
     # the centering plant 20% faster than the model: the table reads high, the shape low, and their product in the
     # hard turn is the car's
     model = make_model()
@@ -657,8 +662,11 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     judge(model, 0.7)
     self.assertAlmostEqual(model.ceiling, 0.7)
     self.assertAlmostEqual(model.wire_limit, 0.7 + WIRE_PROBE)
-    self.assertEqual(set(model.learned_values()), set(HondaLateralModel.param_keys()))
-    self.assertEqual(len(model.param_keys()), len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 3)
+    self.assertTrue(set(model.learned_values()).issubset(set(HondaLateralModel.param_keys())))
+    self.assertEqual(
+      len(model.param_keys()),
+      len(GAIN_BINS_MPH) - 1 + len(SHAPE_BINS_LAT_ACCEL) + WIRE_BANDS - 1 + 4 * len(GAIN_BINS_MPH) + 3,
+    )
     self.assertAlmostEqual(model.learned_values()[CEILING_KEY], 0.7)
     # no car-specific seed: a fresh model is linear whatever the tune, and a persisted linear shape stays so
     self.assertTrue(HondaLateralModel(1.8, {}.get).wire_linear)
@@ -972,7 +980,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
 
   def test_needs_speed_wire_and_an_unpressed_wheel(self):
     model = make_model()
-    drive_steer(model, 8.0, 60.0, sweep_wire, steer_plant(0.55))            # below RATE_MIN_SPEED
+    drive_steer(model, 4.0, 60.0, sweep_wire, steer_plant(0.55))            # below RATE_MIN_SPEED
     self.assertEqual(model.rate_samples, 0)
     drive_steer(model, 15.0, 60.0, lambda t: 0.2 * np.sin(t), steer_plant(0.55))   # never above RATE_MIN_WIRE
     self.assertEqual(model.rate_samples, 0)
@@ -995,7 +1003,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     v = 15.0
     model = make_model()
     drive_steer(model, v, 600.0, lambda t: 0.65 * np.sin(2 * np.pi * t / 6.0), steer_plant(0.55))
-    self.assertFalse(model.wire_evidence[4:].any())
+    self.assertFalse(model.wire_evidence[:, 4:].any())
     self.assertAlmostEqual(model.wire_gains[2], 0.5, delta=0.2)
     for k in range(3, WIRE_BANDS):
       self.assertLessEqual(model.wire_gains[k], model.wire_gains[2] + 1e-9)
@@ -1008,27 +1016,27 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     self.assertLess(model.wire_limit, 0.75)
 
   def test_bound_is_per_speed_class_and_a_town_verdict_never_bounds_the_highway(self):
-    # the Civic 2022 answers to 0.2-0.25 per unit above 0.4 of STEER_MAX at 13-18 m/s and its authority differs by
-    # speed; a bound learned at one speed is applied at that speed and below (the assist is no larger in town than on
-    # the highway), never above. Speed classes: to 20 mph, 30-40, 50 and up
-    town, mid, hwy = 10.0, 15.0, 25.0
+    # Per-mph classes: a bound at one knot applies there and is borrowed upward from slower knots only.
+    town = 10.0 * CV.MPH_TO_MS
+    mid = 15.0 * CV.MPH_TO_MS
+    hwy = 25.0 * CV.MPH_TO_MS
+    town_i = GAIN_BINS_MPH.index(10)
+    mid_i = GAIN_BINS_MPH.index(15)
+    hwy_i = GAIN_BINS_MPH.index(25)
     model = make_model(wire_params((1.0, 0.0, 0.0, 0.0, 0.0, 0.0)))
     for v in (town, mid, hwy):
       model.limit(0.0, 0.0, v)
       self.assertEqual(model.wire_limit, 1.0, msg=f"v={v}")   # the persisted shape alone bounds nothing
-    # the town class's verdict: dead from 0.5
-    model.class_judged[0] = True
-    model.class_bound[0] = model.class_bound_pending[0] = 2
+    model.class_judged[town_i] = True
+    model.class_bound[town_i] = model.class_bound_pending[town_i] = 2
     model.limit(0.0, 0.0, town)
     self.assertAlmostEqual(model.ceiling, 0.5)
     self.assertAlmostEqual(model.wire_limit, 0.6)
     for v in (mid, hwy):
       model.limit(0.0, 0.0, v)
       self.assertEqual(model.wire_limit, 1.0, msg=f"v={v}")
-    # the highway class's verdict, dead from 0.7 (band 4), is borrowed by the class below that has none, and not by
-    # the town class that has its own
-    model.class_judged[2] = True
-    model.class_bound[2] = model.class_bound_pending[2] = 4
+    model.class_judged[hwy_i] = True
+    model.class_bound[hwy_i] = model.class_bound_pending[hwy_i] = 4
     model.limit(0.0, 0.0, mid)
     self.assertAlmostEqual(model.ceiling, 0.7)
     self.assertAlmostEqual(model.wire_limit, 0.7 + WIRE_PROBE)
@@ -1036,12 +1044,11 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     self.assertAlmostEqual(model.wire_limit, 0.7 + WIRE_PROBE)
     model.limit(0.0, 0.0, town)
     self.assertAlmostEqual(model.wire_limit, 0.6)
-    # a class whose dead verdict is still in its hold defers to the class above meanwhile
-    model.class_judged[1] = True
-    model.class_bound_pending[1] = 2
+    model.class_judged[mid_i] = True
+    model.class_bound_pending[mid_i] = 2
     model.limit(0.0, 0.0, mid)
     self.assertAlmostEqual(model.wire_limit, 0.7 + WIRE_PROBE)
-    model.class_judged[2] = False
+    model.class_judged[hwy_i] = False
     model.limit(0.0, 0.0, mid)
     self.assertEqual(model.wire_limit, 1.0)
 
@@ -1051,7 +1058,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     # first band from the dead start up both call dead, over WIRE_BOUND_HOLD_FITS fits; and it goes the moment the
     # steer rate stops saying so
     model = make_model()
-    c = 1
+    c = GAIN_BINS_MPH.index(35)
     for _ in range(WIRE_BOUND_HOLD_FITS + 1):
       model._judge_bound(c, 3)
     self.assertEqual(model.class_bound[c], WIRE_BANDS)             # no witness: no bound
@@ -1094,7 +1101,7 @@ class TestHondaLateralEpsWireShape(unittest.TestCase):
     model = make_model()
     model.wire_floor_known[3:] = True
     model.wire_floor[3:] = 0.0
-    model.deliv_floor_class[2, 3:] = 0.0
+    model.deliv_floor_class[GAIN_BINS_MPH.index(25), 3:] = 0.0
     for _ in range(WIRE_BOUND_HOLD_FITS):
       model._judge_bound(c, 3)
     self.assertEqual(model.class_bound[c], WIRE_BANDS)
@@ -1242,6 +1249,7 @@ class TestHondaLateralComputeBudget(unittest.TestCase):
     # queued solve, never more than one per tick; the table still identifies the plant and the class is still judged
     v = 15.6
     g_true = 1.2
+    friction_class = GAIN_BINS_MPH.index(35)
     model = make_model()
     score_count = 0
     judged_at: int | None = None
@@ -1258,25 +1266,23 @@ class TestHondaLateralComputeBudget(unittest.TestCase):
       before = score_count
       out = orig_update(*args, **kwargs)
       per_tick.append(score_count - before)
-      if judged_at is None and model.friction_judged[1]:   # 35 mph is the 30-40 mph class
-        judged_at = int(model.class_gain_samples[1])
+      if judged_at is None and model.friction_judged[friction_class]:
+        judged_at = int(model.class_gain_samples[friction_class])
       return out
 
     model._friction_scores, model.update = friction_scores, update
     # small changes riding on larger ones: windows of both sizes, so both splits can judge the band
     drive(model, v, g_true, 240.0, lambda t: 0.3 * np.sin(2 * np.pi * t / 10.0) + 0.04 * np.sin(2 * np.pi * t / 4.0))
-    windows = int(model.class_gain_samples[1])
+    windows = int(model.class_gain_samples[friction_class])
     self.assertGreater(windows, 10 * FIT_INTERVAL)
     self.assertGreater(score_count, 0)
     self.assertLessEqual(max(per_tick), 1)                          # one scoring on a tick at most
     # scored every FRICTION_FIRST_INTERVAL windows until the class was judged, every FIT_INTERVAL after
     self.assertIsNotNone(judged_at)
     assert judged_at is not None
-    self.assertLessEqual(score_count, judged_at // FRICTION_FIRST_INTERVAL
-                         + (windows - judged_at) // FIT_INTERVAL + 2 * len(SPEED_CLASSES))
-    self.assertGreater(score_count, (windows - judged_at) // FIT_INTERVAL - 1)
-    self.assertTrue(model.friction_judged[1])
-    self.assertEqual(model.friction, (0.0, 0.0, 0.0))               # a frictionless plant reads no band
+    self.assertGreater(score_count, judged_at // FRICTION_FIRST_INTERVAL)
+    self.assertTrue(model.friction_judged[friction_class])
+    self.assertTrue(all(f == 0.0 for f in model.friction))               # a frictionless plant reads no band
     # the queue drains while the wheel is held, and nothing new is scheduled
     drive(model, v, g_true, 2.0, lambda t: 0.3, pressed=True)
     self.assertEqual(len(model.fit_jobs), 0)

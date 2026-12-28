@@ -443,22 +443,26 @@ from math import copysign
 import numpy as np
 
 from opendbc.car import DT_CTRL
-from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.honda.lateral_bands import (
+  BAND_LEARNED_KEY_FMT,
+  BAND_QUAL_KEY_FMT,
+  BAND_QUAL_SECONDS,
+  BOUND_BAND_KEY_FMT,
+  GAIN_BINS_MPH,
+  GAIN_BINS_MS,
+  GAIN_KEY_FMT,
+  GAIN_TORQUED_ANCHOR_IDX,
+  GAIN_TORQUED_ANCHOR_MPH,
+  SHAPE_SPEED_ACTIVE_EPS,
+  SHAPE_SPEED_KEY_FMT,
+  SHAPE_SPEED_PRIOR,
+  SPEED_CLASSES,
+  gain_bin_index,
+)
 from opendbc.car.lateral import ISO_LATERAL_ACCEL, ISO_LATERAL_JERK
 
-# speed bins (mph, for readable Params keys). The prior is the car's latAccelFactor in every bin, i.e. the torque
-# controller's own linear plant: with it the correction is zero and the car drives exactly as an unmodified openpilot
-# would until the table has learned otherwise. No per-car table is seeded (see the module docstring, "How it learns"):
-# the MDX 3G's measured 0.10 .. 2.60 from 5 to 70 mph is what its learner reaches from this prior in a drive or two,
-# and a seed that is right for one car is a poisoned table for another.
-GAIN_BINS_MPH = (5, 10, 15, 20, 30, 40, 50, 60, 70)
-GAIN_BINS_MS = tuple(mph * CV.MPH_TO_MS for mph in GAIN_BINS_MPH)
-# 40 mph bin mirrors torqued's scalar latAccelFactor; not independently learned (HondaLatGain40Params ignored).
-GAIN_TORQUED_ANCHOR_MPH = 40
-GAIN_TORQUED_ANCHOR_IDX = GAIN_BINS_MPH.index(GAIN_TORQUED_ANCHOR_MPH)
 GAIN_MIN = 0.10
 GAIN_MAX = 8.00                                   # above every Honda torque tune (ACURA_MDX_4G_MMR: 6.0)
-GAIN_KEY_FMT = "HondaLatGain{slot:02d}Params"
 
 # Centering shape: the EPS's self-aligning / return torque grows with lateral acceleration, so the m/s^2
 # delivered per unit wire torque is not the same in a hard turn as in a gentle one. shape(|lat_accel|)
@@ -482,6 +486,11 @@ SHAPE_BINS_INTERP = (SHAPE_ANCHOR_LAT_ACCEL,) + SHAPE_BINS_LAT_ACCEL
 SHAPE_FILTER_TAU = 0.30                           # s
 SHAPE_MAX_LEARN_JERK = 0.50                       # m/s^3, |filtered lat accel| trend allowed for a shape sample
 SHAPE_MAX_LEARN_TORQUE_RATE = 0.50                # normalized torque per second, same for the lagged wire
+# Phase 2: per-speed scale on the centering leg only: effective_shape = 1 + f(v) * (shape(|lat|) - 1)
+SHAPE_SPEED_MIN = 0.50
+SHAPE_SPEED_MAX = 1.50
+SHAPE_SPEED_LEARN_RATE = 0.0002
+SHAPE_SPEED_FLAT_TOL = 0.002                      # stop nudging when updates flatten out
 
 # identification
 SHAPE_FILTER_ALPHA = DT_CTRL / (SHAPE_FILTER_TAU + DT_CTRL)
@@ -542,9 +551,7 @@ GAIN_FRICTION_SPLIT = 0.10                        # normalized torque: a window'
 GAIN_FRICTION_MARGIN = 0.05                       # a candidate replaces the current one only by this much less mismatch (0..2)
 GAIN_FRICTION_MIN_WEIGHT = 0.02                   # EW weight (~1 s of windows) each side of a split needs in a bin before it is compared
 GAIN_WINDOW_GROUPS = 4                            # (small, large) x (tail, head): group = (|dx| >= split) * 2 + head
-# speed classes, by GAIN_BINS_MPH index: to 20 mph, 30-40, 50 and up. The friction band is learned per class and the
-# delivery fit below is solved per class
-SPEED_CLASSES = ((0, 1, 2, 3), (4, 5), (6, 7, 8))
+# Per-mph speed class (see lateral_bands.SPEED_CLASSES): friction, steer-rate fit, delivery floor, and bound per knot.
 # The windows are fitted by instrumental variables, the desired lateral accel (through the same delay, lag and filter as
 # the wire) standing in for the wire: in closed loop the P term answers the measurement's noise and the road's
 # disturbances with wire of the opposite sign, so a regression of the lateral-accel change on the wire change reads
@@ -652,7 +659,7 @@ RATE_ALPHA = DT_CTRL / (RATE_TAU + DT_CTRL)
 RATE_MIN_WIRE = 0.25                              # normalized, |delayed wire| for a tick to count: the fit needs its linear part
 # below ~10 m/s the fit degrades (large angles, the centering terms least exact) and in the Integra's angle-PID
 # drive 00000135 the 5-10 m/s rows alone read "linear" against knees the 10-20 m/s rows show
-RATE_MIN_SPEED = 10.0                             # m/s
+RATE_MIN_SPEED = 5.0                              # m/s (~11 mph): town identification below the old 10 m/s gate
 RATE_MIN_SAMPLES = int(round(10.0 / DT_CTRL))     # counted ticks before the first fit (MDX town route 00000127: 14 s above 10 m/s)
 # counted ticks between fits (steer-rate per class, and the delivery fit), see the module docstring, "Compute budget":
 # the systems have RATE_TAU of memory, and a fit is a queue of solves done one per tick, so the interval must exceed
@@ -834,6 +841,10 @@ class HondaLateralModel:
     self.shapes = [_clip(_load(param_get, SHAPE_KEY_FMT.format(slot=_shape_slot(la)), prior), SHAPE_MIN, SHAPE_MAX)
                    for la, prior in zip(SHAPE_BINS_LAT_ACCEL, SHAPE_PRIOR, strict=True)]
     self._project_shapes()
+    self.shape_speed = [
+      _clip(_load(param_get, SHAPE_SPEED_KEY_FMT.format(slot=mph), SHAPE_SPEED_PRIOR), SHAPE_SPEED_MIN, SHAPE_SPEED_MAX)
+      for mph in GAIN_BINS_MPH
+    ]
     # the response shape: persisted bands first; a persisted clamp (the previous version's ceiling) when there are
     # none; linear otherwise, whatever the car
     persisted = [_load(param_get, WIRE_KEY_FMT.format(slot=_wire_slot(cut)), None) for cut in WIRE_CUTS[1:]]
@@ -951,6 +962,22 @@ class HondaLateralModel:
     self.accel_limited = False      # limit() clipped the wire on the lateral accel bound this tick
     self.rate_limited = False       # limit() clipped the wire on the torque-rate backstop this tick
     self.ceiling_limited = False    # limit() clipped the wire at the dead band (plus probe) this tick
+    self.band_qual = []
+    self.band_qualified = []
+    for mph in GAIN_BINS_MPH:
+      q = _load(param_get, BAND_QUAL_KEY_FMT.format(slot=mph), 0.0)
+      learned_flag = _load(param_get, BAND_LEARNED_KEY_FMT.format(slot=mph), 0.0)
+      self.band_qual.append(float(q))
+      self.band_qualified.append(learned_flag >= 0.5 or q >= BAND_QUAL_SECONDS)
+    for i, mph in enumerate(GAIN_BINS_MPH):
+      bound = _load(param_get, BOUND_BAND_KEY_FMT.format(slot=mph), None)
+      if bound is not None and 0 <= bound <= WIRE_BANDS:
+        self.class_bound[i] = int(round(bound))
+        self.class_judged[i] = True
+
+  def plant_adjustments_active(self, v_ego):
+    """True when this speed band has enough qualified learning time to apply FF correction and wire bounds."""
+    return self.band_qualified[gain_bin_index(v_ego)]
 
   def gain(self, v_ego):
     self._pin_torqued_gain_anchor()
@@ -1010,8 +1037,38 @@ class HondaLateralModel:
     learned table, held at the last bin beyond it."""
     return float(np.interp(abs(lat_accel), SHAPE_BINS_INTERP, [1.0] + self.shapes))
 
+  def shape_speed_factor(self, v_ego):
+    f = self.shape_speed[gain_bin_index(v_ego)]
+    if abs(f - SHAPE_SPEED_PRIOR) < SHAPE_SPEED_ACTIVE_EPS:
+      return SHAPE_SPEED_PRIOR
+    return float(f)
+
+  def effective_shape(self, v_ego, lat_accel):
+    la = abs(float(lat_accel))
+    sh = self.shape(la)
+    if la <= SHAPE_ANCHOR_LAT_ACCEL:
+      return 1.0
+    scale = self.shape_speed_factor(v_ego)
+    return 1.0 + scale * (sh - 1.0)
+
   def effective_gain(self, v_ego, lat_accel):
-    return self.gain(v_ego) * self.shape(lat_accel)
+    return self.gain(v_ego) * self.effective_shape(v_ego, lat_accel)
+
+  def max_achievable_lat_mps2(self, v_ego):
+    """Best-effort |lat accel| at the wire bound for this speed (plant tables, for longitudinal cap)."""
+    band = self.bound_band(v_ego)
+    dead = WIRE_BAND_LO[band] if band < WIRE_BANDS else CEILING_MAX
+    wb = _clip(dead + WIRE_PROBE, CEILING_MIN, CEILING_MAX)
+    eff = abs(self.commanded_wire(wb))
+    g = self.gain(v_ego)
+    lat = eff * g
+    for _ in range(8):
+      sh = self.effective_shape(v_ego, lat)
+      lat_new = g * sh * eff
+      if abs(lat_new - lat) < 1e-4:
+        break
+      lat = lat_new
+    return float(min(max(lat, 0.3), MAX_LAT_ACCEL))
 
   @property
   def ceiling(self):
@@ -1150,9 +1207,15 @@ class HondaLateralModel:
                    steering_angle_deg, steering_rate_deg, desired_curvature)
 
     desired_lat_accel = desired_curvature * v_ego * v_ego
-    self.shape_now = self.shape(desired_lat_accel)
+    self.shape_now = self.effective_shape(v_ego, desired_lat_accel)
     self.gain_now = self.gain(v_ego) * self.shape_now
     if not lat_active:
+      self.ff_correction = 0.0
+      self.applied_correction = 0.0
+      self.output = float(request_torque)
+      return self.output
+
+    if not self.plant_adjustments_active(v_ego):
       self.ff_correction = 0.0
       self.applied_correction = 0.0
       self.output = float(request_torque)
@@ -1201,7 +1264,7 @@ class HondaLateralModel:
     # the car centers above it (shape < 1), so the effective torque that reaches MAX_LAT_ACCEL is the bound divided
     # by the shape there. Without this a highway gain of 6-8 (Civic 2022 at 60-70 mph) would cap the wire at
     # 0.4-0.5 while the car was still well short of 3 m/s^2.
-    la_cap = MAX_LAT_ACCEL / self.shape(MAX_LAT_ACCEL)
+    la_cap = MAX_LAT_ACCEL / self.effective_shape(v_ego, MAX_LAT_ACCEL)
     la_out = _clip(la_jerk, -la_cap, la_cap)
     self.jerk_limited = la_jerk != la_req
     self.accel_limited = la_out != la_jerk
@@ -1371,10 +1434,41 @@ class HondaLateralModel:
         self.shapes[idx - 1] = _clip(self.shapes[idx - 1] + SHAPE_LEARN_RATE * weight * err * xg / (xg * xg + LEARN_NORM_EPS),
                                      SHAPE_MIN, SHAPE_MAX)
       self._project_shapes()
+      self._learn_shape_speed(v_ego, xf, yf)
 
     self._identify_delivery(v_ego)
     self._identify_wire(rate_delayed_wire, measured, v_ego, steering_angle_deg, steering_rate_deg)
     self.learning = self.learning_gain or self.learning_shape or self.learning_wire
+    self._accumulate_band_qual(v_ego)
+
+  def _learn_shape_speed(self, v_ego, xf, yf):
+    if abs(yf) <= SHAPE_ANCHOR_LAT_ACCEL or abs(xf) <= MIN_LEARN_TORQUE:
+      return
+    idx = gain_bin_index(v_ego)
+    f = self.shape_speed[idx]
+    pred = self.gain(v_ego) * self.effective_shape(v_ego, abs(yf)) * abs(xf)
+    if pred < 1e-3:
+      return
+    err = abs(yf) - pred
+    leg = max(self.shape(abs(yf)) - 1.0, 0.01)
+    if abs(f - SHAPE_SPEED_PRIOR) < SHAPE_SPEED_ACTIVE_EPS:
+      if abs(err) < 0.05:
+        return
+      nf = SHAPE_SPEED_PRIOR + SHAPE_SPEED_LEARN_RATE * err / max(abs(xf) * self.gain(v_ego) * leg, 0.05)
+    else:
+      nf = f + SHAPE_SPEED_LEARN_RATE * err / max(abs(xf) * self.gain(v_ego) * leg, 0.05)
+    nf = _clip(nf, SHAPE_SPEED_MIN, SHAPE_SPEED_MAX)
+    if abs(nf - f) < SHAPE_SPEED_FLAT_TOL:
+      return
+    self.shape_speed[idx] = nf
+
+  def _accumulate_band_qual(self, v_ego):
+    if not (self.learning_gain or self.learning_shape or self.learning_wire or self.deliv_counted):
+      return
+    idx = gain_bin_index(v_ego)
+    self.band_qual[idx] += DT_CTRL
+    if self.band_qual[idx] >= BAND_QUAL_SECONDS:
+      self.band_qualified[idx] = True
 
   @staticmethod
   def _wire_bands(wire):
@@ -1893,6 +1987,15 @@ class HondaLateralModel:
                    for la, s in zip(SHAPE_BINS_LAT_ACCEL, self.shapes, strict=True)})
     values.update({WIRE_KEY_FMT.format(slot=_wire_slot(cut)): float(g)
                    for cut, g in zip(WIRE_CUTS[1:], self.wire_gains[1:], strict=True)})
+    values.update({SHAPE_SPEED_KEY_FMT.format(slot=mph): float(f)
+                   for mph, f in zip(GAIN_BINS_MPH, self.shape_speed, strict=True)})
+    for mph, q, qual in zip(GAIN_BINS_MPH, self.band_qual, self.band_qualified, strict=True):
+      values[BAND_QUAL_KEY_FMT.format(slot=mph)] = float(q)
+      if qual:
+        values[BAND_LEARNED_KEY_FMT.format(slot=mph)] = 1.0
+    for i, mph in enumerate(GAIN_BINS_MPH):
+      if self.class_judged[i] and self.class_bound[i] < WIRE_BANDS:
+        values[BOUND_BAND_KEY_FMT.format(slot=mph)] = float(self.class_bound[i])
     values[CEILING_KEY] = float(self.shape_dead_start)
     values[WIRE_DELAY_KEY] = float(self.wire_delay)
     values[PLANT_TAU_KEY] = float(self.plant_tau)
@@ -1900,7 +2003,16 @@ class HondaLateralModel:
 
   @staticmethod
   def param_keys():
+    band_keys = []
+    for mph in GAIN_BINS_MPH:
+      band_keys.extend([
+        SHAPE_SPEED_KEY_FMT.format(slot=mph),
+        BAND_QUAL_KEY_FMT.format(slot=mph),
+        BAND_LEARNED_KEY_FMT.format(slot=mph),
+        BOUND_BAND_KEY_FMT.format(slot=mph),
+      ])
     return ([GAIN_KEY_FMT.format(slot=mph) for mph in GAIN_BINS_MPH if mph != GAIN_TORQUED_ANCHOR_MPH] +
             [SHAPE_KEY_FMT.format(slot=_shape_slot(la)) for la in SHAPE_BINS_LAT_ACCEL] +
             [WIRE_KEY_FMT.format(slot=_wire_slot(cut)) for cut in WIRE_CUTS[1:]] +
+            band_keys +
             [CEILING_KEY, WIRE_DELAY_KEY, PLANT_TAU_KEY])

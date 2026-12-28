@@ -32,13 +32,7 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
                                                 nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.lateral_model import HondaLateralModel
-from opendbc.car.honda.lat_accel_slowdown import (
-  LAT_SPEED_PARAM_SUFFIX,
-  LatAccelSlowdown,
-  load_max_lat_accel_table,
-  max_lat_accel_at_speed,
-  update_max_lat_accel_learned,
-)
+from opendbc.car.honda.lat_accel_slowdown import LatAccelSlowdown
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -500,8 +494,6 @@ class CarController(CarControllerBase):
     # nothing is seeded per car.
     self.lat_model = HondaLateralModel(CP.lateralTuning.torque.latAccelFactor if CP.lateralTuning.which() == 'torque' else 0.0,
                                        Params().get)
-    # Learned max |lat accel| (m/s^2) per 5 mph bucket; persisted in HondaLatAccelFactor*Params.
-    self.max_lat_accel = load_max_lat_accel_table(Params().get, CP.maxLateralAccel)
     self.lat_accel_slowdown = LatAccelSlowdown(DT_CTRL)
 
   def nidec_wind_brake(self, v_ego):
@@ -533,10 +525,12 @@ class CarController(CarControllerBase):
     set_speed_governed = nidec_set_speed_governed(CS.out.vEgo, CS.out.cruiseState.speed)
 
     if CC.longActive:
+      plant_lat_cap = self.lat_model.max_achievable_lat_mps2(CS.out.vEgo)
+      max_lat = plant_lat_cap if plant_lat_cap > 0.0 else float(self.CP.maxLateralAccel)
       plan_accel = self.lat_accel_slowdown.update(
         self.model,
         CS.out.vEgo,
-        max_lat_accel_at_speed(self.max_lat_accel, CS.out.vEgo),
+        max_lat,
         plan_accel,
       )
     else:
@@ -665,10 +659,13 @@ class CarController(CarControllerBase):
     # return to center to a fraction of the ISO rate, on the highway it allowed more than the ISO rate.
     # The result is the wire: the request (effective torque) mapped through the inverse of the EPS's learned
     # response shape, bounded where the EPS stops answering.
-    limited_torque = self.lat_model.limit(steer_torque, self.last_torque, CS.out.vEgo)
-    # the bound in force on the wire: learned dead band (plus probe band); steer_maxed reports against it
-    self.steer_limit = self.lat_model.wire_limit
-    limited_torque = float(np.clip(limited_torque, -self.steer_limit, self.steer_limit))
+    if self.lat_model.plant_adjustments_active(CS.out.vEgo):
+      limited_torque = self.lat_model.limit(steer_torque, self.last_torque, CS.out.vEgo)
+      self.steer_limit = self.lat_model.wire_limit
+      limited_torque = float(np.clip(limited_torque, -self.steer_limit, self.steer_limit))
+    else:
+      limited_torque = float(np.clip(steer_torque, -1.0, 1.0))
+      self.steer_limit = 1.0
     self.last_torque = limited_torque if CS.steer_control_active else 0.0
 
     # *** apply brake hysteresis ***
@@ -686,19 +683,6 @@ class CarController(CarControllerBase):
     # steer torque is converted back to CAN reference (positive when steering right)
     apply_torque = int(np.interp(-limited_torque * self.params.STEER_MAX,
                                  self.params.STEER_LOOKUP_BP, self.params.STEER_LOOKUP_V))
-
-    steer_fraction = abs(limited_torque) / max(self.steer_limit, 1e-3)
-    if abs(float(CC.currentCurvature)) > 1e-6 and CS.out.vEgo > 0.5:
-      lat_meas = abs(float(CC.currentCurvature) * CS.out.vEgo * CS.out.vEgo)
-    else:
-      lat_meas = abs(self.lat_model.lat_accel_from_torque(limited_torque, CS.out.vEgo))
-    update_max_lat_accel_learned(
-      self.max_lat_accel,
-      v_ego_mps=CS.out.vEgo,
-      steer_fraction=steer_fraction,
-      lat_accel_abs=lat_meas,
-      learning_enabled=(CC.latActive and CS.steer_control_active and not CS.out.steeringPressed),
-    )
 
     # Send CAN commands
     can_sends = []
@@ -1581,10 +1565,6 @@ class CarController(CarControllerBase):
 
     if self.frame % 6000 == 3000:
       self.param_writer.put_many(self.lat_model.learned_values())
-
-    if self.frame % 12000 == 30 and not (self.CP.flags & HondaFlags.BOSCH):
-      learned_lat = {f"HondaLatAccelFactor{suffix}Params": self.max_lat_accel[suffix] for suffix in LAT_SPEED_PARAM_SUFFIX.values()}
-      self.param_writer.put_many(learned_lat)
 
     self.frame += 1
     return new_actuators, can_sends
