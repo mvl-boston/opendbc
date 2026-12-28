@@ -408,7 +408,7 @@ static safety_config honda_bosch_init(uint16_t param) {
   // Bosch stock ACC where the radar blanks low-speed steering: STEERING_CONTROL is additionally sent
   // directly on the powertrain bus, racing the radar's own copy. The stock radar keeps transmitting
   // 0xE4 on that bus the whole time, so its presence there is expected rather than a relay malfunction.
-  static CanMsg HONDA_BOSCH_PT_STEER_BYPASS_TX_MSGS[] = {
+  static const CanMsg HONDA_BOSCH_PT_STEER_BYPASS_TX_MSGS[] = {
     {0xE4, 0, 5, .check_relay = true},
     {0xE4, 1, 5, .check_relay = false},
     {0xE5, 0, 8, .check_relay = true},
