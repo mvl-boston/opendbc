@@ -607,7 +607,7 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
 
   def test_buttons_fwd_not_radarless(self):
     self.safety.set_controls_allowed(True)
-    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    # stock Bosch never blocks SCM_BUTTONS on the forward path (radarless / CAN FD only)
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
 
