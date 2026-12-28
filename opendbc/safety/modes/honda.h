@@ -702,21 +702,23 @@ static safety_config honda_bosch_init(uint16_t param) {
       SET_RX_CHECKS(honda_bosch_pt0_rx_checks, ret);
     }
   } else {
-    bool use_bosch_long_rx = false;
 #ifdef ALLOW_DEBUG
-    use_bosch_long_rx = safety_setup.honda_bosch_long;
-#endif
-    if (use_bosch_long_rx) {
+    if (safety_setup.honda_bosch_long) {
       if (safety_setup.honda_alt_brake_msg) {
         SET_RX_CHECKS(honda_bosch_pt1_long_alt_brake_rx_checks, ret);
       } else {
         SET_RX_CHECKS(honda_bosch_pt1_long_rx_checks, ret);
       }
-    } else if (safety_setup.honda_alt_brake_msg) {
+    } else {
+#endif
+    if (safety_setup.honda_alt_brake_msg) {
       SET_RX_CHECKS(honda_bosch_pt1_alt_brake_rx_checks, ret);
     } else {
       SET_RX_CHECKS(honda_bosch_pt1_rx_checks, ret);
     }
+#ifdef ALLOW_DEBUG
+    }
+#endif
   }
 
   if (safety_setup.honda_bosch_radarless) {
