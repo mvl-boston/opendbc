@@ -40,11 +40,24 @@ def compute_gb_honda_nidec(accel, speed, creep_factor):
   return np.clip(-gb, 0.0, 1.0), creep_impact
 
 
+def compute_gb_honda_interceptor(accel, speed):
+  # gas/brake split for the pedal interceptor: gas from positive accel, brake from negative,
+  # with the fixed creep brake (no learned creep_factor; this is the pre-0111-port behavior)
+  creep_brake = 0.0
+  creep_speed = 2.3
+  creep_brake_value = 0.15
+  if speed < creep_speed:
+    creep_brake = (creep_speed - speed) / creep_speed * creep_brake_value
+  gb = float(accel) / 4.8 - creep_brake
+  return np.clip(gb, 0.0, 1.0), np.clip(-gb, 0.0, 1.0)
+
+
 def compute_gas_brake(accel, speed, CP):
   if CP.flags & HondaFlags.BOSCH:
     return compute_gb_honda_bosch(accel, speed)
   else:
-    return compute_gb_honda_bosch(accel, speed)
+    # only reached with the gas interceptor; wire-gas Nidec uses compute_gb_honda_nidec directly
+    return compute_gb_honda_interceptor(accel, speed)
 
 
 # TODO not clear this does anything useful
@@ -404,7 +417,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
         brake = 0.0
         gas, brake = compute_gas_brake(adjust_accel, CS.out.vEgo, self.CP)
       elif self.CP_SP.enableGasInterceptor or (self.CP_SP.flags & HondaFlagsSP.STOCK_LONGITUDINAL):
-        accel = actuators.accel
+        # interceptor: the plan accel is the brake target for the Nidec brake path below (no PCM
+        # gas servo, so no nidec_pid correction); gas goes out on the interceptor wire
+        self.accel = actuators.accel
+        accel = self.accel
         gas, brake = compute_gas_brake(actuators.accel + hill_brake, CS.out.vEgo, self.CP)
       elif self.CP.openpilotLongitudinalControl and not (self.CP.flags & HondaFlags.BOSCH):
         if (actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping)) and \
@@ -1020,7 +1036,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
               else:
                 self.windfactor_before_brake = self.windfactor
             can_sends.extend(GasInterceptorCarController.update(self, CC, CS, gas * self.gasfactor, brake, wind_brake, self.packer, self.frame))
-          
+
           # during a driver-gas override the wire now carries the pedal mirror set above, so
           # the PCM tracker (and the feedforward state) stay wound to the true operating
           # point; platforms without GAS_PEDAL_2 keep the old zeroing since there is nothing
@@ -1200,7 +1216,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       new_actuators.gas = float(self.average_factor)
       new_actuators.brake = float(self.sat_accel)
       new_actuators.torque = self.last_torque
-    if self.CP.carFingerprint in HONDA_BOSCH:
+    if self.CP.flags & HondaFlags.BOSCH:
       new_actuators.torqueOutputCan = apply_torque
     else:
       new_actuators.torqueOutputCan = float(self.speed_factors["low"])
