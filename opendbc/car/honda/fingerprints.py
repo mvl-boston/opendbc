@@ -1209,6 +1209,7 @@ FW_VERSIONS = {
       b'8S102-3A0-A090\x00\x00',
       b'8S102-3A0-A110\x00\x00',
       b'8S102-3A0-A230\x00\x00',
+      b'8S102-3A0-A240\x00\x00',
       b'8S102-3C0-Q060\x00\x00',
       b'8S102-3D4-A060\x00\x00',
       b'8S102-3D4-A070\x00\x00',
@@ -1285,14 +1286,6 @@ FW_VERSIONS = {
     ],
     (Ecu.electricBrakeBooster, 0x18da2bf1, None): [
       b'39494-T20-A010\x00\x00',
-    ],
-  },
-  CAR.ACURA_MDX_4G_MMR: {
-    (Ecu.fwdCamera, 0x18dab5f1, None): [
-      b'8S102-TYA-A020\x00\x00',
-    ],
-    (Ecu.fwdRadar, 0x18dab0f1, None): [
-      b'8S302-TYA-A020\x00\x00',
     ],
   },
   CAR.ACURA_ADX: {
