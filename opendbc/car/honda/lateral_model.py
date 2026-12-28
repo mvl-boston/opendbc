@@ -443,7 +443,6 @@ from math import copysign
 import numpy as np
 
 from opendbc.car import DT_CTRL
-from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda.lateral_bands import (
   BAND_LEARNED_KEY_FMT,
   BAND_QUAL_KEY_FMT,

@@ -51,10 +51,12 @@ class TestLatAccelSlowdown(unittest.TestCase):
 
   def test_headroom_scales_cap(self):
     lat_cap = las.LAT_SLOW_HEADROOM * 2.0
-    self.assertAlmostEqual(
-      las.required_long_accel_for_point(20.0, 50.0, 20.0, 4.0, lat_cap),
-      las.required_long_accel_for_point(20.0, 50.0, 20.0, 4.0, 1.8),
-    )
+    a = las.required_long_accel_for_point(20.0, 50.0, 20.0, 4.0, lat_cap)
+    b = las.required_long_accel_for_point(20.0, 50.0, 20.0, 4.0, 1.8)
+    self.assertIsNotNone(a)
+    self.assertIsNotNone(b)
+    assert a is not None and b is not None
+    self.assertAlmostEqual(a, b)
 
 
 if __name__ == "__main__":

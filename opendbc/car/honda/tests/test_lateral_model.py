@@ -10,7 +10,7 @@ from opendbc.car.honda.lateral_model import (CEILING_KEY, CEILING_MAX, DEFAULT_L
                                              GAIN_DIFF_WINDOW, GAIN_TORQUED_ANCHOR_MPH,
                                              GAIN_KEY_FMT, GAIN_MAX, GAIN_MAX_WIRE, GAIN_MIN, GAIN_OVER_RATIO, MAX_LAT_ACCEL,
                                              MAX_LAT_JERK_DOWN, MAX_LAT_JERK_UP, PLANT_TAU_DEFAULT, PLANT_TAU_KEY, PRESS_HOLDOFF,
-                                             RATE_MIN_R2, RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL, SPEED_CLASSES,
+                                             RATE_MIN_R2, RATE_MIN_SAMPLES, SHAPE_ANCHOR_LAT_ACCEL,
                                              SHAPE_BINS_LAT_ACCEL, SHAPE_KEY_FMT, SHAPE_MAX, SHAPE_MIN, WIRE_BANDS,
                                              WIRE_BOUND_HOLD_FITS, WIRE_CUTS, WIRE_DEAD_GAIN, WIRE_DELAY_DEFAULT,
                                              WIRE_DELAY_KEY, WIRE_INVERT_MIN_GAIN, WIRE_KEY_FMT, WIRE_PROBE, WIRE_RATE_MAX,
