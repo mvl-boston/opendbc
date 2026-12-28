@@ -26,6 +26,7 @@ non_tested_cars = [
   HONDA.HONDA_ACCORD_11G, # TODO: get route
   HONDA.HONDA_CRV_HYBRID_6G, # TODO: get route
   HONDA.HONDA_CRV_6G, # TODO: get route
+  HONDA.ACURA_MDX_3G, # TODO: get route once steering fixed
   HONDA.ACURA_MDX_3G_HYBRID, # TODO: get route once steering fixed
   HONDA.ACURA_RLX_HYBRID, # TODO: get route once tuning done
   VOLKSWAGEN.VOLKSWAGEN_CRAFTER_MK2,  # need a route from an ACC-equipped Crafter
@@ -328,6 +329,7 @@ routes = [
   CarTestRoute("7dc058789994da80/00000112--adb970f6a8", TESLA.TESLA_MODEL_3),
   CarTestRoute("46cdc864ec865f4b/00000007--42f94db730", TESLA.TESLA_MODEL_Y),
   CarTestRoute("2c912ca5de3b1ee9/0000025d--6eb6bcbca4", TESLA.TESLA_MODEL_Y, segment=4),
+  CarTestRoute("bdda168c0c35fad7/00000001--5c5a36ec06", TESLA.TESLA_MODEL_X), # openpilot longitudinal
 
   # Segments that test specific issues
   # Controls mismatch due to standstill threshold
