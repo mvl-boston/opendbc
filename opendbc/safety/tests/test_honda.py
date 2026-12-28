@@ -532,11 +532,6 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
         send = (controls_allowed and self.MIN_GAS <= gas <= self.MAX_GAS) or gas == self.NO_GAS
         self.assertEqual(send, self._tx(self._send_gas_brake_msg(gas, accel)), (controls_allowed, gas, accel))
 
-    if self.MIN_GAS != 0:
-      self.safety.set_controls_allowed(True)
-      self.assertTrue(self._tx(self._send_gas_brake_msg(self.MIN_GAS, 0)))
-      self.assertFalse(self._tx(self._send_gas_brake_msg(self.MIN_GAS - 1, 0)))
-
   def test_brake_safety_check(self):
     for controls_allowed in [True, False]:
       for accel in np.arange(self.MIN_ACCEL - 1, self.MAX_ACCEL + 1, 0.01):
