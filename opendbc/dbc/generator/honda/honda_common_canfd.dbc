@@ -1,75 +1,62 @@
 CM_ "IMPORT _honda_common.dbc";
 CM_ "IMPORT _bosch_2018.dbc";
-CM_ "IMPORT _bosch_radar_acc.dbc";
-CM_ "IMPORT _lkas_hud_8byte.dbc";
 CM_ "IMPORT _bosch_standstill.dbc";
 CM_ "IMPORT _steering_sensors_a.dbc";
 CM_ "IMPORT _gearbox_common.dbc";
 
-BO_ 929 RADAR_REFERENCE: 8 XXX
- SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" EON
- SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" EON
+BO_ 479 ACC_CONTROL: 8 EON
+ SG_ SET_TO_0 : 20|5@0+ (1,0) [0|1] "" XXX
+ SG_ CONTROL_ON : 23|3@0+ (1,0) [0|5] "" XXX
+ SG_ GAS_COMMAND : 7|16@0- (1,0) [0|0] "" XXX
+ SG_ ACCEL_COMMAND : 31|11@0- (0.01,0) [0|0] "m/s2" XXX
+ SG_ BRAKE_LIGHTS : 62|1@0+ (1,0) [0|1] "" XXX
+ SG_ BRAKE_REQUEST : 34|1@0+ (1,0) [0|1] "" XXX
+ SG_ STANDSTILL : 35|1@0+ (1,0) [0|1] "" XXX
+ SG_ STANDSTILL_RELEASE : 36|1@0+ (1,0) [0|1] "" XXX
+ SG_ AEB_STATUS : 33|1@0+ (1,0) [0|1] "" XXX
+ SG_ AEB_BRAKING : 47|1@0+ (1,0) [0|1] "" XXX
+ SG_ AEB_PREPARE : 43|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
 
-BO_ 784 RADAR_HUD_CANFD: 8 XXX
- SG_ SET_ME_X01 : 11|1@0+ (1,0) [0|1] "" XXX
- SG_ SET_ME_X01_2 : 48|1@0+ (1,0) [0|1] "" XXX
- SG_ CMBS_ENABLED_MAYBE : 53|1@0+ (1,0) [0|1] "" XXX
- SG_ ACC_ON : 55|1@0+ (1,0) [0|1] "" XXX
- SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" EON
- SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" EON
-
-BO_ 114120024 LANE_PATH: 8 XXX
- SG_ MUX M : 7|6@0+ (1,0) [0|63] "" XXX
- SG_ PATH_OFFSET_1 m1 : 15|12@0- (1,0) [-2048|2047] "" XXX
- SG_ PATH_OFFSET_2 m1 : 19|12@0- (1,0) [-2048|2047] "" XXX
- SG_ PATH_OFFSET_3 m1 : 39|12@0- (1,0) [-2048|2047] "" XXX
- SG_ PATH_OFFSET_4 m1 : 43|12@0- (1,0) [-2048|2047] "" XXX
+BO_ 495 ACC_CONTROL_ON: 8 XXX
+ SG_ SET_TO_75 : 31|8@0+ (1,0) [0|255] "" XXX
+ SG_ SET_TO_30 : 39|8@0+ (1,0) [0|255] "" XXX
+ SG_ ZEROS_BOH : 23|8@0+ (1,0) [0|255] "" XXX
+ SG_ ZEROS_BOH2 : 47|16@0+ (1,0) [0|255] "" XXX
+ SG_ SET_TO_FF : 15|8@0+ (1,0) [0|255] "" XXX
+ SG_ SET_TO_3 : 6|7@0+ (1,0) [0|4095] "" XXX
+ SG_ CONTROL_ON : 7|1@0+ (1,0) [0|1] "" XXX
  SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
  SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
 
-BO_ 114120025 HUD_OBJECTS: 8 XXX
- SG_ MUX M : 7|6@0+ (1,0) [0|63] "" XXX
- SG_ OBJECT_ID m1 : 15|5@0+ (1,0) [0|31] "" XXX
- SG_ IS_LEAD_CAR m1 : 17|1@0+ (1,0) [0|1] "" XXX
- SG_ CAR_TYPE m1 : 23|4@0- (1,0) [-8|7] "" XXX
- SG_ ROTATION m1 : 31|8@0- (1,0) [-128|127] "" XXX
- SG_ LONG_DIST m1 : 39|10@0+ (0.209,-16.9) [-16.9|196.9] "m" XXX
- SG_ LAT_DIST m1 : 43|12@0- (0.1,0) [-204.8|204.7] "m" XXX
+BO_ 829 LKAS_HUD: 8 XXX
+ SG_ SET_ME_X41 : 6|7@0+ (1,0) [0|127] "" XXX
+ SG_ CAM_TEMP_HIGH : 7|1@0+ (1,0) [0|255] "" XXX
+ SG_ STEERING_REQUIRED : 8|1@0+ (1,0) [0|1] "" XXX
+ SG_ LDW_RIGHT : 9|1@0+ (1,0) [0|1] "" XXX
+ SG_ SOLID_LANES : 10|1@0+ (1,0) [0|1] "" XXX
+ SG_ LKAS_OFF : 11|1@0+ (1,0) [0|1] "" XXX
+ SG_ LKAS_PROBLEM : 12|1@0+ (1,0) [0|1] "" XXX
+ SG_ DTC : 13|1@0+ (1,0) [0|1] "" XXX
+ SG_ DASHED_LANES : 14|1@0+ (1,0) [0|1] "" XXX
+ SG_ BEEP : 17|2@0+ (1,0) [0|1] "" XXX
+ SG_ LDW_PROBLEM : 21|1@0+ (1,0) [0|1] "" XXX
+ SG_ BOH_2 : 23|2@0+ (1,0) [0|4] "" XXX
+ SG_ CLEAN_WINDSHIELD : 26|1@0+ (1,0) [0|1] "" XXX
+ SG_ LDW_OFF : 27|1@0+ (1,0) [0|1] "" XXX
+ SG_ LDW_ON : 28|1@0+ (1,0) [0|1] "" XXX
+ SG_ SET_ME_X1 : 30|1@0+ (1,0) [0|1] "" XXX
+ SG_ LANE_LINES : 36|2@0+ (1,0) [0|3] "" XXX
  SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
  SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
 
-BO_ 254913106 RADAR_LEAD2: 8 XXX
- SG_ SET_ME_X88 : 7|8@0+ (1,0) [0|255] "" XXX
- SG_ SET_ME_X78 : 15|8@0+ (1,0) [0|255] "" XXX
- SG_ LEAD_DISTANCE_MAYBE : 23|11@0+ (1,0) [0|2047] "" XXX
- SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
- SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
+CM_ SG_ 479 CONTROL_ON "Set to 5 when car is being controlled";
+CM_ SG_ 479 AEB_STATUS "set for the duration of AEB event";
+CM_ SG_ 479 AEB_BRAKING "set when braking is commanded during AEB event";
+CM_ SG_ 479 AEB_PREPARE "set 1s before AEB";
+CM_ SG_ 829 BEEP "beeps are pleasant, chimes are for warnings etc...";
+CM_ SG_ 829 LANE_LINES "related to lane lines on cluster, left/right white/green";
 
-BO_ 254913116 RADAR_LEAD: 8 XXX
- SG_ SET_ME_X01 : 5|1@0+ (1,0) [0|1] "" XXX
- SG_ CNTR_REF : 7|2@0+ (1,0) [0|3] "" XXX
- SG_ TARGET_SPEED_MAYBE : 15|8@0+ (1,0) [0|255] "" XXX
- SG_ LEFT_LANE : 23|2@0+ (1,0) [0|3] "" XXX
- SG_ RIGHT_LANE : 21|2@0+ (1,0) [0|3] "" XXX
- SG_ LANE_PATH_LENGTH : 31|6@0+ (1,0) [0|63] "" XXX
- SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
- SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
-
-BO_ 440773198 BOSCH_SUPPLEMENTAL_CANFD: 8 XXX
- SG_ SET_ME_X01 : 7|8@0+ (1,0) [0|255] "" XXX
- SG_ SET_ME_X41 : 23|8@0+ (1,0) [0|255] "" XXX
- SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
- SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
-
-BO_ 1808 RADAR_SUPP_TICK_REFERENCE: 32 XXX
- SG_ IGNORE : 11|1@0+ (1,0) [0|1] "" XXX
-
-BO_ 1840 RADAR_HUD_TICK_REFERENCE: 6 XXX
- SG_ IGNORE : 11|1@0+ (1,0) [0|1] "" XXX
-
-BO_ 1872 RADAR_50HZ_TICK_REFERENCE: 16 XXX
- SG_ IGNORE : 11|1@0+ (1,0) [0|1] "" XXX
-
-CM_ SG_ 254913116 LANE_PATH_LENGTH "number of valid LANE_PATH points in the current sweep (6 = idle/no lane, up to 23-24); the dash needs this to match the in-band 2047 terminator to draw the lane lines";
-CM_ SG_ 254913116 LEFT_LANE "3 = left lane line detected, 0 = none; tracks the camera's LKAS_HUD LANE_LINES bit 1 exactly in factory logs. The CAN FD equivalent of radarless LKAS_HUD_2 LEFT_LANE; the dash won't draw the lane lines while both are 0";
-CM_ SG_ 254913116 RIGHT_LANE "3 = right lane line detected, 0 = none; tracks the camera's LKAS_HUD LANE_LINES bit 0 exactly in factory logs. The CAN FD equivalent of radarless LKAS_HUD_2 RIGHT_LANE; the dash won't draw the lane lines while both are 0";
+VAL_ 829 BEEP 3 "single_beep" 2 "triple_beep" 1 "repeated_beep" 0 "no_beep";
+VAL_ 829 LANE_LINES 7 "both_lines_green" 6 "both_lines_white" 2 "left_line_white" 0 "no_lines";
