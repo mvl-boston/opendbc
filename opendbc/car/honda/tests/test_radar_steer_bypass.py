@@ -244,8 +244,7 @@ class TestCarController(unittest.TestCase):
     fingerprint = {bus: {} for bus in range(7)}
     CarInterface = interfaces[car]
     CP = CarInterface.get_params(car, fingerprint, [], alpha_long=alpha_long, is_release=False, docs=False)
-    CP_SP = CarInterface.get_params_sp(CP, car, fingerprint, [], alpha_long=alpha_long, is_release_sp=False, docs=False)
-    return CarInterface(CP, CP_SP)
+    return CarInterface(CP)
 
   def test_flag_limited_to_rdx_and_odyssey(self):
     flagged = {c for c in CAR if c.config.flags & HondaFlags.BOSCH_PT_STEER_BYPASS}
@@ -266,7 +265,6 @@ class TestCarController(unittest.TestCase):
         CC.enabled = True
         CC.latActive = True
         CC = CC.as_reader()
-        CC_SP = structs.CarControlSP()
         radar_counter = 2
         now_nanos = 0
         bus0_counters, bus1_counters = [], []
@@ -274,7 +272,7 @@ class TestCarController(unittest.TestCase):
           # the radar's STEERING_CONTROL on the powertrain bus (bus 1), one per tick
           radar_frame = radar.make_can_msg("STEERING_CONTROL", 1, {"COUNTER": radar_counter})
           CI.update([(now_nanos, [CanData(radar_frame[0], radar_frame[1], 1)])])
-          _, can_sends = CI.apply(CC, CC_SP, now_nanos)
+          _, can_sends = CI.apply(CC, now_nanos)
           steer = [m for m in can_sends if m[0] == STEERING_CONTROL]
           self.assertEqual([m[2] for m in steer], [1, 0])  # direct-to-EPS frame first, then the one for the radar
           bus1_counters.append(steer_counter(steer[0][1]))
@@ -308,7 +306,7 @@ class TestCarController(unittest.TestCase):
     CC.enabled = True
     CC.latActive = True
     CI.update([])
-    _, can_sends = CI.apply(CC.as_reader(), structs.CarControlSP(), 0)
+    _, can_sends = CI.apply(CC.as_reader(), 0)
     self.assertEqual(len([m for m in can_sends if m[0] == STEERING_CONTROL]), 1)
 
 
