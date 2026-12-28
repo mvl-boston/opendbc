@@ -104,7 +104,7 @@ extra-paths = ["examples"]
 # compiled extension without type information
 replace-imports-with-any = ["capnp", "capnp.**"]
 # optional, not installed here
-allowed-unresolved-imports = ["panda", "openpilot.**"]
+allowed-unresolved-imports = ["panda", "openpilot.**", "comma_car_segments", "comma_car_segments.**"]
 
 # test helpers that build messages narrow or rename the base class's parameters
 [[tool.ty.overrides]]
