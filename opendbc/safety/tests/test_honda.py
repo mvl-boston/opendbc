@@ -675,9 +675,9 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
     self.assertFalse(self.safety.get_controls_allowed())
 
     # so are repeated counter skips
-    for i in range(MAX_WRONG_COUNTERS + 1):
+    for i in range(common.MAX_WRONG_COUNTERS + 1):
       self.__class__.cnt_lkas_hud += 1
-      if i < MAX_WRONG_COUNTERS:
+      if i < common.MAX_WRONG_COUNTERS:
         self.safety.set_controls_allowed(True)
         self._rx(self._lkas_hud_msg())
       else:
@@ -910,6 +910,23 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
   """
 
   SAFETY_PARAM = HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.NO_ENGINE_DATA_MSG
+
+  def _rx_check_builders(self):
+    # ABS_SENSOR movement uses raw wheel bytes; skip 0x20E in the generic padding test
+    return [(i, m, b) for i, m, b in super()._rx_check_builders() if m.addr != 0x20E]
+
+  def test_vehicle_moving(self):
+    # Brake disengage while moving uses ABS_SENSOR deltas, not XMISSION_SPEED bit semantics
+    for steps in (1, 4):
+      self._abs_tick = 0
+      self._abs_counter = 0
+      self._rx(self._speed_msg(0))
+      self._rx(self._user_brake_msg(1))
+      self.safety.set_controls_allowed(1)
+      for _ in range(steps):
+        self._rx(self._speed_msg(1))
+      self._rx(self._user_brake_msg(1))
+      self.assertFalse(self.safety.get_controls_allowed())
 
   # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
   def _speed_msg(self, speed):
