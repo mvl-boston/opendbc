@@ -230,7 +230,7 @@ def lead_from_model(model, v_ego):
   return leads_from_model(model, v_ego, n=1)[0]
 
 
-def create_hud_object(packer, bus, mux, track):
+def create_hud_object(packer, bus, mux, track, canfd: bool = False):
   """Pack one HUD_OBJECTS frame for mux.
 
   `track` is None for an inactive slot, else a dict {d_rel, y_rel, object_id, is_lead_car, car_type, rotation}.
@@ -248,17 +248,18 @@ def create_hud_object(packer, bus, mux, track):
       "LONG_DIST": min(max(track["d_rel"], 0.0), LONG_DIST_MAX_M),
       "LAT_DIST": min(max(track["y_rel"], -LAT_DIST_LIM_M), LAT_DIST_LIM_M),
     })
-  return packer.make_can_msg("HUD_OBJECTS", bus, values)
+  msg = lane_path.HUD_OBJECTS_ADDR_CANFD if canfd else "HUD_OBJECTS"
+  return packer.make_can_msg(msg, bus, values)
 
 
-def forward_hud_object(packer, bus, mux, tracks):
+def forward_hud_object(packer, bus, mux, tracks, canfd: bool = False):
   """Forward the camera's object for `mux`. Used in stock ACC, where the camera owns the lead. This is
   necessary to keep mux reliably synced between hud_objects and lane_path."""
   slot = (mux - 1) % 16
   st = tracks[slot] if (tracks and slot < len(tracks)) else None
   track = ({"d_rel": st.d_rel, "y_rel": st.y_rel, "object_id": st.object_id, "is_lead_car": st.is_lead_car,
             "car_type": st.car_type, "rotation": st.rotation} if (st is not None and st.valid) else None)
-  return create_hud_object(packer, bus, mux, track)
+  return create_hud_object(packer, bus, mux, track, canfd=canfd)
 
 
 class HudObjectAuthor:
@@ -387,4 +388,4 @@ class HudObjectAuthor:
                 "car_type": st.car_type, "rotation": st.rotation}
                 # never forward the camera's lead: if OP has no lead, the HUD must not flag one OP isn't acting on
                if (st is not None and st.valid and not st.is_lead_car) else None)
-    return create_hud_object(packer, bus, mux, track)
+    return create_hud_object(packer, bus, mux, track, canfd=canfd)

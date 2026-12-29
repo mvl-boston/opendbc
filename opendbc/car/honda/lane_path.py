@@ -16,6 +16,11 @@ NUM_PTS = NUM_INDICES * OFFSETS_PER_INDEX  # 40 lateral offsets, near->far
 # logical index = (mux-1) % 16.
 MUX_CYCLE = tuple(idx + bank * 16 for bank in range(4) for idx in range(1, NUM_INDICES + 1))
 
+# CAN FD uses the PT-bus extended IDs (defined first in _lkas_hud_8byte.dbc). The camera IDs at
+# 0x6CD5554 / 0x6CD5557 come later in that file and win name lookup for radarless.
+LANE_PATH_ADDR_CANFD = 114120024
+HUD_OBJECTS_ADDR_CANFD = 114120025
+
 OFFSET_UNAVAILABLE = 2047  # camera's "no point" sentinel (12-bit signed max)
 OFFSET_VALID_MAX = 2046    # clamp real offsets below the sentinel
 
@@ -116,7 +121,7 @@ def canfd_lane_offsets(dash_lane) -> list[int]:
   return list(dash_lane.offsets[:n_valid]) + [OFFSET_UNAVAILABLE] * (NUM_PTS - n_valid)
 
 
-def create_lane_path(packer, bus, offsets, mux):
+def create_lane_path(packer, bus, offsets, mux, canfd: bool = False):
   """Pack one LANE_PATH frame for `mux` (one of MUX_CYCLE) from the 40-offset array."""
   base = ((mux - 1) % 16) * OFFSETS_PER_INDEX
   values = {
@@ -126,7 +131,8 @@ def create_lane_path(packer, bus, offsets, mux):
     "PATH_OFFSET_3": offsets[base + 2],
     "PATH_OFFSET_4": offsets[base + 3],
   }
-  return packer.make_can_msg("LANE_PATH", bus, values)
+  msg = LANE_PATH_ADDR_CANFD if canfd else "LANE_PATH"
+  return packer.make_can_msg(msg, bus, values)
 
 
 def create_lkas_hud_2(packer, bus, counter_2, reach=1.0, lane_cross=0, left_line=True, right_line=True):

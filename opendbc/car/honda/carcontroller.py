@@ -1421,7 +1421,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       else:
         mux = lane_path.MUX_CYCLE[(self.frame // 2) % len(lane_path.MUX_CYCLE)]
         lane_offsets = self.dash_lane.offsets
-      lane_msg = lane_path.create_lane_path(self.packer, self.CAN.lkas, lane_offsets, mux)
+      lane_msg = lane_path.create_lane_path(self.packer, self.CAN.lkas, lane_offsets, mux, canfd=canfd)
       can_sends.append(lane_msg)
 
       # CAN FD cars have no camera HUD_OBJECTS to poll (the disabled radar owned it), so there are no
@@ -1433,7 +1433,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                                                 extra_leads=leads[1:], canfd=canfd)
       else:
         # For ACC, forward objects but with our mux
-        hud_msg = hud_objects.forward_hud_object(self.packer, self.CAN.lkas, mux, tracks)
+        hud_msg = hud_objects.forward_hud_object(self.packer, self.CAN.lkas, mux, tracks, canfd=canfd)
       can_sends.append(hud_msg)
 
       # On CAN FD the camera (behind the relay) also consumes these radar look-alikes, and openpilot's
