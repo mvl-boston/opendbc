@@ -1224,8 +1224,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           # CAN FD: never overlap the stock radar's own ACC_CONTROL stream; ours starts within a few
           # frames of the radar going silent (see the deferred radar disable above)
           if self.radar_long_race:
-            # Panda buffers ACC_CONTROL on the PT bus and releases it after each stock radar RX so our
-            # frame leads the radar's next transmission (same counter, ~5 ms early). Do not mirror to
+            # Panda buffers ACC_CONTROL and ACC_CONTROL_ON on the PT bus and releases them 5 ms after
+            # each stock radar frame, with the counter of the radar's next one. Do not mirror to
             # the camera bus here; panda fans the timed frame to the camera bus on CAN FD.
             assert self.acc_race is not None
             self.acc_race.update(CS.radar_acc_counters)
