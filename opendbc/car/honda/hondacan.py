@@ -1,6 +1,6 @@
 from opendbc.car import CanBusBase
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.honda.values import (HondaFlags, CAR)
+from opendbc.car.honda.values import (HondaFlags, CAR, HONDA_BOSCH_ALT_RADAR)
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
 
 # CAN bus layout with relay
@@ -20,7 +20,7 @@ class CanBus(CanBusBase):
       self._pt, self._radar = self.offset + 1, self.offset
       # normally steering commands are sent to radar, which forwards them to powertrain bus
       # when radar is disabled, steering commands are sent directly to powertrain bus
-      self._lkas = self._pt if CP.openpilotLongitudinalControl or CP.carFingerprint in HONDA_BOSCH_CANFD else self._radar
+      self._lkas = self._pt if CP.openpilotLongitudinalControl else self._radar
     else:
       self._pt, self._radar, self._lkas = self.offset, self.offset + 1, self.offset
 
@@ -214,6 +214,7 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
 
   if CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
     lkas_hud_values['LANE_LINES'] = 3
+    lkas_hud_values['DASHED_LANES'] = lat_active
 
     # car likely needs to see LKAS_PROBLEM fall within a specific time frame, so forward from camera
     # TODO: needed for Bosch CAN FD?
@@ -226,6 +227,12 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
   if (not (CP.flags & HondaFlags.BOSCH_EXT_HUD)) or (CP.flags & (HondaFlags.BOSCH_ALT_RADAR)):
     lkas_hud_values['RDM_OFF'] = 1
     lkas_hud_values['LANE_ASSIST_BEEP_OFF'] = 1
+
+  # New HUD concept for selected Bosch cars, overwrites some of the above
+  # TODO: make global across all Honda if feedback is favorable
+  if CP.carFingerprint in HONDA_BOSCH_ALT_RADAR:
+    lkas_hud_values['DASHED_LANES'] = steering_available and lat_active
+    lkas_hud_values['SOLID_LANES'] = lat_active
 
   # TEST (auto high beam): send the camera's own LKAS_HUD, keeping only openpilot's RDM bits and steering alert
   if stock_passthrough:

@@ -22,7 +22,7 @@ class GasInterceptorCarController:
     self.gasint_nolearn_ticks = 0
     self.last_gasint = 0.0
 
-  def update(self, CC: structs.CarControl, CS: structs.CarState, gas: float, brake: float, wind_brake: float,
+  def update_gas_interceptor(self, CC: structs.CarControl, CS: structs.CarState, gas: float, brake: float, wind_brake: float,
              packer, frame: int) -> list[CanData]:
     can_sends = []
 
