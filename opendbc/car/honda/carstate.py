@@ -125,8 +125,7 @@ class CarState(CarStateBase, CarStateExt):
     cp_cam = can_parsers[Bus.cam]
     if self.CP.flags & HondaFlags.HAS_BSM:
       cp_body = can_parsers[Bus.body]
-    cp_radar = None
-    if self.CP.flags & HondaFlags.BOSCH_CANFD or (self.radar_long_race and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS)):
+    if self.CP.flags & HondaFlags.BOSCH_CANFD:
       cp_radar = can_parsers[Bus.radar]
 
     ret = structs.CarState()
@@ -211,10 +210,8 @@ class CarState(CarStateBase, CarStateExt):
       self.radar_steer_counters = [int(c) for c in cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])]
 
     if self.radar_long_race:
-      # Panda arms classic Bosch ACC/HUD races from radar bus 0 (see panda can_common.h).
-      acc_cp = cp_radar if (cp_radar is not None and not (self.CP.flags & HondaFlags.BOSCH_CANFD)) else cp
-      self.radar_acc_counters = [int(c) for c in acc_cp.vl_all.get("ACC_CONTROL", {}).get("COUNTER", [])]
-      self.radar_acc_hud_counters = [int(c) for c in acc_cp.vl_all.get("ACC_HUD", {}).get("COUNTER", [])]
+      self.radar_acc_counters = [int(c) for c in cp.vl_all.get("ACC_CONTROL", {}).get("COUNTER", [])]
+      self.radar_acc_hud_counters = [int(c) for c in cp.vl_all.get("ACC_HUD", {}).get("COUNTER", [])]
       self.radar_lkas_hud_counters = [int(c) for c in cp.vl_all.get("LKAS_HUD", {}).get("COUNTER", [])]
       if self.CP.flags & HondaFlags.BOSCH_CANFD:
         self.radar_lead_counters = [int(c) for c in cp_radar.vl_all.get("RADAR_LEAD", {}).get("COUNTER", [])]
@@ -479,7 +476,6 @@ class CarState(CarStateBase, CarStateExt):
       for addr in (0x1DF, 0x30C, 0x33D):
         if addr in parsers[Bus.pt].message_states:
           parsers[Bus.pt].message_states[addr].ignore_counter = True
-    radar_msgs: list[tuple[str, float]] = []
     if self.CP.flags & HondaFlags.BOSCH_CANFD:
       # These radar tick-reference messages are only read via vl_all, which (unlike vl) does not
       # auto-subscribe messages, so they must be listed explicitly or they are never parsed.
@@ -493,8 +489,5 @@ class CarState(CarStateBase, CarStateExt):
       if self.radar_long_race:
         radar_msgs.append(("RADAR_LEAD", float('nan')))
       parsers[Bus.radar] = CANParser(DBC[CP.carFingerprint][Bus.radar], radar_msgs, CanBus(CP).radar)
-    elif self.radar_long_race:
-      radar_msgs = [("ACC_CONTROL", float('nan')), ("ACC_HUD", float('nan'))]
-      parsers[Bus.radar] = CANParser(DBC[CP.carFingerprint][Bus.pt], radar_msgs, CanBus(CP).radar)
 
     return parsers
