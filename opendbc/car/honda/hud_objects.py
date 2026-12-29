@@ -248,7 +248,7 @@ def create_hud_object(packer, bus, mux, track, canfd: bool = False):
       "LONG_DIST": min(max(track["d_rel"], 0.0), LONG_DIST_MAX_M),
       "LAT_DIST": min(max(track["y_rel"], -LAT_DIST_LIM_M), LAT_DIST_LIM_M),
     })
-  msg = lane_path.HUD_OBJECTS_ADDR_CANFD if canfd else "HUD_OBJECTS"
+  msg = "HUD_OBJECTS_B" if canfd else "HUD_OBJECTS"
   return packer.make_can_msg(msg, bus, values)
 
 
