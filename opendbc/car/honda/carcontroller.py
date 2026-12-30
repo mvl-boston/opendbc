@@ -738,8 +738,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
     # Send steering command.
     if self.pt_steer_bypass is not None:
-      # Panda firmware buffers bus-1 STEERING_CONTROL and triggers TX immediately after each radar
-      # 0xE4 RX (stamping radar_counter + 1) to avoid CAN bus-1 collisions. Only send on bus 1 while
+      # Panda firmware buffers bus-1 STEERING_CONTROL and releases it 5 ms after each radar 0xE4 RX
+      # with radar_counter + 1 (same timing as the ACC radar-long race on alpha longitudinal). Only send
+      # on bus 1 while
       # actively steering below ~75 kph (plus one clear frame on exit to drop the panda buffer immediately).
       pt_bypass_active = CC.latActive and CS.out.vEgo < self.params.PT_STEER_BYPASS_MAX_VEGO
       if pt_bypass_active or self.pt_steer_last_request:
