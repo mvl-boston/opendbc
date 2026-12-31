@@ -17,6 +17,10 @@ LAT_SLOW_CAP_RATE = 1.0
 LAT_SLOW_MIN_SPEED_MPS = 5.0 * CV.MPH_TO_MS
 # Minimum look-ahead distance used in v^2 = v0^2 + 2ad.
 LAT_SLOW_MIN_DISTANCE_M = 0.5
+# The decel for a plan point is sized over at least this much travel time. The cap is rate limited and the
+# brakes lag, so a point nearer than this cannot be slowed for in time, and sizing the decel over its few
+# meters makes a few percent of lateral excess demand the full LAT_SLOW_DECEL_FLOOR.
+LAT_SLOW_MIN_PREVIEW_S = 2.0
 
 
 def _model_lat_points(model) -> list[tuple[float, float, float, float]]:
@@ -57,7 +61,7 @@ def required_long_accel_for_point(
   if ratio <= 0.0:
     return LAT_SLOW_DECEL_FLOOR
   v_target = max(v_pred * math.sqrt(ratio), LAT_SLOW_MIN_SPEED_MPS)
-  dist = max(distance_m, LAT_SLOW_MIN_DISTANCE_M)
+  dist = max(distance_m, LAT_SLOW_MIN_DISTANCE_M, v_ego * LAT_SLOW_MIN_PREVIEW_S)
   return (v_target * v_target - v_ego * v_ego) / (2.0 * dist)
 
 
