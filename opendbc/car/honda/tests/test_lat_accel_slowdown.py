@@ -1,6 +1,7 @@
 import math
 import unittest
 
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda import lat_accel_slowdown as las
 
 
@@ -91,6 +92,17 @@ class TestLatAccelSlowdown(unittest.TestCase):
     v = 16.0
     model = las.fake_model([0.5], [8.0], [v], [2.0 / v])
     self.assertEqual(las.raw_accel_cap_from_model(model, v, 1.0), las.LAT_SLOW_DECEL_FLOOR)
+
+  def test_lat_slow_min_speed_default_when_curve_zero(self):
+    self.assertAlmostEqual(las.lat_slow_min_speed_mps(30.0 * CV.MPH_TO_MS, 0.0, False), las.LAT_SLOW_DEFAULT_MIN_SPEED_MPS)
+
+  def test_lat_slow_min_speed_from_set_minus_offset_mph(self):
+    v_set = 65.0 * CV.MPH_TO_MS
+    self.assertAlmostEqual(las.lat_slow_min_speed_mps(v_set, 10.0, False), 55.0 * CV.MPH_TO_MS)
+
+  def test_lat_slow_min_speed_from_set_minus_offset_kph(self):
+    v_set = 100.0 * CV.KPH_TO_MS
+    self.assertAlmostEqual(las.lat_slow_min_speed_mps(v_set, 15.0, True), 85.0 * CV.KPH_TO_MS)
 
 
 if __name__ == "__main__":

@@ -13,8 +13,10 @@ LAT_SLOW_DECEL_ACTIVATE = -0.25
 LAT_SLOW_DECEL_FLOOR = -1.0
 # Rate limit on the accel cap state (m/s^2 per second), up and down.
 LAT_SLOW_CAP_RATE = 1.0
-# Minimum target speed when slowing for curvature (5 mph).
-LAT_SLOW_MIN_SPEED_MPS = 5.0 * CV.MPH_TO_MS
+# Minimum target speed when HondaCurveParams is 0 (5 mph).
+LAT_SLOW_DEFAULT_MIN_SPEED_MPS = 5.0 * CV.MPH_TO_MS
+# Back-compat name for tests and call sites that used the fixed floor.
+LAT_SLOW_MIN_SPEED_MPS = LAT_SLOW_DEFAULT_MIN_SPEED_MPS
 # Minimum look-ahead distance used in v^2 = v0^2 + 2ad.
 LAT_SLOW_MIN_DISTANCE_M = 0.5
 # The decel for a plan point is sized over at least this much travel time. The cap is rate limited and the
@@ -22,8 +24,23 @@ LAT_SLOW_MIN_DISTANCE_M = 0.5
 # meters makes a few percent of lateral excess demand the full LAT_SLOW_DECEL_FLOOR.
 LAT_SLOW_MIN_PREVIEW_S = 2.0
 
+HONDA_CURVE_PARAM = "HondaCurveParams"
 
-def _model_lat_points(model) -> list[tuple[float, float, float, float]]:
+
+def lat_slow_min_speed_mps(v_cruise_mps: float, curve_offset: float, is_metric: bool) -> float:
+  """Minimum slowdown target speed (m/s) from cruise set speed minus the developer offset."""
+  offset = max(0.0, min(100.0, float(curve_offset)))
+  if offset <= 0.0:
+    return LAT_SLOW_DEFAULT_MIN_SPEED_MPS
+  to_mps = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
+  from_mps = CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH
+  if v_cruise_mps <= 0.0:
+    return LAT_SLOW_DEFAULT_MIN_SPEED_MPS
+  min_disp = max(0.0, v_cruise_mps * from_mps - offset)
+  return min_disp * to_mps
+
+
+def _model_lat_points(model, min_speed_mps: float) -> list[tuple[float, float, float, float]]:
   """Return (t, distance_m, speed_mps, |lat_accel|) for each model plan point."""
   if model is None:
     return []
@@ -37,11 +54,12 @@ def _model_lat_points(model) -> list[tuple[float, float, float, float]]:
   if not t_arr or len({len(t_arr), len(d_arr), len(v_arr), len(yaw_arr)}) != 1:
     return []
   roll = 0.0
+  floor = min_speed_mps * 0.5
   out: list[tuple[float, float, float, float]] = []
   for t, d, v, yaw_rate in zip(t_arr, d_arr, v_arr, yaw_arr, strict=False):
     if t < 0.05 or d < LAT_SLOW_MIN_DISTANCE_M:
       continue
-    v_eff = max(float(v), LAT_SLOW_MIN_SPEED_MPS * 0.5)
+    v_eff = max(float(v), floor)
     lat = abs(float(v_eff) * float(yaw_rate) - ACCELERATION_DUE_TO_GRAVITY * roll)
     out.append((float(t), float(d), v_eff, lat))
   return out
@@ -53,6 +71,7 @@ def required_long_accel_for_point(
   v_pred: float,
   lat_pred: float,
   lat_cap: float,
+  min_speed_mps: float = LAT_SLOW_DEFAULT_MIN_SPEED_MPS,
 ) -> float | None:
   """Constant accel (m/s^2) to reach a safe speed before `distance_m` for this curvature."""
   if lat_pred <= lat_cap + 1e-3:
@@ -60,17 +79,22 @@ def required_long_accel_for_point(
   ratio = lat_cap / lat_pred
   if ratio <= 0.0:
     return LAT_SLOW_DECEL_FLOOR
-  v_target = max(v_pred * math.sqrt(ratio), LAT_SLOW_MIN_SPEED_MPS)
+  v_target = max(v_pred * math.sqrt(ratio), min_speed_mps)
   dist = max(distance_m, LAT_SLOW_MIN_DISTANCE_M, v_ego * LAT_SLOW_MIN_PREVIEW_S)
   return (v_target * v_target - v_ego * v_ego) / (2.0 * dist)
 
 
-def raw_accel_cap_from_model(model, v_ego: float, max_lat_mps2: float) -> float | None:
+def raw_accel_cap_from_model(
+  model,
+  v_ego: float,
+  max_lat_mps2: float,
+  min_speed_mps: float = LAT_SLOW_DEFAULT_MIN_SPEED_MPS,
+) -> float | None:
   """Most restrictive accel across model plan points, or None if no slowdown needed."""
   lat_cap = LAT_SLOW_HEADROOM * max_lat_mps2
   best: float | None = None
-  for _t, d, v_pred, lat_pred in _model_lat_points(model):
-    a_req = required_long_accel_for_point(v_ego, d, v_pred, lat_pred, lat_cap)
+  for _t, d, v_pred, lat_pred in _model_lat_points(model, min_speed_mps):
+    a_req = required_long_accel_for_point(v_ego, d, v_pred, lat_pred, lat_cap, min_speed_mps)
     if a_req is None:
       continue
     best = a_req if best is None else min(best, a_req)
@@ -89,8 +113,15 @@ class LatAccelSlowdown:
   def reset(self):
     self.cap_state = 2.0
 
-  def update(self, model, v_ego: float, max_lat_mps2: float, plan_accel: float) -> float:
-    raw = raw_accel_cap_from_model(model, v_ego, max_lat_mps2)
+  def update(
+    self,
+    model,
+    v_ego: float,
+    max_lat_mps2: float,
+    plan_accel: float,
+    min_speed_mps: float = LAT_SLOW_DEFAULT_MIN_SPEED_MPS,
+  ) -> float:
+    raw = raw_accel_cap_from_model(model, v_ego, max_lat_mps2, min_speed_mps)
     if raw is None:
       target = max(float(plan_accel), 2.0)
     else:
