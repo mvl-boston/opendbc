@@ -58,6 +58,40 @@ class TestLatAccelSlowdown(unittest.TestCase):
     assert a is not None and b is not None
     self.assertAlmostEqual(a, b)
 
+  def test_near_point_decel_is_sized_over_the_preview_time(self):
+    # 13% over the cap 1.5 m ahead needs ~6% less speed: a gentle decel, not the floor.
+    v_ego = 16.0
+    lat_cap = 1.0
+    a = las.required_long_accel_for_point(v_ego, 1.5, v_ego, 1.13 * lat_cap, lat_cap)
+    assert a is not None
+    v_tgt = v_ego * math.sqrt(1.0 / 1.13)
+    self.assertAlmostEqual(a, (v_tgt * v_tgt - v_ego * v_ego) / (2.0 * v_ego * las.LAT_SLOW_MIN_PREVIEW_S))
+    self.assertGreater(a, 0.6 * las.LAT_SLOW_DECEL_FLOOR)
+
+  def test_far_point_decel_uses_its_own_distance(self):
+    v_ego = 16.0
+    d = 3.0 * v_ego * las.LAT_SLOW_MIN_PREVIEW_S
+    a = las.required_long_accel_for_point(v_ego, d, v_ego, 2.0, 1.0)
+    assert a is not None
+    self.assertAlmostEqual(a, (0.5 * v_ego * v_ego - v_ego * v_ego) / (2.0 * d))
+
+  def test_marginal_excess_in_the_curve_does_not_hit_the_floor(self):
+    # Already in a steady curve 10% over the headroom target: every plan point is over by the same margin.
+    v = 16.0
+    max_lat = 1.0
+    t = [0.1, 0.5, 1.0, 2.0, 4.0]
+    yaw_rate = 1.1 * las.LAT_SLOW_HEADROOM * max_lat / v
+    model = las.fake_model(t, [v * ti for ti in t], [v] * len(t), [yaw_rate] * len(t))
+    cap = las.raw_accel_cap_from_model(model, v, max_lat)
+    assert cap is not None
+    self.assertLess(cap, las.LAT_SLOW_DECEL_ACTIVATE)
+    self.assertGreater(cap, 0.5 * las.LAT_SLOW_DECEL_FLOOR)
+
+  def test_large_excess_near_still_hits_the_floor(self):
+    v = 16.0
+    model = las.fake_model([0.5], [8.0], [v], [2.0 / v])
+    self.assertEqual(las.raw_accel_cap_from_model(model, v, 1.0), las.LAT_SLOW_DECEL_FLOOR)
+
 
 if __name__ == "__main__":
   unittest.main()
