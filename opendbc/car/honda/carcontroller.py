@@ -527,12 +527,12 @@ class CarController(CarControllerBase):
     if CC.longActive:
       plant_lat_cap = self.lat_model.max_achievable_lat_mps2(CS.out.vEgo)
       max_lat = plant_lat_cap if plant_lat_cap > 0.0 else float(self.CP.maxLateralAccel)
-      curve_param = self._params.get(HONDA_CURVE_PARAM)
+      curve_param = Params().get(HONDA_CURVE_PARAM)
       curve_offset = 0.0 if curve_param is None else float(curve_param)
       v_cruise = float(CS.out.cruiseState.speed)
       if v_cruise < 0.5 and hud_control.setSpeed > 0.0:
         v_cruise = float(hud_control.setSpeed)
-      min_curve_speed = lat_slow_min_speed_mps(v_cruise, curve_offset, self._params.get_bool("IsMetric"))
+      min_curve_speed = lat_slow_min_speed_mps(v_cruise, curve_offset, Params().get_bool("IsMetric"))
       if min_curve_speed is None:
         self.lat_accel_slowdown.reset()
       else:
