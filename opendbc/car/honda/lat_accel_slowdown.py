@@ -19,7 +19,7 @@ LAT_SLOW_MIN_SPEED_MPS = 5.0 * CV.MPH_TO_MS
 LAT_SLOW_MIN_DISTANCE_M = 0.5
 # The decel for a plan point is sized over at least this much travel time. The cap is rate limited and the
 # brakes lag, so a point nearer than this cannot be slowed for in time, and sizing the decel over its few
-# metres makes a few percent of lateral excess demand the full LAT_SLOW_DECEL_FLOOR.
+# meters makes a few percent of lateral excess demand the full LAT_SLOW_DECEL_FLOOR.
 LAT_SLOW_MIN_PREVIEW_S = 2.0
 
 
