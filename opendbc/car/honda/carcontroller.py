@@ -25,7 +25,7 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 NidecAccelValid, NidecBrakeCoast, NidecBrakeGain, nidec_band_weights as band_weights, \
                                                 nidec_brake_coast_error, nidec_brake_floor, nidec_brake_gain_error, nidec_brake_guard, \
                                                 nidec_brake_no_release, nidec_brake_scale, \
-                                                nidec_launch_gas, nidec_launch_lead, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_CRUISE_STATES, \
+                                                nidec_launch_gas, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_CRUISE_STATES, \
                                                 NIDEC_SNG_CRUISE_V_EGO, \
                                                 nidec_brake_winddown_allows_gas, nidec_hybrid_pcm_speed_while_braking, nidec_moving_winddown_cruise_states, \
                                                 nidec_plan_boost_trigger, \
@@ -445,13 +445,8 @@ class CarController(CarControllerBase):
     self.a_ego_filt = 0.0
     self.new_accel = 0.0
 
-    # launch governor: owns the standstill -> moving window with stock-shaped commands (small dv
-    # step + immediate gas seed + X01 power flag) instead of the general pipeline. A huge dv step
-    # into the PCM's low-pass produces dead time followed by a late surge. Both parameters
-    # learn once per launch EVENT from direct measurements and are bracketed from both sides
-    # (slow launch grows dv_launch, motion lurch shrinks it), so neither can run away; the range
-    # clips are loose backstops that should not bind.
-    self.dv_launch = 2.8 if (Params().get("HondaLaunchDvParams") is None) else Params().get("HondaLaunchDvParams")  # m/s; stock launches at 9.99 kph
+    # launch governor: standstill -> moving window for gas seed + ACC_HUD SET_ME_X01. PCM_SPEED
+    # uses the same band learners as cruise; hybrid CRUISE_STATES b3/b4/b5 own flipover torque.
     self.gas_launch = 110.0 if (Params().get("HondaLaunchGasParams") is None) else Params().get("HondaLaunchGasParams")  # PCM_GAS units; stock 104-114
     # Below ~100 the wire is weakly coupled to torque (route 250: gas 1-99 ~+0.02 m/s2 vs gas 0;
     # 100-197 +0.09; stock 104-114). A 100 floor prevented EV overshoot from ratcheting the
@@ -459,13 +454,9 @@ class CarController(CarControllerBase):
     # CRUISE_STATES b3/b4/b5 allowed gas through brake flipover. With flipover aligned to stock,
     # allow the launch learner to shrink HondaLaunchGasParams toward 0 (clip is a backstop only).
     self.gas_launch_min = 0.0
-    # breakaway lead, used only until first motion: the EV creep response scales with dv, and
-    # the stock-sized lead is not enough to break away reliably engine-off.
-    # Hands over to dv_launch at first motion so nothing accumulates in the servo low-pass.
-    self.dv_break = 6.0 if (Params().get("HondaLaunchDvBreakParams") is None) else Params().get("HondaLaunchDvBreakParams")  # m/s
     self.launch_active = False
-    # gas-channel recovery window: opened at driver-gas override release, at launch window
-    # exit, at openpilot brake release and at engage while rolling. In every case the wire gas
+    # gas-channel recovery window: opened at driver-gas override release, at launch timeout
+    # (wire still dead), at openpilot brake release and at engage while rolling. In each case the
     # is coming out of a known dead state (the concurrent gas+brake guard zeroes it for the
     # whole brake period) and has to re-wind the PCM's internal pedal tracker; the +2/tick rise
     # clip alone spends ~1s just climbing 0->198 (routes 33/34: post-override err +0.9..+1.7 for
@@ -480,10 +471,7 @@ class CarController(CarControllerBase):
     self.gas_pressed_prev = False
     self.long_active_prev = False
     self.launch_ticks = 0
-    self.launch_release_tick = -1
     self.launch_move_tick = -1
-    self.launch_lurch_sum = 0.0
-    self.launch_lurch_n = 0
     self.launch_err_sum = 0.0
     self.launch_err_n = 0
     self.launch_ceiling_ticks = 0
@@ -788,27 +776,14 @@ class CarController(CarControllerBase):
              (CS.out.vEgo < 0.1) and (plan_accel > 0.05):
           self.launch_active = True
           self.launch_ticks = 0
-          self.launch_release_tick = -1
           self.launch_move_tick = -1
-          self.launch_lurch_sum = 0.0
-          self.launch_lurch_n = 0
           self.launch_err_sum = 0.0
           self.launch_err_n = 0
           self.launch_ceiling_ticks = 0
       else:
         self.launch_ticks += 1
-        if (self.launch_release_tick < 0) and (self.apply_brake_last == 0):
-          self.launch_release_tick = self.launch_ticks
         if (self.launch_move_tick < 0) and (CS.out.vEgo > 0.1):
           self.launch_move_tick = self.launch_ticks
-        if (self.launch_move_tick >= 0) and (10 <= self.launch_ticks - self.launch_move_tick <= 50):
-          # lurch: SUSTAINED accel beyond the plan just after breakaway (0.1-0.5s window). The
-          # instantaneous aEgo at first motion spikes to ~3 m/s2 for a frame or two from wheel
-          # speed breakaway quantization (routes 18/19/1a: every launch registered a "lurch"
-          # that way, shrinking dv_launch 2.8 -> 2.0 while every launch was actually slow), so
-          # only a windowed mean is a real lurch measurement.
-          self.launch_lurch_sum += CS.out.aEgo - plan_accel
-          self.launch_lurch_n += 1
         if self.launch_move_tick >= 0:
           self.launch_err_sum += plan_accel - CS.out.aEgo
           self.launch_err_n += 1
@@ -820,42 +795,18 @@ class CarController(CarControllerBase):
         launch_aborted = (not CC.longActive) or CS.out.gasPressed or CS.out.brakePressed or (plan_accel < -0.05)
         launch_done = (CS.out.vEgo > 1.5) or (self.launch_ticks >= 300)
         if launch_aborted or launch_done:
-          if launch_done and not launch_aborted:
-            # dv_break owns breakaway dead time vs lurch, one sign-correct update per launch:
-            # motion later than 0.6s after brake release (or never, with the brake released >1s)
-            # means more breakaway lead; sustained overshoot just after breakaway means less.
-            # Bracketed from both sides.
-            never_moved = (self.launch_move_tick < 0) and (self.launch_release_tick >= 0) and \
-                          (self.launch_ticks - self.launch_release_tick > 100)
-            launch_slow = never_moved or ((self.launch_move_tick >= 0) and (self.launch_release_tick >= 0) and
-                                          (self.launch_move_tick - self.launch_release_tick > 60))
-            if launch_slow:
-              self.dv_break *= 1.05
-            launch_lurch = (self.launch_lurch_sum / self.launch_lurch_n) if self.launch_lurch_n > 0 else 0.0
-            if launch_lurch > 0.5:
-              self.dv_break *= (1 - 0.05 * min(launch_lurch, 2.0))
-            self.dv_break = float(np.clip(self.dv_break, 2.0, 12.0))
-            # post-motion window tracking splits by channel ownership: undershoot with the pedal
-            # riding the commanded ceiling engine-on means more gas would have helped; undershoot
-            # WITHOUT ceiling evidence (EV launches, where the pedal is decoupled from PCM_GAS)
-            # belongs to the speed lead. Overshoot shrinks both slowly.
-            if self.launch_err_n > 50:
-              launch_err = self.launch_err_sum / self.launch_err_n
-              if launch_err > 0.15:
-                if self.launch_ceiling_ticks > 0.5 * self.launch_err_n:
-                  self.gas_launch *= 1.03
-                else:
-                  self.dv_launch *= 1.03
-              elif launch_err < -0.15:
-                self.gas_launch *= 0.99
-                self.dv_launch *= 0.99
-              self.gas_launch = float(np.clip(self.gas_launch, self.gas_launch_min, self.params.NIDEC_GAS_MAX))
-              self.dv_launch = float(np.clip(self.dv_launch, 1.0, 8.0))
+          if launch_done and not launch_aborted and self.launch_err_n > 50:
+            launch_err = self.launch_err_sum / self.launch_err_n
+            if launch_err > 0.15 and self.launch_ceiling_ticks > 0.5 * self.launch_err_n:
+              self.gas_launch *= 1.03
+            elif launch_err < -0.15:
+              self.gas_launch *= 0.99
+            self.gas_launch = float(np.clip(self.gas_launch, self.gas_launch_min, self.params.NIDEC_GAS_MAX))
           self.launch_active = False
-          if launch_done and not launch_aborted:
-            # hand the general pipeline a recovery window: the seed is usually below the
-            # feedforward target at exit, and the +2/tick clip alone spends ~0.5s closing
-            # that gap (route 33 launch t=549: gas 91 -> 183 over 0.5s, err +0.76 for 3s)
+          if launch_done and not launch_aborted and CS.out.vEgo <= 1.5:
+            # Normal completion is vEgo>1.5 with the launch seed still on the wire; the +7/tick
+            # recovery ramp there stacked torque on hybrid flipover (route a1 PCM_GAS pulsing).
+            # Only time out / stall completions are still climbing from a dead wire.
             self.gas_recovery_ticks = 200
 
       # driver-gas override release: the wire gas restarts from the mirror/zero while the plan
@@ -900,18 +851,7 @@ class CarController(CarControllerBase):
           pcm_speed = 0.0
           pcm_accel = int(0.0)
       else:
-        if self.launch_active:
-          # stock-shaped launch lead (stock uses 9.99 kph): the general sf*accel+alpha lead is both
-          # poisoned-prone and a step input the servo low-passes into dead time + late surge.
-          # Until first motion the larger breakaway lead is used: EV creep response scales with dv,
-          # and the post-motion lead alone was not enough to break away engine-off.
-          # Once moving the lead follows the plan (see nidec_launch_lead).
-          if CS.out.vEgo > 0.1:
-            speed_lead = nidec_launch_lead(float(plan_accel), self.dv_launch, nidec_speed_lead_mps(sf_eff, float(self.accel), alpha_eff))
-          else:
-            speed_lead = self.dv_break
-        else:
-          speed_lead = nidec_speed_lead_mps(sf_eff, float(self.accel), alpha_eff)
+        speed_lead = nidec_speed_lead_mps(sf_eff, float(self.accel), alpha_eff)
         pcm_speed = float(np.clip(CS.out.vEgo + speed_lead, 0.0, 100.0))
         gas_accel = adjust_accel + wind_brake_ms2 * self.windfactor
         gf_eff = sum(w * self.gas_factors[band] for band, w in gas_w.items())
@@ -1558,9 +1498,7 @@ class CarController(CarControllerBase):
           "HondaWindFactorParams": self.windfactor,
           "HondaSatAccelParams": self.sat_accel,
           "HondaCarGasScaleParams": self.car_gas_per_pcm_gas,
-          "HondaLaunchDvParams": self.dv_launch,
           "HondaLaunchGasParams": self.gas_launch,
-          "HondaLaunchDvBreakParams": self.dv_break,
         }
         for band, _ in NIDEC_BRAKE_BANDS:
           learned_values[NIDEC_BRAKE_GAIN_KEYS[band]] = self.brake_gain.values[band]
