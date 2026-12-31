@@ -32,7 +32,7 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
                                                 nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.lateral_model import HondaLateralModel
-from opendbc.car.honda.lat_accel_slowdown import LatAccelSlowdown
+from opendbc.car.honda.lat_accel_slowdown import HONDA_CURVE_PARAM, LatAccelSlowdown, lat_slow_min_speed_mps
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -527,12 +527,22 @@ class CarController(CarControllerBase):
     if CC.longActive:
       plant_lat_cap = self.lat_model.max_achievable_lat_mps2(CS.out.vEgo)
       max_lat = plant_lat_cap if plant_lat_cap > 0.0 else float(self.CP.maxLateralAccel)
-      plan_accel = self.lat_accel_slowdown.update(
-        self.model,
-        CS.out.vEgo,
-        max_lat,
-        plan_accel,
-      )
+      curve_param = Params().get(HONDA_CURVE_PARAM)
+      curve_offset = 0.0 if curve_param is None else float(curve_param)
+      v_cruise = float(CS.out.cruiseState.speed)
+      if v_cruise < 0.5 and hud_control.setSpeed > 0.0:
+        v_cruise = float(hud_control.setSpeed)
+      min_curve_speed = lat_slow_min_speed_mps(v_cruise, curve_offset, Params().get_bool("IsMetric"))
+      if min_curve_speed is None:
+        self.lat_accel_slowdown.reset()
+      else:
+        plan_accel = self.lat_accel_slowdown.update(
+          self.model,
+          CS.out.vEgo,
+          max_lat,
+          plan_accel,
+          min_curve_speed,
+        )
     else:
       self.lat_accel_slowdown.reset()
     CS.plan_accel = plan_accel

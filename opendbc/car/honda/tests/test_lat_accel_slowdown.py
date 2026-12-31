@@ -1,6 +1,7 @@
 import math
 import unittest
 
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda import lat_accel_slowdown as las
 
 
@@ -91,6 +92,30 @@ class TestLatAccelSlowdown(unittest.TestCase):
     v = 16.0
     model = las.fake_model([0.5], [8.0], [v], [2.0 / v])
     self.assertEqual(las.raw_accel_cap_from_model(model, v, 1.0), las.LAT_SLOW_DECEL_FLOOR)
+
+  def test_lat_slow_min_speed_zero_offset_is_cruise_set_speed(self):
+    v_set = 65.0 * CV.MPH_TO_MS
+    min_speed = las.lat_slow_min_speed_mps(v_set, 0.0, False)
+    self.assertIsNotNone(min_speed)
+    assert min_speed is not None
+    self.assertAlmostEqual(min_speed, v_set)
+
+  def test_lat_slow_min_speed_zero_offset_without_cruise_is_disabled(self):
+    self.assertIsNone(las.lat_slow_min_speed_mps(0.0, 0.0, False))
+
+  def test_lat_slow_min_speed_from_set_minus_offset_mph(self):
+    v_set = 65.0 * CV.MPH_TO_MS
+    min_speed = las.lat_slow_min_speed_mps(v_set, 10.0, False)
+    self.assertIsNotNone(min_speed)
+    assert min_speed is not None
+    self.assertAlmostEqual(min_speed, 55.0 * CV.MPH_TO_MS)
+
+  def test_lat_slow_min_speed_from_set_minus_offset_kph(self):
+    v_set = 100.0 * CV.KPH_TO_MS
+    min_speed = las.lat_slow_min_speed_mps(v_set, 15.0, True)
+    self.assertIsNotNone(min_speed)
+    assert min_speed is not None
+    self.assertAlmostEqual(min_speed, 85.0 * CV.KPH_TO_MS)
 
 
 if __name__ == "__main__":
