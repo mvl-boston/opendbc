@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import os
 import pickle
 import re
 import subprocess
@@ -112,7 +111,7 @@ def process_segment(args: tuple) -> Result:
 
 
 def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[str, Any]) -> list[str]:
-  git_ref = os.environ.get("GIT_REF", "origin/master")
+  git_ref = "origin/op-base-100"
   changed = subprocess.check_output(["git", "diff", "--name-only", f"{git_ref}...HEAD"], cwd=cwd, encoding='utf8').strip()
   brands = set()
   patterns = [r"opendbc/car/(\w+)/", r"opendbc/dbc/(\w+?)_", r"opendbc/dbc/generator/(\w+)", r"opendbc/safety/modes/(\w+?)[_.]"]
@@ -125,7 +124,7 @@ def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[
 
 
 def download_refs(ref_path: Path, platforms: list[str], segments: dict[str, list[str]]) -> None:
-  base_url = f"https://raw.githubusercontent.com/commaai/ci-artifacts/refs/heads/{DIFF_BUCKET}"
+  base_url = "https://raw.githubusercontent.com/commaai/ci-artifacts/7b6d48be83342022e313261492dafb21e08d495a"
   for platform in tqdm(platforms):
     for seg in segments.get(platform, []):
       filename = f"{platform}_{seg.replace('/', '_')}.zst"
