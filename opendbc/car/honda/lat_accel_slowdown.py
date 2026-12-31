@@ -13,7 +13,7 @@ LAT_SLOW_DECEL_ACTIVATE = -0.25
 LAT_SLOW_DECEL_FLOOR = -1.0
 # Rate limit on the accel cap state (m/s^2 per second), up and down.
 LAT_SLOW_CAP_RATE = 1.0
-# Minimum target speed when HondaCurveParams is 0 (5 mph).
+# Fallback minimum target speed in unit tests and when no cruise set speed is available.
 LAT_SLOW_DEFAULT_MIN_SPEED_MPS = 5.0 * CV.MPH_TO_MS
 # Back-compat name for tests and call sites that used the fixed floor.
 LAT_SLOW_MIN_SPEED_MPS = LAT_SLOW_DEFAULT_MIN_SPEED_MPS
@@ -27,16 +27,21 @@ LAT_SLOW_MIN_PREVIEW_S = 2.0
 HONDA_CURVE_PARAM = "HondaCurveParams"
 
 
-def lat_slow_min_speed_mps(v_cruise_mps: float, curve_offset: float, is_metric: bool) -> float:
-  """Minimum slowdown target speed (m/s) from cruise set speed minus the developer offset."""
+def lat_slow_min_speed_mps(v_cruise_mps: float, curve_offset: float, is_metric: bool) -> float | None:
+  """Minimum slowdown target speed (m/s), or None to disable curve slowdown.
+
+  HondaCurveParams is mph/kph below the cruise set speed. 0 = no margin below set
+  speed (the lateral slowdown does not apply). >0 = set speed minus offset.
+  """
   offset = max(0.0, min(100.0, float(curve_offset)))
-  if offset <= 0.0:
-    return LAT_SLOW_DEFAULT_MIN_SPEED_MPS
+  if v_cruise_mps <= 0.5:
+    return None
   to_mps = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
   from_mps = CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH
-  if v_cruise_mps <= 0.0:
-    return LAT_SLOW_DEFAULT_MIN_SPEED_MPS
-  min_disp = max(0.0, v_cruise_mps * from_mps - offset)
+  set_disp = v_cruise_mps * from_mps
+  if offset <= 0.0:
+    return float(v_cruise_mps)
+  min_disp = max(0.0, set_disp - offset)
   return min_disp * to_mps
 
 

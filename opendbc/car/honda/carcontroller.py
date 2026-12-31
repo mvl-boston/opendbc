@@ -533,13 +533,16 @@ class CarController(CarControllerBase):
       if v_cruise < 0.5 and hud_control.setSpeed > 0.0:
         v_cruise = float(hud_control.setSpeed)
       min_curve_speed = lat_slow_min_speed_mps(v_cruise, curve_offset, self._params.get_bool("IsMetric"))
-      plan_accel = self.lat_accel_slowdown.update(
-        self.model,
-        CS.out.vEgo,
-        max_lat,
-        plan_accel,
-        min_curve_speed,
-      )
+      if min_curve_speed is None:
+        self.lat_accel_slowdown.reset()
+      else:
+        plan_accel = self.lat_accel_slowdown.update(
+          self.model,
+          CS.out.vEgo,
+          max_lat,
+          plan_accel,
+          min_curve_speed,
+        )
     else:
       self.lat_accel_slowdown.reset()
     CS.plan_accel = plan_accel

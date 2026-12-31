@@ -93,8 +93,12 @@ class TestLatAccelSlowdown(unittest.TestCase):
     model = las.fake_model([0.5], [8.0], [v], [2.0 / v])
     self.assertEqual(las.raw_accel_cap_from_model(model, v, 1.0), las.LAT_SLOW_DECEL_FLOOR)
 
-  def test_lat_slow_min_speed_default_when_curve_zero(self):
-    self.assertAlmostEqual(las.lat_slow_min_speed_mps(30.0 * CV.MPH_TO_MS, 0.0, False), las.LAT_SLOW_DEFAULT_MIN_SPEED_MPS)
+  def test_lat_slow_min_speed_zero_offset_is_cruise_set_speed(self):
+    v_set = 65.0 * CV.MPH_TO_MS
+    self.assertAlmostEqual(las.lat_slow_min_speed_mps(v_set, 0.0, False), v_set)
+
+  def test_lat_slow_min_speed_zero_offset_without_cruise_is_disabled(self):
+    self.assertIsNone(las.lat_slow_min_speed_mps(0.0, 0.0, False))
 
   def test_lat_slow_min_speed_from_set_minus_offset_mph(self):
     v_set = 65.0 * CV.MPH_TO_MS
