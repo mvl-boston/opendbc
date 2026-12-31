@@ -95,18 +95,24 @@ class TestLatAccelSlowdown(unittest.TestCase):
 
   def test_lat_slow_min_speed_zero_offset_is_cruise_set_speed(self):
     v_set = 65.0 * CV.MPH_TO_MS
-    self.assertAlmostEqual(las.lat_slow_min_speed_mps(v_set, 0.0, False), v_set)
+    min_speed = las.lat_slow_min_speed_mps(v_set, 0.0, False)
+    self.assertIsNotNone(min_speed)
+    self.assertAlmostEqual(min_speed, v_set)
 
   def test_lat_slow_min_speed_zero_offset_without_cruise_is_disabled(self):
     self.assertIsNone(las.lat_slow_min_speed_mps(0.0, 0.0, False))
 
   def test_lat_slow_min_speed_from_set_minus_offset_mph(self):
     v_set = 65.0 * CV.MPH_TO_MS
-    self.assertAlmostEqual(las.lat_slow_min_speed_mps(v_set, 10.0, False), 55.0 * CV.MPH_TO_MS)
+    min_speed = las.lat_slow_min_speed_mps(v_set, 10.0, False)
+    self.assertIsNotNone(min_speed)
+    self.assertAlmostEqual(min_speed, 55.0 * CV.MPH_TO_MS)
 
   def test_lat_slow_min_speed_from_set_minus_offset_kph(self):
     v_set = 100.0 * CV.KPH_TO_MS
-    self.assertAlmostEqual(las.lat_slow_min_speed_mps(v_set, 15.0, True), 85.0 * CV.KPH_TO_MS)
+    min_speed = las.lat_slow_min_speed_mps(v_set, 15.0, True)
+    self.assertIsNotNone(min_speed)
+    self.assertAlmostEqual(min_speed, 85.0 * CV.KPH_TO_MS)
 
 
 if __name__ == "__main__":
