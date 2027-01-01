@@ -67,10 +67,8 @@ class CarControllerParams:
       elif CP.carFingerprint in (CAR.HONDA_ACCORD_11G, CAR.ACURA_MDX_4G, CAR.ACURA_MDX_4G_MMR,
                                  CAR.HONDA_PASSPORT_4G, CAR.HONDA_PILOT_4G_MMR):
         steer_max = 12789
-      elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX_PRE_MMR):
+      elif CP.carFingerprint in (CAR.HONDA_ODYSSEY_TWN, CAR.ACURA_RLX, CAR.ACURA_RLX_PRE_MMR):
         steer_max = 32767  # TODO: determine if there is a dead zone at the top end
-      elif CP.carFingerprint == CAR.ACURA_RLX:
-        steer_max = 12835
       elif CP.carFingerprint in (CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CIVIC_BOSCH_DIESEL, CAR.HONDA_PRELUDE_6G, CAR.HONDA_ACCORD,
                                  CAR.HONDA_CRV_5G, CAR.HONDA_CRV_HYBRID, CAR.HONDA_FIT, CAR.HONDA_FIT_4G, CAR.HONDA_FREED,
                                  CAR.HONDA_HRV, CAR.HONDA_HRV_3G, CAR.HONDA_ODYSSEY, CAR.HONDA_ODYSSEY_5G_MMR,
