@@ -1320,6 +1320,7 @@ FW_VERSIONS = {
       b'36161-TGV-A030\x00\x00',
       b'36161-TGV-A040\x00\x00',
       b'36161-TGZ-A020\x00\x00',
+      b'36161-TGZ-A030\x00\x00',
     ],
   },
   CAR.ACURA_INTEGRA: {
