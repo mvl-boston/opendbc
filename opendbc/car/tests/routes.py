@@ -28,7 +28,6 @@ non_tested_cars = [
   SUBARU.SUBARU_FORESTER_HYBRID,
   # Honda/Acura test routes below expired, replace when CI bucket sync is fixed
   HONDA.ACURA_INTEGRA, # need new route - expired
-  HONDA.ACURA_TLX_2G, # need new route - expired
   HONDA.HONDA_CRV_SA, # need new route - expired
   HONDA.ACURA_TLX_2G_MMR, # need to fix Integra bug causing error
   HONDA.HONDA_PILOT_4G_MMR, # awaiting driver for testroute
@@ -147,6 +146,7 @@ routes = [
   # CarTestRoute("ad9840558640c31d/000001f2--026c4f6275", HONDA.ACURA_TLX_2G_MMR), # need to fix Integra bug causing error
   CarTestRoute("619b464263ab23f2/00000025--ece505fdfc", HONDA.ACURA_MDX_4G),
   # CarTestRoute("6b22f2fcd61fa86a/00000000--b3adfc8746", HONDA.ACURA_TLX_2G), # need new route - expired
+  CarTestRoute("879b67d24ef03fad/00000001--42ea1b3867", HONDA.ACURA_TLX_2G),
   # CarTestRoute("3f8ae015ce70365f/00000003--a22590d0e4", HONDA.ACURA_INTEGRA), # need new route - expired
   CarTestRoute("ad9840558640c31d/00000026--538590661c", HONDA.ACURA_ADX),
   # CarTestRoute("4991f6e1afbe5adb/00000005--713a39aaee", HONDA.HONDA_CRV_SA), # South Africa model  # need new route - expired
