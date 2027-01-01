@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import os
 import pickle
 import re
 import subprocess
@@ -110,8 +111,26 @@ def process_segment(args: tuple) -> Result:
     return (platform, seg, [], [], [], traceback.format_exc())
 
 
+def _mvl_git_ref() -> str:
+  if ref := os.environ.get("GIT_REF"):
+    return ref
+  if os.environ.get("GITHUB_REPOSITORY") == "mvl-boston/opendbc":
+    parent = os.environ.get("PARENT_MVL_BRANCH", "op-honda-100")
+    return f"origin/{parent}"
+  return "origin/master"
+
+
+def _car_diff_refs_url() -> str:
+  ref = os.environ.get("CAR_DIFF_REFS_REF")
+  if not ref:
+    return f"https://raw.githubusercontent.com/commaai/ci-artifacts/refs/heads/{DIFF_BUCKET}"
+  if ref.startswith("refs/heads/"):
+    ref = ref.removeprefix("refs/heads/")
+  return f"https://raw.githubusercontent.com/commaai/ci-artifacts/{ref}"
+
+
 def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[str, Any]) -> list[str]:
-  git_ref = "origin/op-base-100"
+  git_ref = _mvl_git_ref()
   changed = subprocess.check_output(["git", "diff", "--name-only", f"{git_ref}...HEAD"], cwd=cwd, encoding='utf8').strip()
   brands = set()
   patterns = [r"opendbc/car/(\w+)/", r"opendbc/dbc/(\w+?)_", r"opendbc/dbc/generator/(\w+)", r"opendbc/safety/modes/(\w+?)[_.]"]
@@ -124,7 +143,7 @@ def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[
 
 
 def download_refs(ref_path: Path, platforms: list[str], segments: dict[str, list[str]]) -> None:
-  base_url = "https://raw.githubusercontent.com/commaai/ci-artifacts/7b6d48be83342022e313261492dafb21e08d495a"
+  base_url = _car_diff_refs_url()
   for platform in tqdm(platforms):
     for seg in segments.get(platform, []):
       filename = f"{platform}_{seg.replace('/', '_')}.zst"
