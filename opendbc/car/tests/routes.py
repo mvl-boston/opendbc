@@ -29,7 +29,6 @@ non_tested_cars = [
   VOLKSWAGEN.VOLKSWAGEN_CRAFTER_MK2,  # need a route from an ACC-equipped Crafter
   SUBARU.SUBARU_FORESTER_HYBRID,
   VOLKSWAGEN.PORSCHE_MACAN_MK1,
-  HONDA.ACURA_TLX_2G,
   HONDA.ACURA_INTEGRA,
   HONDA.ACURA_RLX,  # awaiting testroute
   HONDA.ACURA_RLX_PRE_MMR,  # requires pre-flashed steer-bus bridge panda
@@ -148,6 +147,7 @@ routes = [
   CarTestRoute("619b464263ab23f2/00000025--ece505fdfc", HONDA.ACURA_MDX_4G),
   CarTestRoute("f2d6180c6007adc2/00000041--75a01c0fb1", HONDA.ACURA_ADX),
   CarTestRoute("023b97f3d8c08c33/00000007--18cc650bdd", HONDA.HONDA_PILOT_4G_MMR),
+  CarTestRoute("879b67d24ef03fad/00000001--42ea1b3867", HONDA.ACURA_TLX_2G),
   CarTestRoute("f0a3de7786dcc72c/0000001a--4336abf007", HONDA.HONDA_FIT_4G),
   CarTestRoute("ad9840558640c31d/0000011e--b1ab30a633", HONDA.ACURA_MDX_3G),
 
