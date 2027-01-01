@@ -111,8 +111,26 @@ def process_segment(args: tuple) -> Result:
     return (platform, seg, [], [], [], traceback.format_exc())
 
 
+def _git_ref() -> str:
+  # mvl: diff PR (new) vs last release; GIT_REF set in CI from CAR_DIFF_GIT_REF.
+  if ref := os.environ.get("GIT_REF"):
+    return ref
+  if os.environ.get("GITHUB_REPOSITORY") == "mvl-boston/opendbc":
+    return os.environ.get("CAR_DIFF_GIT_REF", "origin/op-base-100")
+  return "origin/master"
+
+
+def _car_diff_refs_url() -> str:
+  ref = os.environ.get("CAR_DIFF_REFS_REF")
+  if not ref:
+    return f"https://raw.githubusercontent.com/commaai/ci-artifacts/refs/heads/{DIFF_BUCKET}"
+  if ref.startswith("refs/heads/"):
+    ref = ref.removeprefix("refs/heads/")
+  return f"https://raw.githubusercontent.com/commaai/ci-artifacts/{ref}"
+
+
 def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[str, Any]) -> list[str]:
-  git_ref = os.environ.get("GIT_REF", "origin/master")
+  git_ref = _git_ref()
   changed = subprocess.check_output(["git", "diff", "--name-only", f"{git_ref}...HEAD"], cwd=cwd, encoding='utf8').strip()
   brands = set()
   patterns = [r"opendbc/car/(\w+)/", r"opendbc/dbc/(\w+?)_", r"opendbc/dbc/generator/(\w+)", r"opendbc/safety/modes/(\w+?)[_.]"]
@@ -125,7 +143,7 @@ def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[
 
 
 def download_refs(ref_path: Path, platforms: list[str], segments: dict[str, list[str]]) -> None:
-  base_url = f"https://raw.githubusercontent.com/commaai/ci-artifacts/refs/heads/{DIFF_BUCKET}"
+  base_url = _car_diff_refs_url()
   for platform in tqdm(platforms):
     for seg in segments.get(platform, []):
       filename = f"{platform}_{seg.replace('/', '_')}.zst"
@@ -140,11 +158,18 @@ def run_replay(platforms: list[str], segments: dict[str, list[str]], ref_path: P
 
 
 # ASCII waveforms helpers
-def find_edges(vals: list[bool]) -> tuple[list[int], list[int]]:
+def _waveform_bool(val: Any) -> bool:
+  if isinstance(val, bool):
+    return val
+  return False if val is None else bool(val)
+
+
+def find_edges(vals: list[Any]) -> tuple[list[int], list[int]]:
   rises = []
   falls = []
-  prev = vals[0]
+  prev = _waveform_bool(vals[0])
   for i, val in enumerate(vals):
+    val = _waveform_bool(val)
     if val and not prev:
       rises.append(i)
     if not val and prev:
@@ -153,11 +178,12 @@ def find_edges(vals: list[bool]) -> tuple[list[int], list[int]]:
   return rises, falls
 
 
-def render_waveform(label: str, vals: list[bool]) -> str:
+def render_waveform(label: str, vals: list[Any]) -> str:
   wave = {(False, False): "_", (True, True): "‾", (False, True): "/", (True, False): "\\"}
   line = f"  {label}:".ljust(12)
-  prev = vals[0]
+  prev = _waveform_bool(vals[0])
   for val in vals:
+    val = _waveform_bool(val)
     line += wave[(prev, val)]
     prev = val
   if len(line) > 80:
