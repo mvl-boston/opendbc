@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import os
 import pickle
 import re
 import subprocess
@@ -112,7 +111,7 @@ def process_segment(args: tuple) -> Result:
 
 
 def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[str, Any]) -> list[str]:
-  git_ref = os.environ.get("GIT_REF", "origin/master")
+  git_ref = "origin/op-base-100"
   changed = subprocess.check_output(["git", "diff", "--name-only", f"{git_ref}...HEAD"], cwd=cwd, encoding='utf8').strip()
   brands = set()
   patterns = [r"opendbc/car/(\w+)/", r"opendbc/dbc/(\w+?)_", r"opendbc/dbc/generator/(\w+)", r"opendbc/safety/modes/(\w+?)[_.]"]
@@ -125,7 +124,7 @@ def get_changed_platforms(cwd: Path, database: dict[str, Any], interfaces: dict[
 
 
 def download_refs(ref_path: Path, platforms: list[str], segments: dict[str, list[str]]) -> None:
-  base_url = f"https://raw.githubusercontent.com/commaai/ci-artifacts/refs/heads/{DIFF_BUCKET}"
+  base_url = "https://raw.githubusercontent.com/commaai/ci-artifacts/7b6d48be83342022e313261492dafb21e08d495a"
   for platform in tqdm(platforms):
     for seg in segments.get(platform, []):
       filename = f"{platform}_{seg.replace('/', '_')}.zst"
@@ -140,11 +139,18 @@ def run_replay(platforms: list[str], segments: dict[str, list[str]], ref_path: P
 
 
 # ASCII waveforms helpers
-def find_edges(vals: list[bool]) -> tuple[list[int], list[int]]:
+def _waveform_bool(val: Any) -> bool:
+  if isinstance(val, bool):
+    return val
+  return False if val is None else bool(val)
+
+
+def find_edges(vals: list[Any]) -> tuple[list[int], list[int]]:
   rises = []
   falls = []
-  prev = vals[0]
+  prev = _waveform_bool(vals[0])
   for i, val in enumerate(vals):
+    val = _waveform_bool(val)
     if val and not prev:
       rises.append(i)
     if not val and prev:
@@ -153,11 +159,12 @@ def find_edges(vals: list[bool]) -> tuple[list[int], list[int]]:
   return rises, falls
 
 
-def render_waveform(label: str, vals: list[bool]) -> str:
+def render_waveform(label: str, vals: list[Any]) -> str:
   wave = {(False, False): "_", (True, True): "‾", (False, True): "/", (True, False): "\\"}
   line = f"  {label}:".ljust(12)
-  prev = vals[0]
+  prev = _waveform_bool(vals[0])
   for val in vals:
+    val = _waveform_bool(val)
     line += wave[(prev, val)]
     prev = val
   if len(line) > 80:
