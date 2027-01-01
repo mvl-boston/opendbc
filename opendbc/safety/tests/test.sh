@@ -6,12 +6,24 @@ cd $DIR
 
 source ../../../setup.sh
 
+# Safety always tests the opendbc checkout (PR/new), not PARENT_MVL openpilot paths.
+if [ -n "${OPENDBC_REPO_ROOT:-}" ]; then
+  OPENDBC_REPO_ROOT="$(cd "$OPENDBC_REPO_ROOT" && pwd)"
+else
+  OPENDBC_REPO_ROOT="$(cd "$DIR/../../.." && pwd)"
+fi
+SAFETY_ROOT="${OPENDBC_REPO_ROOT}/opendbc/safety"
+LIBSAFETY_DIR="${DIR}/libsafety"
+if [ "${OPENPILOT_PARENT_TESTS:-}" = "1" ]; then
+  export PYTHONPATH="${OPENDBC_REPO_ROOT}:${PYTHONPATH}"
+fi
+
 # TODO: get UBSan and coverage without running the tests twice.
 # Run UBSan separately so its checks do not count as coverage branches.
 SAFETY_COVERAGE=0 python -m unittest discover -s .
 
 # reset coverage data, including metadata from previous builds
-rm -f ./libsafety/*.gcda ./libsafety/*.gcno
+find "$SAFETY_ROOT" '(' -name '*.gcda' -o -name '*.gcno' ')' -delete
 
 # run safety tests and generate coverage data
 SAFETY_COVERAGE=1 python -m unittest discover -s .
@@ -28,12 +40,12 @@ fi
 # generate and open report
 if [ "${1:-}" == "--report" ]; then
   mkdir -p coverage-out
-  gcovr -r ../ --gcov-executable "$GCOV_EXEC" --html-nested coverage-out/index.html
+  gcovr -r "$SAFETY_ROOT" --gcov-object-directory "$LIBSAFETY_DIR" --gcov-executable "$GCOV_EXEC" --html-nested coverage-out/index.html
   sensible-browser coverage-out/index.html
 fi
 
 # test coverage
-GCOV="gcovr -r $DIR/../ --gcov-executable \"$GCOV_EXEC\" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety"
+GCOV="gcovr -r \"$SAFETY_ROOT\" --gcov-object-directory \"$LIBSAFETY_DIR\" --gcov-executable \"$GCOV_EXEC\" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety"
 if ! GCOV_OUTPUT="$(eval $GCOV)"; then
   echo -e "FAILED:\n$GCOV_OUTPUT"
   exit 1
