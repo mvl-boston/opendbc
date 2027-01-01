@@ -46,9 +46,9 @@ class CarControllerParams:
       torque_bp, torque_v = [0, 179, 239], [0, 179, 830]
     else:
       if CP.carFingerprint == CAR.HONDA_ACCORD_9G:
-        steer_max = 239
+        steer_max = 233
       elif CP.carFingerprint == CAR.ACURA_MDX_3G:
-        steer_max = 239
+        steer_max = 233
       elif CP.carFingerprint in (CAR.HONDA_CRV, CAR.HONDA_CRV_EU, CAR.HONDA_CRV_SA, CAR.ACURA_RDX):
         steer_max = 1000  # TODO: determine if there is a dead zone at the top end
       elif CP.carFingerprint in (CAR.HONDA_CIVIC, CAR.HONDA_CLARITY):
