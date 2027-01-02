@@ -17,6 +17,7 @@ class TestStockRadarPassthrough(unittest.TestCase):
     CarInterface = interfaces[car]
     cls.CP = CarInterface.get_params(car, fingerprint, [], alpha_long=True, is_release=False, docs=False)
     cls.CAN = hondacan.CanBus(cls.CP)
+
   def test_acc_control_passthrough_packed(self):
     packer = CANPacker(DBC_NAME)
     stock = {"ACC_FAULTED": 1, "MAYBE_DISENGAGE_COMMAND": 3, "MAYBE_DISENGAGE_ALERT": 1}
