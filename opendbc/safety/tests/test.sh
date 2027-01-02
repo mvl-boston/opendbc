@@ -10,6 +10,9 @@ source ../../../setup.sh
 REPO_ROOT="$(cd "$DIR/../../.." && pwd)"
 if [ "${OPENPILOT_PARENT_TESTS:-}" = "1" ]; then
   uv pip install -e "$REPO_ROOT"
+  # openpilot's PYTHONPATH points at its opendbc overlay; prefer this checkout so
+  # gcc -I and gcov paths match gcovr -r "$DIR/..".
+  export PYTHONPATH="$REPO_ROOT"
 fi
 
 # TODO: get UBSan and coverage without running the tests twice.
