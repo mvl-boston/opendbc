@@ -20,15 +20,14 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
-# Radar-long race: OR stock (bus 1 RX) fault/HUD bits from every frame in vl_all onto openpilot TX.
+# Radar-long race: forward latest stock powertrain-bus RX fault/HUD bits onto openpilot's raced TX.
 _STOCK_ACC_CONTROL_PASSTHROUGH = ("ACC_FAULTED", "MAYBE_DISENGAGE_COMMAND", "MAYBE_DISENGAGE_ALERT")
 _STOCK_LKAS_HUD_PASSTHROUGH = ("RDM_PROBLEM", "BEEP", "LKAS_PROBLEM", "DTC", "CAM_TEMP_HIGH")
-_STOCK_ACC_HUD_PASSTHROUGH = ("CHIME", "ACC_PROBLEM", "FCM_PROBLEM", "RADAR_OBSTRUCTED", "BRAKE_SYSTEM_ICON")
 
 
-def _stock_signal_max(vl_all: dict[str, list[float]], signal: str, default: float = 0.) -> float:
-  vals = vl_all.get(signal, [])
-  return max(vals) if vals else default
+def _latest_radar_counter(cp: CANParser, message: str) -> list[int]:
+  counters = cp.vl_all.get(message, {}).get("COUNTER", [])
+  return [int(counters[-1])] if counters else []
 
 
 class CarState(CarStateBase, CarStateExt):
@@ -222,22 +221,18 @@ class CarState(CarStateBase, CarStateExt):
       self.radar_steer_counters = [int(c) for c in cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])]
 
     if self.radar_long_race:
-      self.radar_acc_counters = [int(c) for c in cp.vl_all.get("ACC_CONTROL", {}).get("COUNTER", [])]
-      self.radar_acc_hud_counters = [int(c) for c in cp.vl_all.get("ACC_HUD", {}).get("COUNTER", [])]
-      self.radar_lkas_hud_counters = [int(c) for c in cp.vl_all.get("LKAS_HUD", {}).get("COUNTER", [])]
-      acc_vl = cp.vl_all.get("ACC_CONTROL", {})
-      lkas_vl = cp.vl_all.get("LKAS_HUD", {})
-      hud_vl = cp.vl_all.get("ACC_HUD", {})
-      self.stock_acc_passthrough = {s: _stock_signal_max(acc_vl, s) for s in _STOCK_ACC_CONTROL_PASSTHROUGH}
-      self.stock_lkas_passthrough = {s: _stock_signal_max(lkas_vl, s) for s in _STOCK_LKAS_HUD_PASSTHROUGH}
+      # Longitudinal counter race only needs the newest stock COUNTER this tick (+1 in RadarCounterRace).
+      self.radar_acc_counters = _latest_radar_counter(cp, "ACC_CONTROL")
+      self.radar_acc_hud_counters = _latest_radar_counter(cp, "ACC_HUD")
+      self.radar_lkas_hud_counters = _latest_radar_counter(cp, "LKAS_HUD")
+      acc_vl = cp.vl["ACC_CONTROL"]
+      lkas_vl = cp.vl["LKAS_HUD"]
+      self.stock_acc_passthrough = {s: acc_vl[s] for s in _STOCK_ACC_CONTROL_PASSTHROUGH}
+      self.stock_lkas_passthrough = {s: lkas_vl[s] for s in _STOCK_LKAS_HUD_PASSTHROUGH}
       self.acc_hud = dict(cp.vl["ACC_HUD"])
-      for s in _STOCK_ACC_HUD_PASSTHROUGH:
-        self.acc_hud[s] = _stock_signal_max(hud_vl, s)
-      self.lkas_hud = dict(cp.vl["LKAS_HUD"])
-      for s in _STOCK_LKAS_HUD_PASSTHROUGH:
-        self.lkas_hud[s] = _stock_signal_max(lkas_vl, s)
+      self.lkas_hud = dict(lkas_vl)
       if self.CP.flags & HondaFlags.BOSCH_CANFD:
-        self.radar_lead_counters = [int(c) for c in cp_radar.vl_all.get("RADAR_LEAD", {}).get("COUNTER", [])]
+        self.radar_lead_counters = _latest_radar_counter(cp_radar, "RADAR_LEAD")
         if self.radar_lead_counters:
           self.radar_lead = cp_radar.vl["RADAR_LEAD"]
 
