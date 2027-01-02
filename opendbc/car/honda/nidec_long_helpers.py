@@ -53,10 +53,10 @@ NIDEC_BRAKE_COAST_MAX = 1.5
 # normalized brake at which the coast decel stops learning: at light braking an error is mostly
 # offset, at heavy braking mostly gain, and the gain learner is already weighted by the brake
 NIDEC_BRAKE_COAST_LEARN_MAX_BRAKE = 0.5
-# seconds the gas wire must have been at zero before the coast decel learns. After a gas cut the
-# engine keeps pulling while it runs down: MDX 3G, 160 gas cuts above 10 m/s on routes
-# 3792d010590cb83a/00000279, /0000028c and /000002b1, aEgo is still 0.6 m/s2 above its settled
-# value 0.4 s after the cut, 0.15 at 1.0 s, 0.09 at 1.2 s and settled at 1.5 s.
+# seconds the powertrain must have been off (see NidecGasOff) before the brake learners learn.
+# After a gas cut the engine keeps pulling while it runs down: MDX 3G, 160 gas cuts above 10 m/s on
+# routes 3792d010590cb83a/00000279, /0000028c and /000002b1, aEgo is still 0.6 m/s2 above its
+# settled value 0.4 s after the cut, 0.15 at 1.0 s, 0.09 at 1.2 s and settled at 1.5 s.
 NIDEC_BRAKE_COAST_GAS_OFF_MIN = 1.5
 # normalized brake per m/s2 (compute_gb_honda_nidec)
 NIDEC_BRAKE_ACCEL_SCALE = 4.8
@@ -344,8 +344,17 @@ def nidec_brake_guard(coast_brake: float, brake_scale: float, brake_floor: float
   return coast_brake, False
 
 
-def nidec_brake_gain_error(error: float, brake_applied: float) -> float:
-  """This frame's input to the brake gain: the brake-side error weighted by the brake applied."""
+def nidec_brake_gain_error(error: float, brake_applied: float, gas_off_time: float) -> float:
+  """This frame's input to the brake gain: the brake-side error weighted by the brake applied.
+
+  gas_off_time is how long (s) the powertrain has been off (see NidecGasOff). Nothing counts until
+  it has been off for NIDEC_BRAKE_COAST_GAS_OFF_MIN: while the powertrain drives against the brake
+  the acceleration is not the brake's answer. MDX 3G route 3792d010590cb83a/000000b1 at 11:17:00,
+  a grade brake rising from 10 to 80 counts against an applied pedal of 126, aEgo up to +2.1 m/s2:
+  the gain went from 1.38 to 1.90 in 1.4 s.
+  """
+  if gas_off_time < NIDEC_BRAKE_COAST_GAS_OFF_MIN:
+    return 0.0
   return -error * brake_applied
 
 
@@ -442,9 +451,9 @@ def nidec_brake_coast_error(error: float, brake_applied: float, brake_requested:
   """The part of this frame's brake-side error (commanded minus delivered accel) that teaches the coast decel.
 
   brake_applied is the normalized brake that was on the wire, brake_requested whether a request
-  was up before the coast decel came off it, gas_off_time how long (s) the gas wire has been at
-  zero.
-  Nothing counts until the gas has been off for NIDEC_BRAKE_COAST_GAS_OFF_MIN: until then the
+  was up before the coast decel came off it, gas_off_time how long (s) the powertrain has been
+  off (see NidecGasOff).
+  Nothing counts until it has been off for NIDEC_BRAKE_COAST_GAS_OFF_MIN: until then the
   engine is still running down and the car decelerates less than it will coasting, which reads as
   a coast decel that is too high. On route 3792d010590cb83a/000002b1 those frames were the largest
   push on the estimate above 10 m/s (24 s of them against 2 s of settled coasting), it sat at
@@ -463,6 +472,38 @@ def nidec_brake_coast_error(error: float, brake_applied: float, brake_requested:
     return min(error, 0.0)
   coast_error = error * min(max(1.0 - brake_applied / NIDEC_BRAKE_COAST_LEARN_MAX_BRAKE, 0.0), 1.0)
   return coast_error
+
+
+class NidecGasOff:
+  """Seconds since the powertrain last drove the car: what the brake learners wait on.
+
+  The coast decel and the brake gain describe the car with the powertrain off. Driving is any of:
+  gas on the wire as sent (after everything that can still change it this frame), the driver's
+  pedal, or, where the car reports it, a nonzero applied pedal (CAR_GAS). The wire alone is not
+  enough, because the PCM also drives on PCM_SPEED with PCM_GAS at zero and keeps the pedal
+  applied after the wire is cut for as long as PCM_SPEED stays above the car's speed. MDX 3G route
+  3792d010590cb83a/000000b1:
+   - 11:13:17, -1.5 deg downhill, plan 0: wire gas 0 for 6 s, applied pedal 30-37 with the engine
+     off, the car holding 15 m/s on a 1 m/s lead. A brake request was up and swallowed whole, the
+     car was not slowing by the 0.1 m/s2 asked, and the coast decel went from 0.62 to 0.46 in 20 s.
+     The requests it then no longer covered came out as 2-3 count brake dabs every 14 s, each one
+     0.3 m/s2 of decel (the brake zeroes PCM_SPEED) answered by a gas pulse.
+   - 11:15:19 and 11:17:00, -5 deg: 0.3-0.7 s of gas at 198 on the wire, then the pedal held at 92-126
+     for a second against a brake rising to 80 counts, aEgo +1.9 to +2.1 m/s2. The coast decel
+     went from 0.57 to 0.03 in 1.4 s (and the gain up, see nidec_brake_gain_error), so the brake
+     then asked for the whole grade, 100-115 counts, and the pair cycled every 2-3 s for 20 s.
+  With those frames left out the same drive replays with the coast decel never under 0.6 above
+  8 m/s and the gain never above its starting value (learners only; the logged acceleration).
+  """
+
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.time = 0.0
+
+  def update(self, wire_gas: float, gas_pressed: bool, car_gas: float = 0.0) -> float:
+    """car_gas is the applied pedal, zero on cars that do not report it."""
+    self.time = 0.0 if (wire_gas > 0 or gas_pressed or car_gas > 0) else self.time + self.dt
+    return self.time
 
 
 class DelayLine:

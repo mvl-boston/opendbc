@@ -1,6 +1,8 @@
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 from functools import cache
 from pathlib import Path
@@ -11,6 +13,17 @@ from cffi import FFI
 from opendbc.safety import LEN_TO_DLC
 
 libsafety_dir = os.path.dirname(os.path.abspath(__file__))
+
+
+def _coverage_compiler() -> str:
+  compiler = os.environ.get('CC', 'cc')
+  if os.environ.get("SAFETY_COVERAGE") != "1":
+    return compiler
+  if sys.platform == 'darwin':
+    return compiler
+  if compiler != 'cc':
+    return compiler
+  return 'gcc' if shutil.which('gcc') else compiler
 
 
 @cache
@@ -44,13 +57,18 @@ def _build_libsafety(release: bool = False) -> str:
   if not release:
     cflags += ['-DALLOW_DEBUG']
 
-  fd, safety_os = tempfile.mkstemp(suffix='.os', dir=libsafety_dir)
-  os.close(fd)
-  fd, libsafety_so = tempfile.mkstemp(suffix='.so')
-  os.close(fd)
+  if os.environ.get("SAFETY_COVERAGE") == "1":
+    safety_os = os.path.join(libsafety_dir, "_coverage_safety.os")
+    libsafety_so = os.path.join(libsafety_dir, "_coverage_libsafety.so")
+  else:
+    fd, safety_os = tempfile.mkstemp(suffix='.os', dir=libsafety_dir)
+    os.close(fd)
+    fd, libsafety_so = tempfile.mkstemp(suffix='.so')
+    os.close(fd)
 
-  subprocess.check_call(['cc', '-fPIC', *cflags, '-I', root, '-c', safety_c, '-o', safety_os])
-  subprocess.check_call(['cc', '-shared', safety_os, '-o', libsafety_so, *ldflags])
+  compiler = _coverage_compiler()
+  subprocess.check_call([compiler, '-fPIC', *cflags, '-I', root, '-c', safety_c, '-o', safety_os])
+  subprocess.check_call([compiler, '-shared', safety_os, '-o', libsafety_so, *ldflags])
   return libsafety_so
 
 
