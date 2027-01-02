@@ -89,8 +89,10 @@ class HondaSafetyFlags(IntFlag):
   RLX_STEER_BRIDGE = 64
   NO_ENGINE_DATA_MSG = 128
   INSIGHT_GAS = 256
-  # Bosch stock ACC: STEERING_CONTROL is also sent directly on the powertrain bus (see radar_steer_bypass.py)
+  # Bosch stock ACC: STEERING_CONTROL is also sent on the powertrain bus (panda steer bypass)
   BOSCH_PT_STEER_BYPASS = 512
+  # Bosch alpha longitudinal with the stock radar left on (panda radar-long race)
+  BOSCH_RADAR_LONG_RACE = 1024
 
 
 class HondaFlags(IntFlag):
@@ -117,8 +119,7 @@ class HondaFlags(IntFlag):
   LKAS_MINSPEED_CUTOFF = 8192
   HYBRID_ALT_BRAKEHOLD = 16384  # Some Nidec Hybrids use a different brakehold
   # Bosch with stock ACC: the radar re-authors STEERING_CONTROL onto the powertrain bus and blanks the
-  # torque below ~70 kph, so openpilot also sends it directly on the powertrain bus, racing the radar's
-  # copy for the counter the EPS accepts first (see radar_steer_bypass.py)
+  # torque below ~70 kph; openpilot also sends on the PT bus (panda buffers and races radar_counter + 1).
   BOSCH_PT_STEER_BYPASS = 32768
 
 

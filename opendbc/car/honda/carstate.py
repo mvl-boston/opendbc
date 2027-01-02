@@ -20,6 +20,10 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
+# Radar-long race: forward latest stock powertrain-bus RX fault/HUD bits onto openpilot's raced TX.
+_STOCK_ACC_CONTROL_PASSTHROUGH = ("ACC_FAULTED", "MAYBE_DISENGAGE_COMMAND", "MAYBE_DISENGAGE_ALERT")
+_STOCK_LKAS_HUD_PASSTHROUGH = ("RDM_PROBLEM", "BEEP", "LKAS_PROBLEM", "DTC", "CAM_TEMP_HIGH")
+
 
 class CarState(CarStateBase, CarStateExt):
   def __init__(self, CP, CP_SP):
@@ -51,10 +55,15 @@ class CarState(CarStateBase, CarStateExt):
     self.steer_control_active = False  # whether EPS is reacting to steering messages
     self.steer_status = "UNKNOWN"
 
-    # Stock-ACC steering bypass (see radar_steer_bypass.py): the radar's STEERING_CONTROL stream on the
-    # powertrain bus is observed so the car controller can race it with the counter it is about to use
-    self.pt_steer_bypass = bool(CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS) and not CP.openpilotLongitudinalControl
-    self.radar_steer_counters: list[int] = []
+    # Alpha longitudinal on Bosch radar cars: keep the radar on and race its powertrain-bus counters
+    self.radar_long_race = bool(CP.flags & HondaFlags.BOSCH) and not (CP.flags & HondaFlags.BOSCH_RADARLESS) and \
+                          CP.openpilotLongitudinalControl
+    # Stock-ACC (or radar-long race) PT steer bypass (panda honda_pt_steer_bypass_rx)
+    self.pt_steer_bypass = bool(CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS) and \
+                           (not CP.openpilotLongitudinalControl or self.radar_long_race)
+    self.radar_lead: dict | None = None
+    self.stock_acc_passthrough: dict[str, float] = {}
+    self.stock_lkas_passthrough: dict[str, float] = {}
 
     self.steer_status_values = defaultdict(lambda: "UNKNOWN", can_define.dv["STEER_STATUS"]["STEER_STATUS"])
 
@@ -196,10 +205,16 @@ class CarState(CarStateBase, CarStateExt):
     self.steer_control_active = bool(cp.vl[self.steer_status_msg]["STEER_CONTROL_ACTIVE"])
     self.steer_status = steer_status
 
-    if self.pt_steer_bypass:
-      # every radar STEERING_CONTROL frame that arrived on the powertrain bus this tick, in order. openpilot's
-      # own 0xE4 transmissions are not looped back as RX, so these are the radar's frames only.
-      self.radar_steer_counters = [int(c) for c in cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])]
+    if self.radar_long_race:
+      acc_vl = cp.vl["ACC_CONTROL"]
+      lkas_vl = cp.vl["LKAS_HUD"]
+      self.stock_acc_passthrough = {s: acc_vl[s] for s in _STOCK_ACC_CONTROL_PASSTHROUGH}
+      self.stock_lkas_passthrough = {s: lkas_vl[s] for s in _STOCK_LKAS_HUD_PASSTHROUGH}
+      self.acc_hud = dict(cp.vl["ACC_HUD"])
+      self.lkas_hud = dict(lkas_vl)
+      if self.CP.flags & HondaFlags.BOSCH_CANFD:
+        if cp_radar.vl_all.get("RADAR_LEAD", {}).get("COUNTER", []):
+          self.radar_lead = cp_radar.vl["RADAR_LEAD"]
 
     if (self.CP.carFingerprint == CAR.ACURA_MDX_4G) and (steer_status == "TJA_LOW_SPEED_LOCKOUT"):
       ret.steerFaultPermanent = False
@@ -430,14 +445,14 @@ class CarState(CarStateBase, CarStateExt):
       # the bridged stock camera LKAS_HUD must stay alive on the powertrain bus
       pt_messages.append(("LKAS_HUD", 10))
     cam_messages = []
-    if self.CP.flags & HondaFlags.BOSCH_CANFD:
+    if self.radar_long_race:
+      pt_messages += [("ACC_CONTROL", float('nan')), ("ACC_HUD", float('nan')), ("LKAS_HUD", float('nan')),
+                      ("STEERING_CONTROL", float('nan'))]
+    elif self.CP.flags & HondaFlags.BOSCH_CANFD:
       # Radar-alive and relay-open detection for the deferred radar disable (see carcontroller).
-      # Both messages intentionally go silent (the radar is disabled, the camera ends up behind the
-      # open relay), so subscribe with NaN frequency to skip the alive/timeout checks.
       pt_messages += [("ACC_CONTROL", float('nan')), ("STEERING_CONTROL", float('nan'))]
     elif self.pt_steer_bypass:
-      # the radar's STEERING_CONTROL on the powertrain bus, read via vl_all (which does not auto-subscribe).
-      # NaN frequency: it must not gate canValid, the stock stream is the radar's to keep alive.
+      # Stock radar STEERING_CONTROL on the PT bus (NaN freq so it does not gate canValid).
       pt_messages += [("STEERING_CONTROL", float('nan'))]
     if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
       # HUD_OBJECTS is polled by the HudObjectTracker, but not every radarless camera emits it,
@@ -449,19 +464,26 @@ class CarState(CarStateBase, CarStateExt):
     }
     if CP.flags & HondaFlags.HAS_BSM:
       parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], [], CanBus(CP).radar)
-    if self.pt_steer_bypass:
-      # the bypass has to follow the radar's counter wherever it goes, and the continuity of the radar's
-      # stream is not a canValid matter for openpilot, so skip the parser's counter check on it
+    if self.pt_steer_bypass or self.radar_long_race:
+      # Panda races radar_counter + 1; both radar and openpilot STEERING_CONTROL can appear on the PT bus,
+      # so do not fail canValid on radar counter gaps or duplicates.
       parsers[Bus.pt].message_states[0xE4].ignore_counter = True
+    if self.radar_long_race:
+      for addr in (0x1DF, 0x30C, 0x33D):
+        if addr in parsers[Bus.pt].message_states:
+          parsers[Bus.pt].message_states[addr].ignore_counter = True
     if self.CP.flags & HondaFlags.BOSCH_CANFD:
       # These radar tick-reference messages are only read via vl_all, which (unlike vl) does not
       # auto-subscribe messages, so they must be listed explicitly or they are never parsed.
       #   0x710 RADAR_SUPP_TICK_REFERENCE (1 Hz), 0x730 RADAR_HUD_TICK_REFERENCE (10 Hz),
       #   0x750 RADAR_50HZ_TICK_REFERENCE (50 Hz)
-      parsers[Bus.radar] = CANParser(DBC[CP.carFingerprint][Bus.radar], [
+      radar_msgs = [
         ("RADAR_SUPP_TICK_REFERENCE", 0),
         ("RADAR_HUD_TICK_REFERENCE", 0),
         ("RADAR_50HZ_TICK_REFERENCE", 0),
-      ], CanBus(CP).radar)
+      ]
+      if self.radar_long_race:
+        radar_msgs.append(("RADAR_LEAD", float('nan')))
+      parsers[Bus.radar] = CANParser(DBC[CP.carFingerprint][Bus.radar], radar_msgs, CanBus(CP).radar)
 
     return parsers

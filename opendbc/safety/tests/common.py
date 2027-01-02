@@ -1059,8 +1059,9 @@ class SafetyTest(SafetyTestBase):
                    *range(0x18DA00F1, 0x18DB00F1, 0x100),   # 29-bit UDS physical addressing
                    *range(0x18DB00F1, 0x18DC00F1, 0x100),   # 29-bit UDS functional addressing
                    *range(0x3300, 0x3400),                  # Honda
-                   *range(0x6CD5554, 0x6CD5558),            # Honda Bosch radarless LANE_PATH, HUD_OBJECTS
-                   0xF31AA54]                               # Honda Bosch radarless LKAS_HUD_2
+                   *range(0x6CD5554, 0x6CD555A),            # Honda Bosch CAN FD lane/HUD extended IDs
+                   0xF31AA52, 0xF31AA54, 0xF31AA5C,        # Honda Bosch CAN FD HUD / LKAS extended IDs
+                   0x1A45AA4E]                              # Honda Bosch CAN FD misc extended ID
   FWD_BLACKLISTED_ADDRS: dict[int, list[int]] = {}  # {bus: [addr]}
   FWD_BUS_LOOKUP: dict[int, int] = {0: 2, 2: 0}
 
@@ -1128,7 +1129,11 @@ class SafetyTest(SafetyTestBase):
               continue
             if attr.startswith('TestHondaBoschRadarlessLong') and current_test.startswith('TestHondaBoschRadarlessLong'):
               continue
+            if attr == 'TestHondaBoschRadarLongRaceRadarlessGuard':
+              continue
             if {attr, current_test} <= {'TestHondaBoschLongSafety', 'TestHondaBoschInsightLongSafety'}:
+              continue
+            if {attr, current_test} <= {'TestHondaBoschCANFDLongSafety', 'TestHondaBoschCANFDSilencedRadarLongSafety'}:
               continue
             if attr.startswith('TestToyota') and current_test.startswith('TestToyota'):
               continue

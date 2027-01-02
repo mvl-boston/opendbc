@@ -7,7 +7,7 @@ on:
   pull_request:
 
 env:
-  PARENT_MVL_BRANCH: sp-honda-202612
+  PARENT_MVL_BRANCH: alphatest
 
 jobs:
   tests:

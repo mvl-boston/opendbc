@@ -18,9 +18,9 @@ class CanBus(CanBusBase):
     # powertrain bus is split instead of radar on radarless and CAN FD Bosch
     if CP is not None and CP.flags & HondaFlags.BOSCH and not (CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)):
       self._pt, self._radar = self.offset + 1, self.offset
-      # normally steering commands are sent to radar, which forwards them to powertrain bus
-      # when radar is disabled, steering commands are sent directly to powertrain bus
-      self._lkas = self._pt if CP.openpilotLongitudinalControl else self._radar
+      # steering goes to the radar bus (radar forwards to the EPS on the powertrain bus). alpha long
+      # alpha long also sends radar-owned frames on the PT bus (panda honda_pt_radar_long_race_rx).
+      self._lkas = self._radar
     else:
       self._pt, self._radar, self._lkas = self.offset, self.offset + 1, self.offset
 
@@ -76,7 +76,8 @@ def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_ca
   return packer.make_can_msg("BRAKE_COMMAND", CAN.pt, values)
 
 
-def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force):
+def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force, bus=None,
+                        stock_acc_passthrough=None):
   commands = []
 
   control_on = 5 if enabled else 0
@@ -115,13 +116,16 @@ def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_count
       "SET_TO_75": 0x75,
       "SET_TO_30": 0x30,
     }
-    commands.append(packer.make_can_msg("ACC_CONTROL_ON", CAN.pt, acc_control_on_values))
+    commands.append(packer.make_can_msg("ACC_CONTROL_ON", bus or CAN.pt, acc_control_on_values))
 
-  commands.append(packer.make_can_msg("ACC_CONTROL", CAN.pt, acc_control_values))
+  acc_values = dict(acc_control_values)
+  if stock_acc_passthrough:
+    acc_values.update(stock_acc_passthrough)
+  commands.append(packer.make_can_msg("ACC_CONTROL", bus or CAN.pt, acc_values))
   return commands
 
 
-def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control, bus=None, counter=None):
+def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control, bus=None):
   values = {
     "STEER_TORQUE": apply_torque if lkas_active else 0,
     "STEER_TORQUE_REQUEST": lkas_active,
@@ -129,11 +133,6 @@ def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control,
 
   if tja_control:
     values["STEER_DOWN_TO_ZERO"] = lkas_active
-
-  if counter is not None:
-    # an explicit counter also reseeds the packer's running counter for this address, so callers
-    # that pin the counter must use a packer dedicated to that stream (see radar_steer_bypass.py)
-    values["COUNTER"] = counter
 
   return packer.make_can_msg("STEERING_CONTROL", CAN.lkas if bus is None else bus, values)
 
@@ -149,7 +148,7 @@ def create_bosch_supplemental_1(packer, CAN):
 
 
 def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, hud_v_cruise, is_metric, acc_hud, speed_control,
-                   alphalong):
+                   alphalong, stock_passthrough=False, long_active=True):
   acc_hud_values = {
     'CRUISE_SPEED': hud_v_cruise,
     'ENABLE_MINI_CAR': 1 if enabled else 0,
@@ -166,8 +165,14 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
 
   if CP.flags & HondaFlags.BOSCH:
     acc_hud_values['ACC_ON'] = int(enabled)
-    acc_hud_values['FCM_OFF'] = 1
-    acc_hud_values['FCM_OFF_2'] = 1
+    if stock_passthrough and isinstance(acc_hud, dict):
+      # Nidec forwards stock camera/radar HUD fault bits; mirror from bus 1 RX when radar-long racing.
+      for key in ('CHIME', 'ACC_PROBLEM', 'FCM_PROBLEM', 'RADAR_OBSTRUCTED', 'BRAKE_SYSTEM_ICON'):
+        if key in acc_hud:
+          acc_hud_values[key] = acc_hud[key]
+    if not stock_passthrough:
+      acc_hud_values['FCM_OFF'] = 1
+      acc_hud_values['FCM_OFF_2'] = 1
   else:
     # Shows the distance bars, TODO: stock camera shows updates temporarily while disabled
     acc_hud_values['ACC_ON'] = int(enabled)
@@ -185,7 +190,7 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
 
 
 def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available, reduced_steering, alert_steer_required, lkas_hud, dashed_lanes,
-                    steer_maxed, CS, lkas_state_change=None):
+                    steer_maxed, CS, lkas_state_change=None, stock_passthrough=False, stock_lkas_passthrough=None):
   commands = []
 
   lkas_hud_values = {
@@ -214,9 +219,12 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
     if CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
       lkas_hud_values['LKAS_PROBLEM'] = CS.out.steerFaultPermanent # CS.lkas_hud['LKAS_PROBLEM']
 
-  if (not (CP.flags & HondaFlags.BOSCH_EXT_HUD)) or (CP.flags & (HondaFlags.BOSCH_ALT_RADAR)):
+  if True:
     lkas_hud_values['RDM_OFF'] = 1
     lkas_hud_values['LANE_ASSIST_BEEP_OFF'] = 1
+
+  if stock_passthrough and stock_lkas_passthrough:
+    lkas_hud_values.update(stock_lkas_passthrough)
 
   # New HUD concept for selected Bosch cars, overwrites some of the above
   # TODO: make global across all Honda if feedback is favorable
@@ -323,6 +331,14 @@ def create_canfd_50hz_radar_messages(packer, bus, radar_mux):
   commands.append(packer.make_can_msg('HUD_OBJECTS', bus, hud_objects_values))
 
   return commands
+
+
+def create_canfd_radar_lead_lane_lines(packer, bus, stock_radar_lead, lane_path_length, left_lane, right_lane):
+  values = {k: v for k, v in stock_radar_lead.items() if k not in ('COUNTER', 'CHECKSUM')}
+  values['LEFT_LANE'] = left_lane
+  values['RIGHT_LANE'] = right_lane
+  values['LANE_PATH_LENGTH'] = lane_path_length
+  return packer.make_can_msg('RADAR_LEAD', bus, values)
 
 
 def create_canfd_5hz_radar_messages(packer, bus, radar_ref_cntr, lane_path_length=6, left_lane=0, right_lane=0):
