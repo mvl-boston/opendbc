@@ -281,13 +281,14 @@ class TestCarController(unittest.TestCase):
           self.assertEqual([m[2] for m in steer], [1, 0])  # direct-to-EPS frame first, then the one for the radar
           bus1_counters.append(steer_counter(steer[0][1]))
           bus0_counters.append(steer_counter(steer[1][1]))
-          # same torque payload on both
+          # same torque payload on both; bus-1 counter/timing is applied in panda (radar+1 on wire)
           self.assertEqual(steer[0][1][:4], steer[1][1][:4])
-          self.assertEqual(bus1_counters[-1], (radar_counter + 1) % COUNTER_MOD)
           radar_counter = (radar_counter + 1) % COUNTER_MOD
           now_nanos += int(DT_CTRL * 1e9)
         # the bus-0 stream towards the radar keeps its own continuous counter, undisturbed by the pinned one
         for prev, cur in zip(bus0_counters[:-1], bus0_counters[1:], strict=True):
+          self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
+        for prev, cur in zip(bus1_counters[:-1], bus1_counters[1:], strict=True):
           self.assertEqual(cur, (prev + 1) % COUNTER_MOD)
 
   def test_pt_bypass_max_speed_cap(self):
