@@ -310,7 +310,6 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.dash_lane = lane_path.DashLane([lane_path.OFFSET_UNAVAILABLE] * lane_path.NUM_PTS, 0.0, False, False)
     self.lkas_hud_key = None
     self.lkas_state_change_frames = 0
-    self.stock_hud_passthrough = False
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.param_writer = HondaParamWriter()
 
@@ -320,6 +319,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # radar must keep its own continuous counter or the radar rejects it.
     self.radar_long_race = bool(CP.flags & HondaFlags.BOSCH) and not (CP.flags & HondaFlags.BOSCH_RADARLESS) and \
                            CP.openpilotLongitudinalControl
+    # Forward radar/camera fault HUD bits from bus 1 RX into raced TX (see hondacan stock_passthrough).
+    self.stock_hud_passthrough = self.radar_long_race
     self.pt_steer_bypass = None
     if CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and (not CP.openpilotLongitudinalControl or self.radar_long_race):
       self.pt_steer_bypass = RadarSteerBypass()
@@ -1232,9 +1233,11 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             assert self.acc_race is not None
             self.acc_race.update(CS.radar_acc_counters)
             acc_counter = self.acc_race.next_counter()
+            stock_acc = CS.stock_acc_passthrough if self.stock_hud_passthrough else None
             can_sends.extend(hondacan.create_acc_commands(self.pt_acc_packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
                                                           self.stopping_counter, self.CP, gas_pedal_force,
-                                                          bus=self.CAN.pt, counter=acc_counter))
+                                                          bus=self.CAN.pt, counter=acc_counter,
+                                                          stock_acc_passthrough=stock_acc))
             self.acc_race.sent(acc_counter)
           elif not (self.CP.flags & HondaFlags.BOSCH_CANFD and CS.stock_acc_alive):
             can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
@@ -1325,7 +1328,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
         acc_hud_counter = self.acc_hud_race.next_counter()
         can_sends.append(hondacan.create_acc_hud(self.pt_acc_hud_packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
                                                 hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud, speed_control,
-                                                self.CP.openpilotLongitudinalControl, counter=acc_hud_counter))
+                                                self.CP.openpilotLongitudinalControl,
+                                                stock_passthrough=self.stock_hud_passthrough, counter=acc_hud_counter))
         self.acc_hud_race.sent(acc_hud_counter)
       elif not CS.stock_acc_alive:
         can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
@@ -1381,10 +1385,12 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
         assert self.lkas_hud_race is not None
         self.lkas_hud_race.update(CS.radar_lkas_hud_counters)
         lkas_hud_counter = self.lkas_hud_race.next_counter()
+      stock_lkas = CS.stock_lkas_passthrough if self.stock_hud_passthrough else None
       can_sends.extend(hondacan.create_lkas_hud(lkas_packer, lkas_bus, self.CP, hud_control, CC.latActive,
                                                 steering_available, reduced_steering, alert_steer_required, CS.lkas_hud, self.dashed_lanes,
                                                 steer_maxed, CS, lkas_state_change=lkas_state_change,
-                                                stock_passthrough=self.stock_hud_passthrough, counter=lkas_hud_counter))
+                                                stock_passthrough=self.stock_hud_passthrough,
+                                                stock_lkas_passthrough=stock_lkas, counter=lkas_hud_counter))
       if lkas_hud_counter is not None:
         assert self.lkas_hud_race is not None
         self.lkas_hud_race.sent(lkas_hud_counter)
