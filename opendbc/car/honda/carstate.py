@@ -20,6 +20,16 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
+# Radar-long race: OR stock (bus 1 RX) fault/HUD bits from every frame in vl_all onto openpilot TX.
+_STOCK_ACC_CONTROL_PASSTHROUGH = ("ACC_FAULTED", "MAYBE_DISENGAGE_COMMAND", "MAYBE_DISENGAGE_ALERT")
+_STOCK_LKAS_HUD_PASSTHROUGH = ("RDM_PROBLEM", "BEEP", "LKAS_PROBLEM", "DTC", "CAM_TEMP_HIGH")
+_STOCK_ACC_HUD_PASSTHROUGH = ("CHIME", "ACC_PROBLEM", "FCM_PROBLEM", "RADAR_OBSTRUCTED", "BRAKE_SYSTEM_ICON")
+
+
+def _stock_signal_max(vl_all: dict[str, list[float]], signal: str, default: float = 0.) -> float:
+  vals = vl_all.get(signal, [])
+  return max(vals) if vals else default
+
 
 class CarState(CarStateBase, CarStateExt):
   def __init__(self, CP, CP_SP):
@@ -63,6 +73,8 @@ class CarState(CarStateBase, CarStateExt):
     self.radar_lkas_hud_counters: list[int] = []
     self.radar_lead_counters: list[int] = []
     self.radar_lead: dict | None = None
+    self.stock_acc_passthrough: dict[str, float] = {}
+    self.stock_lkas_passthrough: dict[str, float] = {}
 
     self.steer_status_values = defaultdict(lambda: "UNKNOWN", can_define.dv["STEER_STATUS"]["STEER_STATUS"])
 
@@ -213,6 +225,17 @@ class CarState(CarStateBase, CarStateExt):
       self.radar_acc_counters = [int(c) for c in cp.vl_all.get("ACC_CONTROL", {}).get("COUNTER", [])]
       self.radar_acc_hud_counters = [int(c) for c in cp.vl_all.get("ACC_HUD", {}).get("COUNTER", [])]
       self.radar_lkas_hud_counters = [int(c) for c in cp.vl_all.get("LKAS_HUD", {}).get("COUNTER", [])]
+      acc_vl = cp.vl_all.get("ACC_CONTROL", {})
+      lkas_vl = cp.vl_all.get("LKAS_HUD", {})
+      hud_vl = cp.vl_all.get("ACC_HUD", {})
+      self.stock_acc_passthrough = {s: _stock_signal_max(acc_vl, s) for s in _STOCK_ACC_CONTROL_PASSTHROUGH}
+      self.stock_lkas_passthrough = {s: _stock_signal_max(lkas_vl, s) for s in _STOCK_LKAS_HUD_PASSTHROUGH}
+      self.acc_hud = dict(cp.vl["ACC_HUD"])
+      for s in _STOCK_ACC_HUD_PASSTHROUGH:
+        self.acc_hud[s] = _stock_signal_max(hud_vl, s)
+      self.lkas_hud = dict(cp.vl["LKAS_HUD"])
+      for s in _STOCK_LKAS_HUD_PASSTHROUGH:
+        self.lkas_hud[s] = _stock_signal_max(lkas_vl, s)
       if self.CP.flags & HondaFlags.BOSCH_CANFD:
         self.radar_lead_counters = [int(c) for c in cp_radar.vl_all.get("RADAR_LEAD", {}).get("COUNTER", [])]
         if self.radar_lead_counters:

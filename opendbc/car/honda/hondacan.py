@@ -76,7 +76,8 @@ def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_ca
   return packer.make_can_msg("BRAKE_COMMAND", CAN.pt, values)
 
 
-def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force, bus=None, counter=None):
+def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force, bus=None, counter=None,
+                        stock_acc_passthrough=None):
   commands = []
 
   control_on = 5 if enabled else 0
@@ -118,6 +119,8 @@ def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_count
     commands.append(packer.make_can_msg("ACC_CONTROL_ON", bus or CAN.pt, acc_control_on_values))
 
   acc_values = dict(acc_control_values)
+  if stock_acc_passthrough:
+    acc_values.update(stock_acc_passthrough)
   if counter is not None:
     acc_values["COUNTER"] = counter
   commands.append(packer.make_can_msg("ACC_CONTROL", bus or CAN.pt, acc_values))
@@ -169,8 +172,14 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
 
   if CP.flags & HondaFlags.BOSCH:
     acc_hud_values['ACC_ON'] = int(enabled)
-    acc_hud_values['FCM_OFF'] = 1
-    acc_hud_values['FCM_OFF_2'] = 1
+    if stock_passthrough and isinstance(acc_hud, dict):
+      # Nidec forwards stock camera/radar HUD fault bits; mirror from bus 1 RX when radar-long racing.
+      for key in ('CHIME', 'ACC_PROBLEM', 'FCM_PROBLEM', 'RADAR_OBSTRUCTED', 'BRAKE_SYSTEM_ICON'):
+        if key in acc_hud:
+          acc_hud_values[key] = acc_hud[key]
+    if not stock_passthrough:
+      acc_hud_values['FCM_OFF'] = 1
+      acc_hud_values['FCM_OFF_2'] = 1
   else:
     # Shows the distance bars, TODO: stock camera shows updates temporarily while disabled
     acc_hud_values['ACC_ON'] = int(enabled)
@@ -190,7 +199,7 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
 
 
 def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available, reduced_steering, alert_steer_required, lkas_hud, dashed_lanes,
-                    steer_maxed, CS, lkas_state_change=None, stock_passthrough=False, counter=None):
+                    steer_maxed, CS, lkas_state_change=None, stock_passthrough=False, stock_lkas_passthrough=None, counter=None):
   commands = []
 
   lkas_hud_values = {
@@ -222,6 +231,9 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
   if True:
     lkas_hud_values['RDM_OFF'] = 1
     lkas_hud_values['LANE_ASSIST_BEEP_OFF'] = 1
+
+  if stock_passthrough and stock_lkas_passthrough:
+    lkas_hud_values.update(stock_lkas_passthrough)
 
   # New HUD concept for selected Bosch cars, overwrites some of the above
   # TODO: make global across all Honda if feedback is favorable
