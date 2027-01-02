@@ -29,7 +29,6 @@ from opendbc.car.honda.nidec_long_helpers import DelayLine, NIDEC_BRAKE_ACCEL_SC
                                                 nidec_launch_gas, NIDEC_HOLD_BRAKE_LO, NIDEC_LAUNCH_CRUISE_STATES, \
                                                 NIDEC_SNG_CRUISE_V_EGO, \
                                                 nidec_brake_winddown_allows_gas, nidec_hybrid_pcm_speed_while_braking, nidec_moving_winddown_cruise_states, \
-                                                nidec_plan_boost_trigger, \
                                                 nidec_sng_cruise_states, nidec_stopping_brake, nidec_stopping_hold, \
                                                 nidec_speed_lead_mps, nidec_speed_channel_pinned, nidec_set_speed_governed
 from opendbc.car.honda.lateral_model import HondaLateralModel
@@ -1312,16 +1311,23 @@ class CarController(CarControllerBase):
               self.plan_accel_negative = (plan_accel < -1e-5)
               self.plan_accel = plan_accel
 
-          if nidec_plan_boost_trigger(self.plan_accel, self.plan_accel_rising, apply_brake, CS.out.standstill,
-                                      CS.out.vEgo):
-            self.nidec_gas_boost = True
-          heavy_hold = (apply_brake >= NIDEC_HOLD_BRAKE_LO) and not winddown_gas
-          if (not CC.longActive) or self.launch_active or heavy_hold or \
-              ((CS.out.aEgo >= plan_accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
-              self.plan_accel_negative:
-            self.nidec_gas_boost = False
-          if self.nidec_gas_boost:
-            self.new_accel = 198
+          # Release gas boost (PCM_GAS 198 from a rising plan while the brake is still on the wire),
+          # commented out: it predates the hybrid CRUISE_STATES b3/b4/b5 handoff bits, which now carry
+          # the brake -> gas flipover. It also armed on a brake the grade was asking for: MDX 3G route
+          # 3792d010590cb83a/000000b1, 23 stretches of 198 against the brake in 9 min, every one with
+          # plan + grade below zero (11:15:19 and 11:17:00, -5 deg downhill, plan +0.2..+0.5 m/s2:
+          # aEgo +1.9..+2.1 against a rising brake, then a 2-3 s brake/gas cycle for 20 s).
+          # nidec_plan_boost_trigger (nidec_long_helpers) is kept for when this is restored.
+          # if nidec_plan_boost_trigger(self.plan_accel, self.plan_accel_rising, apply_brake, CS.out.standstill,
+          #                             CS.out.vEgo):
+          #   self.nidec_gas_boost = True
+          # heavy_hold = (apply_brake >= NIDEC_HOLD_BRAKE_LO) and not winddown_gas
+          # if (not CC.longActive) or self.launch_active or heavy_hold or \
+          #     ((CS.out.aEgo >= plan_accel) and (apply_brake == 0)) or (apply_brake > self.apply_brake_last) or \
+          #     self.plan_accel_negative:
+          #   self.nidec_gas_boost = False
+          # if self.nidec_gas_boost:
+          #   self.new_accel = 198
 
           self.apply_brake_last = apply_brake
           self.brake = apply_brake / self.params.NIDEC_BRAKE_MAX
