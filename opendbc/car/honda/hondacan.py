@@ -19,7 +19,7 @@ class CanBus(CanBusBase):
     if CP is not None and CP.flags & HondaFlags.BOSCH and not (CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)):
       self._pt, self._radar = self.offset + 1, self.offset
       # steering goes to the radar bus (radar forwards to the EPS on the powertrain bus). alpha long
-      # also races radar-owned frames on the powertrain bus (see radar_counter_race.py).
+      # alpha long also sends radar-owned frames on the PT bus (panda honda_pt_radar_long_race_rx).
       self._lkas = self._radar
     else:
       self._pt, self._radar, self._lkas = self.offset, self.offset + 1, self.offset
@@ -76,7 +76,7 @@ def create_brake_command(packer, CAN, apply_brake, pump_on, pcm_override, pcm_ca
   return packer.make_can_msg("BRAKE_COMMAND", CAN.pt, values)
 
 
-def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force, bus=None, counter=None,
+def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force, bus=None,
                         stock_acc_passthrough=None):
   commands = []
 
@@ -121,13 +121,11 @@ def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_count
   acc_values = dict(acc_control_values)
   if stock_acc_passthrough:
     acc_values.update(stock_acc_passthrough)
-  if counter is not None:
-    acc_values["COUNTER"] = counter
   commands.append(packer.make_can_msg("ACC_CONTROL", bus or CAN.pt, acc_values))
   return commands
 
 
-def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control, bus=None, counter=None):
+def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control, bus=None):
   values = {
     "STEER_TORQUE": apply_torque if lkas_active else 0,
     "STEER_TORQUE_REQUEST": lkas_active,
@@ -135,11 +133,6 @@ def create_steering_control(packer, CAN, apply_torque, lkas_active, tja_control,
 
   if tja_control:
     values["STEER_DOWN_TO_ZERO"] = lkas_active
-
-  if counter is not None:
-    # an explicit counter also reseeds the packer's running counter for this address, so callers
-    # that pin the counter must use a packer dedicated to that stream (see radar_steer_bypass.py)
-    values["COUNTER"] = counter
 
   return packer.make_can_msg("STEERING_CONTROL", CAN.lkas if bus is None else bus, values)
 
@@ -155,7 +148,7 @@ def create_bosch_supplemental_1(packer, CAN):
 
 
 def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, hud_v_cruise, is_metric, acc_hud, speed_control,
-                   alphalong, stock_passthrough=False, long_active=True, counter=None):
+                   alphalong, stock_passthrough=False, long_active=True):
   acc_hud_values = {
     'CRUISE_SPEED': hud_v_cruise,
     'ENABLE_MINI_CAR': 1 if enabled else 0,
@@ -193,13 +186,11 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
     acc_hud_values['FCM_PROBLEM'] = acc_hud['FCM_PROBLEM']
     acc_hud_values['ICONS'] = acc_hud['ICONS']
 
-  if counter is not None:
-    acc_hud_values['COUNTER'] = counter
   return packer.make_can_msg("ACC_HUD", bus, acc_hud_values)
 
 
 def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available, reduced_steering, alert_steer_required, lkas_hud, dashed_lanes,
-                    steer_maxed, CS, lkas_state_change=None, stock_passthrough=False, stock_lkas_passthrough=None, counter=None):
+                    steer_maxed, CS, lkas_state_change=None, stock_passthrough=False, stock_lkas_passthrough=None):
   commands = []
 
   lkas_hud_values = {
@@ -240,9 +231,6 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
   if CP.carFingerprint in HONDA_BOSCH_ALT_RADAR:
     lkas_hud_values['DASHED_LANES'] = steering_available and lat_active
     lkas_hud_values['SOLID_LANES'] = lat_active
-
-  if counter is not None:
-    lkas_hud_values['COUNTER'] = counter
 
   if CP.flags & HondaFlags.BOSCH_EXT_HUD and not CP.openpilotLongitudinalControl:
     commands.append(packer.make_can_msg('LKAS_HUD_A', bus, lkas_hud_values))
@@ -345,13 +333,11 @@ def create_canfd_50hz_radar_messages(packer, bus, radar_mux):
   return commands
 
 
-def create_canfd_radar_lead_lane_lines(packer, bus, stock_radar_lead, lane_path_length, left_lane, right_lane, counter=None):
+def create_canfd_radar_lead_lane_lines(packer, bus, stock_radar_lead, lane_path_length, left_lane, right_lane):
   values = {k: v for k, v in stock_radar_lead.items() if k not in ('COUNTER', 'CHECKSUM')}
   values['LEFT_LANE'] = left_lane
   values['RIGHT_LANE'] = right_lane
   values['LANE_PATH_LENGTH'] = lane_path_length
-  if counter is not None:
-    values['COUNTER'] = counter
   return packer.make_can_msg('RADAR_LEAD', bus, values)
 
 

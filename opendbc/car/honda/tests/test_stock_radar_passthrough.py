@@ -6,8 +6,6 @@ from opendbc.car import Bus
 from opendbc.car.honda import hondacan
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR, DBC
-from opendbc.car.honda.carstate import _stock_signal_max
-
 DBC_NAME = DBC[CAR.HONDA_ODYSSEY_5G_MMR][Bus.pt]
 
 
@@ -19,11 +17,6 @@ class TestStockRadarPassthrough(unittest.TestCase):
     CarInterface = interfaces[car]
     cls.CP = CarInterface.get_params(car, fingerprint, [], alpha_long=True, is_release=False, docs=False)
     cls.CAN = hondacan.CanBus(cls.CP)
-  def test_stock_signal_max_or(self):
-    vl = {"ACC_FAULTED": [0., 0., 1.], "CHIME": [0., 2.]}
-    self.assertEqual(_stock_signal_max(vl, "ACC_FAULTED"), 1.)
-    self.assertEqual(_stock_signal_max(vl, "CHIME"), 2.)
-    self.assertEqual(_stock_signal_max(vl, "MISSING"), 0.)
 
   def test_acc_control_passthrough_packed(self):
     packer = CANPacker(DBC_NAME)

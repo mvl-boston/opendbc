@@ -20,15 +20,9 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
-# Radar-long race: OR stock (bus 1 RX) fault/HUD bits from every frame in vl_all onto openpilot TX.
+# Radar-long race: forward latest stock powertrain-bus RX fault/HUD bits onto openpilot's raced TX.
 _STOCK_ACC_CONTROL_PASSTHROUGH = ("ACC_FAULTED", "MAYBE_DISENGAGE_COMMAND", "MAYBE_DISENGAGE_ALERT")
 _STOCK_LKAS_HUD_PASSTHROUGH = ("RDM_PROBLEM", "BEEP", "LKAS_PROBLEM", "DTC", "CAM_TEMP_HIGH")
-_STOCK_ACC_HUD_PASSTHROUGH = ("CHIME", "ACC_PROBLEM", "FCM_PROBLEM", "RADAR_OBSTRUCTED", "BRAKE_SYSTEM_ICON")
-
-
-def _stock_signal_max(vl_all: dict[str, list[float]], signal: str, default: float = 0.) -> float:
-  vals = vl_all.get(signal, [])
-  return max(vals) if vals else default
 
 
 class CarState(CarStateBase, CarStateExt):
@@ -64,14 +58,9 @@ class CarState(CarStateBase, CarStateExt):
     # Alpha longitudinal on Bosch radar cars: keep the radar on and race its powertrain-bus counters
     self.radar_long_race = bool(CP.flags & HondaFlags.BOSCH) and not (CP.flags & HondaFlags.BOSCH_RADARLESS) and \
                           CP.openpilotLongitudinalControl
-    # Stock-ACC (or radar-long race) steering bypass (see radar_steer_bypass.py)
+    # Stock-ACC (or radar-long race) PT steer bypass (panda honda_pt_steer_bypass_rx)
     self.pt_steer_bypass = bool(CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS) and \
                            (not CP.openpilotLongitudinalControl or self.radar_long_race)
-    self.radar_steer_counters: list[int] = []
-    self.radar_acc_counters: list[int] = []
-    self.radar_acc_hud_counters: list[int] = []
-    self.radar_lkas_hud_counters: list[int] = []
-    self.radar_lead_counters: list[int] = []
     self.radar_lead: dict | None = None
     self.stock_acc_passthrough: dict[str, float] = {}
     self.stock_lkas_passthrough: dict[str, float] = {}
@@ -216,29 +205,15 @@ class CarState(CarStateBase, CarStateExt):
     self.steer_control_active = bool(cp.vl[self.steer_status_msg]["STEER_CONTROL_ACTIVE"])
     self.steer_status = steer_status
 
-    if self.pt_steer_bypass or self.radar_long_race:
-      # every radar STEERING_CONTROL frame that arrived on the powertrain bus this tick, in order. openpilot's
-      # own 0xE4 transmissions are not looped back as RX, so these are the radar's frames only.
-      self.radar_steer_counters = [int(c) for c in cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])]
-
     if self.radar_long_race:
-      self.radar_acc_counters = [int(c) for c in cp.vl_all.get("ACC_CONTROL", {}).get("COUNTER", [])]
-      self.radar_acc_hud_counters = [int(c) for c in cp.vl_all.get("ACC_HUD", {}).get("COUNTER", [])]
-      self.radar_lkas_hud_counters = [int(c) for c in cp.vl_all.get("LKAS_HUD", {}).get("COUNTER", [])]
-      acc_vl = cp.vl_all.get("ACC_CONTROL", {})
-      lkas_vl = cp.vl_all.get("LKAS_HUD", {})
-      hud_vl = cp.vl_all.get("ACC_HUD", {})
-      self.stock_acc_passthrough = {s: _stock_signal_max(acc_vl, s) for s in _STOCK_ACC_CONTROL_PASSTHROUGH}
-      self.stock_lkas_passthrough = {s: _stock_signal_max(lkas_vl, s) for s in _STOCK_LKAS_HUD_PASSTHROUGH}
+      acc_vl = cp.vl["ACC_CONTROL"]
+      lkas_vl = cp.vl["LKAS_HUD"]
+      self.stock_acc_passthrough = {s: acc_vl[s] for s in _STOCK_ACC_CONTROL_PASSTHROUGH}
+      self.stock_lkas_passthrough = {s: lkas_vl[s] for s in _STOCK_LKAS_HUD_PASSTHROUGH}
       self.acc_hud = dict(cp.vl["ACC_HUD"])
-      for s in _STOCK_ACC_HUD_PASSTHROUGH:
-        self.acc_hud[s] = _stock_signal_max(hud_vl, s)
-      self.lkas_hud = dict(cp.vl["LKAS_HUD"])
-      for s in _STOCK_LKAS_HUD_PASSTHROUGH:
-        self.lkas_hud[s] = _stock_signal_max(lkas_vl, s)
+      self.lkas_hud = dict(lkas_vl)
       if self.CP.flags & HondaFlags.BOSCH_CANFD:
-        self.radar_lead_counters = [int(c) for c in cp_radar.vl_all.get("RADAR_LEAD", {}).get("COUNTER", [])]
-        if self.radar_lead_counters:
+        if cp_radar.vl_all.get("RADAR_LEAD", {}).get("COUNTER", []):
           self.radar_lead = cp_radar.vl["RADAR_LEAD"]
 
     if (self.CP.carFingerprint == CAR.ACURA_MDX_4G) and (steer_status == "TJA_LOW_SPEED_LOCKOUT"):
@@ -477,8 +452,7 @@ class CarState(CarStateBase, CarStateExt):
       # Radar-alive and relay-open detection for the deferred radar disable (see carcontroller).
       pt_messages += [("ACC_CONTROL", float('nan')), ("STEERING_CONTROL", float('nan'))]
     elif self.pt_steer_bypass:
-      # the radar's STEERING_CONTROL on the powertrain bus, read via vl_all (which does not auto-subscribe).
-      # NaN frequency: it must not gate canValid, the stock stream is the radar's to keep alive.
+      # Stock radar STEERING_CONTROL on the PT bus (NaN freq so it does not gate canValid).
       pt_messages += [("STEERING_CONTROL", float('nan'))]
     if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
       # HUD_OBJECTS is polled by the HudObjectTracker, but not every radarless camera emits it,
@@ -491,8 +465,8 @@ class CarState(CarStateBase, CarStateExt):
     if CP.flags & HondaFlags.HAS_BSM:
       parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], [], CanBus(CP).radar)
     if self.pt_steer_bypass or self.radar_long_race:
-      # the bypass has to follow the radar's counter wherever it goes, and the continuity of the radar's
-      # stream is not a canValid matter for openpilot, so skip the parser's counter check on it
+      # Panda races radar_counter + 1; both radar and openpilot STEERING_CONTROL can appear on the PT bus,
+      # so do not fail canValid on radar counter gaps or duplicates.
       parsers[Bus.pt].message_states[0xE4].ignore_counter = True
     if self.radar_long_race:
       for addr in (0x1DF, 0x30C, 0x33D):
