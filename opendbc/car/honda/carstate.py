@@ -25,11 +25,6 @@ _STOCK_ACC_CONTROL_PASSTHROUGH = ("ACC_FAULTED", "MAYBE_DISENGAGE_COMMAND", "MAY
 _STOCK_LKAS_HUD_PASSTHROUGH = ("RDM_PROBLEM", "BEEP", "LKAS_PROBLEM", "DTC", "CAM_TEMP_HIGH")
 
 
-def _latest_radar_counter(cp: CANParser, message: str) -> list[int]:
-  counters = cp.vl_all.get(message, {}).get("COUNTER", [])
-  return [int(counters[-1])] if counters else []
-
-
 class CarState(CarStateBase, CarStateExt):
   def __init__(self, CP, CP_SP):
     CarStateBase.__init__(self, CP, CP_SP)
@@ -66,11 +61,6 @@ class CarState(CarStateBase, CarStateExt):
     # Stock-ACC (or radar-long race) steering bypass (see radar_steer_bypass.py)
     self.pt_steer_bypass = bool(CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS) and \
                            (not CP.openpilotLongitudinalControl or self.radar_long_race)
-    self.radar_steer_counters: list[int] = []
-    self.radar_acc_counters: list[int] = []
-    self.radar_acc_hud_counters: list[int] = []
-    self.radar_lkas_hud_counters: list[int] = []
-    self.radar_lead_counters: list[int] = []
     self.radar_lead: dict | None = None
     self.stock_acc_passthrough: dict[str, float] = {}
     self.stock_lkas_passthrough: dict[str, float] = {}
@@ -215,16 +205,7 @@ class CarState(CarStateBase, CarStateExt):
     self.steer_control_active = bool(cp.vl[self.steer_status_msg]["STEER_CONTROL_ACTIVE"])
     self.steer_status = steer_status
 
-    if self.pt_steer_bypass or self.radar_long_race:
-      # every radar STEERING_CONTROL frame that arrived on the powertrain bus this tick, in order. openpilot's
-      # own 0xE4 transmissions are not looped back as RX, so these are the radar's frames only.
-      self.radar_steer_counters = [int(c) for c in cp.vl_all.get("STEERING_CONTROL", {}).get("COUNTER", [])]
-
     if self.radar_long_race:
-      # Longitudinal counter race only needs the newest stock COUNTER this tick (+1 in RadarCounterRace).
-      self.radar_acc_counters = _latest_radar_counter(cp, "ACC_CONTROL")
-      self.radar_acc_hud_counters = _latest_radar_counter(cp, "ACC_HUD")
-      self.radar_lkas_hud_counters = _latest_radar_counter(cp, "LKAS_HUD")
       acc_vl = cp.vl["ACC_CONTROL"]
       lkas_vl = cp.vl["LKAS_HUD"]
       self.stock_acc_passthrough = {s: acc_vl[s] for s in _STOCK_ACC_CONTROL_PASSTHROUGH}
@@ -232,8 +213,7 @@ class CarState(CarStateBase, CarStateExt):
       self.acc_hud = dict(cp.vl["ACC_HUD"])
       self.lkas_hud = dict(lkas_vl)
       if self.CP.flags & HondaFlags.BOSCH_CANFD:
-        self.radar_lead_counters = _latest_radar_counter(cp_radar, "RADAR_LEAD")
-        if self.radar_lead_counters:
+        if cp_radar.vl_all.get("RADAR_LEAD", {}).get("COUNTER", []):
           self.radar_lead = cp_radar.vl["RADAR_LEAD"]
 
     if (self.CP.carFingerprint == CAR.ACURA_MDX_4G) and (steer_status == "TJA_LOW_SPEED_LOCKOUT"):

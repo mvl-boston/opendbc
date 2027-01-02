@@ -304,7 +304,7 @@ class TestCarController(unittest.TestCase):
 
   def test_bypass_with_openpilot_longitudinal_radar_race(self):
     CI = self._interface(CAR.HONDA_ODYSSEY_5G_MMR, alpha_long=True)
-    self.assertIsNotNone(CI.CC.pt_steer_bypass)
+    self.assertTrue(CI.CC.pt_steer_bypass)
     self.assertTrue(CI.CC.radar_long_race)
     CC = structs.CarControl()
     CC.enabled = True
