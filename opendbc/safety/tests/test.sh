@@ -32,8 +32,8 @@ if [ "${1:-}" == "--report" ]; then
   sensible-browser coverage-out/index.html
 fi
 
-# test coverage
-GCOV="gcovr -r $DIR/../ --gcov-executable \"$GCOV_EXEC\" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety"
+# test coverage (libsafety compiles coverage .os files under tests/libsafety/)
+GCOV="gcovr -r $DIR/../ --object-directory=$DIR/libsafety --gcov-executable \"$GCOV_EXEC\" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety"
 if ! GCOV_OUTPUT="$(eval $GCOV)"; then
   echo -e "FAILED:\n$GCOV_OUTPUT"
   exit 1
