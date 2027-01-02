@@ -10,8 +10,6 @@ workspace=$GITHUB_WORKSPACE
 op="${RUNNER_TEMP:-/tmp}/mvl_openpilot_parent"
 rm -rf "$op"
 git clone -b "$PARENT_MVL_BRANCH" --recurse-submodules https://github.com/mvl-boston/openpilot.git "$op"
-rm -rf "$op/opendbc_repo" && mkdir -p "$op/opendbc_repo"
-rsync -a "$workspace/" "$op/opendbc_repo/"
 
 # GHA ubuntu images often ship a Microsoft apt source that 403s and breaks apt-get update.
 mvl_ci_prepare_apt() {
@@ -22,12 +20,23 @@ mvl_ci_prepare_apt() {
     /etc/apt/sources.list.d/packages-microsoft-prod.list 2>/dev/null || true
 }
 
+mvl_sync_opendbc_workspace() {
+  # openpilot setup checks out the submodule at PARENT_MVL_BRANCH; overlay the PR tree
+  # so imports, ty, and the editable install all see the same sources.
+  rsync -a --delete "$workspace/" "$op/opendbc_repo/"
+  if [ -d "$op/opendbc" ]; then
+    rsync -a --delete "$workspace/opendbc/" "$op/opendbc/"
+  fi
+}
+
 (
   cd "$op"
   mvl_ci_prepare_apt
   ./tools/op.sh setup
   # shellcheck disable=SC1091
   source .venv/bin/activate
+  mvl_sync_opendbc_workspace
+  uv pip install --reinstall -e opendbc_repo
   if command -v nproc >/dev/null 2>&1; then
     jobs=$(nproc)
   elif [ "$(uname -s)" = "Darwin" ]; then
