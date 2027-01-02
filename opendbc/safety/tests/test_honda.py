@@ -900,9 +900,13 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
   MIN_ACCEL = -3.5
 
   STEER_BUS = 1
-  TX_MSGS = [[0xE4, 0], [0xE4, 1], [0x1DF, 1], [0x1EF, 1], [0x1FA, 1], [0x30C, 1], [0x33D, 1], [0x33DA, 1], [0x33DB, 1], [0x39F, 1], [0x18DAB0F1, 1]]
-  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x1DF, 0x33D]}
-  RELAY_MALFUNCTION_ADDRS = {1: (0x33DA, 0x33DB)}
+  TX_MSGS = [[0xE4, 0], [0xE4, 1], [0xE5, 0], [0x1DF, 1], [0x1EF, 1], [0x1FA, 1], [0x30C, 1], [0x33D, 1], [0x33DA, 1], [0x33DB, 1], [0x39F, 1], [0x18DAB0F1, 1]]
+  FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0xE5, 0x1DF, 0x33D]}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE5,), 1: (0x33DA, 0x33DB)}
+
+  def test_supplemental_control(self):
+    self.assertTrue(self._tx(common.make_msg(0, 0xE5, dat=(0x10800004).to_bytes(8, "little"))))
+    self.assertFalse(self._tx(common.make_msg(0, 0xE5, dat=b"\x00" * 8)))
 
   def _send_gas_brake_msg(self, gas, accel):
     values = {
@@ -990,9 +994,9 @@ class TestHondaBoschInsightLongSafety(TestHondaBoschLongSafety):
   MIN_GAS = -128
   MAX_GAS = 1600
   # Legacy long (radar silenced): camera copies of raced msgs still forward
-  FWD_BLACKLISTED_ADDRS = {}
+  FWD_BLACKLISTED_ADDRS = {2: [0xE5]}
   # Legacy long mode (radar silenced): stock PT-bus frames still trip relay malfunction
-  RELAY_MALFUNCTION_ADDRS = {1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}
+  RELAY_MALFUNCTION_ADDRS = {0: (0xE5,), 1: (0xE4, 0x1DF, 0x33D, 0x33DA, 0x33DB)}
 
 
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
@@ -1329,6 +1333,10 @@ class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANF
   RELAY_MALFUNCTION_ADDRS = {2: (0xF31AA5C,)}
 
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.BOSCH_RADAR_LONG_RACE
+
+  def test_supplemental_control(self):
+    # BOSCH_SUPPLEMENTAL_1 is classic-Bosch only; carcontroller does not send it on CAN FD.
+    self.assertFalse(self._tx(common.make_msg(0, 0xE5, dat=(0x10800004).to_bytes(8, "little"))))
 
   def test_diagnostics(self):
     # Stock radar stays enabled: only tester-present is allowed on the radar diagnostic address
