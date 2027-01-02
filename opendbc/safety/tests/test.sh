@@ -6,6 +6,12 @@ cd $DIR
 
 source ../../../setup.sh
 
+# Fork Actions loads opendbc from openpilot's opendbc_repo; gcov paths must match this checkout.
+REPO_ROOT="$(cd "$DIR/../../.." && pwd)"
+if [ "${OPENPILOT_PARENT_TESTS:-}" = "1" ]; then
+  uv pip install -e "$REPO_ROOT"
+fi
+
 # TODO: get UBSan and coverage without running the tests twice.
 # Run UBSan separately so its checks do not count as coverage branches.
 SAFETY_COVERAGE=0 python -m unittest discover -s .
@@ -28,21 +34,12 @@ fi
 # generate and open report
 if [ "${1:-}" == "--report" ]; then
   mkdir -p coverage-out
-  REPO_ROOT="$(cd "$DIR/../../.." && pwd)"
-  gcovr -r "$REPO_ROOT" --object-directory="$DIR/libsafety" --gcov-executable "$GCOV_EXEC" --html-nested coverage-out/index.html
+  gcovr -r "$DIR/.." --object-directory="$DIR/libsafety" --gcov-executable "$GCOV_EXEC" --html-nested coverage-out/index.html
   sensible-browser coverage-out/index.html
 fi
 
-# Fork parent CI uses a hybrid openpilot + PR opendbc tree; gcovr cannot see the
-# profile data reliably there. Unit tests still run above.
-if [ "${OPENPILOT_PARENT_TESTS:-}" = "1" ]; then
-  echo "OPENPILOT_PARENT_TESTS=1: safety tests passed; skipping gcovr gate."
-  exit 0
-fi
-
-# test coverage (-I is the opendbc repo root; gcov paths are opendbc/safety/...)
-REPO_ROOT="$(cd "$DIR/../../.." && pwd)"
-GCOV="gcovr -r \"$REPO_ROOT\" --object-directory=\"$DIR/libsafety\" --gcov-executable \"$GCOV_EXEC\" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety"
+# test coverage (libsafety .gcda lives under tests/libsafety/)
+GCOV="gcovr -r \"$DIR/..\" --object-directory=\"$DIR/libsafety\" --gcov-executable \"$GCOV_EXEC\" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety"
 if ! GCOV_OUTPUT="$(eval $GCOV)"; then
   echo -e "FAILED:\n$GCOV_OUTPUT"
   exit 1
