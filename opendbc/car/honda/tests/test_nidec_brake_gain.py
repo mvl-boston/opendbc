@@ -3,7 +3,7 @@ import unittest
 from opendbc.car.honda.nidec_long_helpers import NIDEC_ACCEL_SETTLE_TIME, NIDEC_BRAKE_ACCEL_SCALE, NIDEC_BRAKE_BANDS, NIDEC_BRAKE_COAST_GAS_OFF_MIN, \
                                                 NIDEC_BRAKE_COAST_KI, NIDEC_BRAKE_COAST_LEARN_MAX_BRAKE, NIDEC_BRAKE_COAST_MAX, NIDEC_BRAKE_COAST_MIN, \
                                                 NIDEC_BRAKE_GAIN_KI, NIDEC_BRAKE_GAIN_MAX, NIDEC_BRAKE_GAIN_MIN, NIDEC_STOPPING_BRAKE_RATE, \
-                                                NIDEC_STOPPING_HOLD_RATE, NidecAccelValid, NidecBrakeCoast, NidecBrakeGain, nidec_band_weights, \
+                                                NIDEC_STOPPING_HOLD_RATE, NidecAccelValid, NidecBrakeCoast, NidecBrakeGain, NidecGasOff, nidec_band_weights, \
                                                 nidec_brake_coast_error, nidec_brake_floor, nidec_brake_gain_error, nidec_brake_guard, \
                                                 NIDEC_BRAKE_LOW_SPEED, \
                                                 nidec_brake_low_speed, nidec_brake_no_release, nidec_brake_scale, nidec_stopping_brake, nidec_stopping_hold
@@ -144,8 +144,8 @@ class TestBrakeFloor(unittest.TestCase):
     self.assertTrue(bound)
 
   def test_gain_error_is_signed_brake_weighted(self):
-    self.assertAlmostEqual(nidec_brake_gain_error(0.5, 0.2), -0.1)
-    self.assertAlmostEqual(nidec_brake_gain_error(-0.5, 0.2), 0.1)
+    self.assertAlmostEqual(nidec_brake_gain_error(0.5, 0.2, GAS_OFF), -0.1)
+    self.assertAlmostEqual(nidec_brake_gain_error(-0.5, 0.2, GAS_OFF), 0.1)
 
   def test_coast_error_is_signed_with_brake_on_the_wire(self):
     self.assertGreater(nidec_brake_coast_error(0.4, 0.1, True, GAS_OFF), 0.0)
@@ -154,13 +154,13 @@ class TestBrakeFloor(unittest.TestCase):
   def test_over_braking_learns_gain_down_to_master_minimum_not_below(self):
     gain = NidecBrakeGain({band: 0.8 for band, _ in NIDEC_BRAKE_BANDS})
     for _ in range(5000):
-      gain.update(nidec_brake_gain_error(0.5, 0.1), 5.0, DT)
+      gain.update(nidec_brake_gain_error(0.5, 0.1, GAS_OFF), 5.0, DT)
     self.assertAlmostEqual(gain.at(5.0), NIDEC_BRAKE_GAIN_MIN)
 
   def test_over_braking_leaves_gain_at_master_minimum_when_already_there(self):
     gain = NidecBrakeGain({band: NIDEC_BRAKE_GAIN_MIN for band, _ in NIDEC_BRAKE_BANDS})
     for _ in range(500):
-      gain.update(nidec_brake_gain_error(0.5, 0.1), 5.0, DT)
+      gain.update(nidec_brake_gain_error(0.5, 0.1, GAS_OFF), 5.0, DT)
     self.assertAlmostEqual(gain.at(5.0), NIDEC_BRAKE_GAIN_MIN)
 
   def test_coast_learns_down_to_master_minimum(self):
@@ -287,6 +287,59 @@ class TestBrakeCoastError(unittest.TestCase):
       a_ego = -0.6 + 1.0 * max(1.0 - t / 1.2, 0.0)
       coast.update(nidec_brake_coast_error(-0.3 - a_ego, 0.0, True, t), 15.0, DT)
     self.assertAlmostEqual(coast.at(15.0), 0.6)
+
+
+class TestGasOff(unittest.TestCase):
+  def test_counts_only_with_wire_pedal_and_driver_all_off(self):
+    gas_off = NidecGasOff(DT)
+    for _ in range(100):
+      t = gas_off.update(0, False, 0.0)
+    self.assertAlmostEqual(t, 100 * DT)
+    self.assertEqual(gas_off.update(198, False, 0.0), 0.0)
+    self.assertAlmostEqual(gas_off.update(0, False, 0.0), DT)
+    self.assertEqual(gas_off.update(0, True, 0.0), 0.0)
+    self.assertEqual(gas_off.update(0, False, 37.0), 0.0)
+
+  def test_car_without_an_applied_pedal_signal_counts_on_the_wire_alone(self):
+    gas_off = NidecGasOff(DT)
+    for _ in range(80):
+      t = gas_off.update(0, False)
+    self.assertGreaterEqual(t, GAS_OFF)
+
+  def test_servo_holding_speed_downhill_does_not_lower_the_coast_decel(self):
+    # route b1 11:13:17: wire gas 0, the PCM holding speed on PCM_SPEED with the pedal at 30-37, a
+    # -0.1 m/s2 command with its brake request swallowed whole and the car not slowing
+    gas_off = NidecGasOff(DT)
+    coast = NidecBrakeCoast({band: 0.62 for band, _ in NIDEC_BRAKE_BANDS})
+    for _ in range(1000):
+      coast.update(nidec_brake_coast_error(-0.1 - 0.0, 0.0, True, gas_off.update(0, False, 33.0)), 15.0, DT)
+    self.assertAlmostEqual(coast.at(15.0), 0.62)
+    # the same error with the pedal released is the car's own and still counts
+    for _ in range(1000):
+      coast.update(nidec_brake_coast_error(-0.1 - 0.0, 0.0, True, gas_off.update(0, False, 0.0)), 15.0, DT)
+    self.assertLess(coast.at(15.0), 0.62)
+
+  def test_pedal_held_against_a_grade_brake_teaches_neither_learner(self):
+    # route b1 11:17:00: 0.3 s of gas on the wire, then the pedal held at 126 for a second against
+    # a rising brake, aEgo +2 m/s2 against a command of -0.3
+    gas_off = NidecGasOff(DT)
+    coast = NidecBrakeCoast({band: 0.57 for band, _ in NIDEC_BRAKE_BANDS})
+    gain = uniform(0.38)
+    for _ in range(100):
+      gas_off.update(0, False, 0.0)
+    for i in range(130):
+      t = i * DT
+      wire, pedal = (198, 60.0) if t < 0.3 else ((0, 126.0) if t < 1.3 else (0, 0.0))
+      a_ego = 2.0 if t < 1.5 else -0.5
+      off = gas_off.update(wire, False, pedal)
+      coast.update(nidec_brake_coast_error(-0.3 - a_ego, 0.1, True, off), 12.0, DT)
+      gain.update(nidec_brake_gain_error(-0.3 - a_ego, 0.1, off), 12.0, DT)
+    self.assertAlmostEqual(coast.at(12.0), 0.57)
+    self.assertAlmostEqual(gain.at(12.0), 0.38)
+
+  def test_gain_learns_once_the_powertrain_has_run_down(self):
+    self.assertEqual(nidec_brake_gain_error(-0.5, 0.2, NIDEC_BRAKE_COAST_GAS_OFF_MIN - DT), 0.0)
+    self.assertAlmostEqual(nidec_brake_gain_error(-0.5, 0.2, NIDEC_BRAKE_COAST_GAS_OFF_MIN), 0.1)
 
 
 class TestBrakeScale(unittest.TestCase):
