@@ -290,7 +290,7 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RLX_STEER_BRIDGE.value
     if candidate == CAR.HONDA_INSIGHT:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.INSIGHT_GAS.value
-    # Stock ACC, or alpha long with the radar left on (see radar_counter_race.py)
+    # Stock ACC PT steer bypass, or alpha long with the stock radar on (panda race)
     if ret.flags & HondaFlags.BOSCH_PT_STEER_BYPASS and (not ret.openpilotLongitudinalControl or
         (ret.openpilotLongitudinalControl and not (ret.flags & HondaFlags.BOSCH_RADARLESS))):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_PT_STEER_BYPASS.value
@@ -416,7 +416,7 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def init(CP, CP_SP, can_recv, can_send, communication_control=None):
-    # Alpha longitudinal on Bosch radar cars leaves the stock radar enabled (see radar_counter_race.py).
+    # Alpha longitudinal on Bosch radar cars leaves the stock radar enabled (panda radar-long race).
     pass
 
   @staticmethod

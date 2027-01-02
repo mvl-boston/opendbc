@@ -58,7 +58,7 @@ class CarState(CarStateBase, CarStateExt):
     # Alpha longitudinal on Bosch radar cars: keep the radar on and race its powertrain-bus counters
     self.radar_long_race = bool(CP.flags & HondaFlags.BOSCH) and not (CP.flags & HondaFlags.BOSCH_RADARLESS) and \
                           CP.openpilotLongitudinalControl
-    # Stock-ACC (or radar-long race) steering bypass (see radar_steer_bypass.py)
+    # Stock-ACC (or radar-long race) PT steer bypass (panda honda_pt_steer_bypass_rx)
     self.pt_steer_bypass = bool(CP.flags & HondaFlags.BOSCH_PT_STEER_BYPASS) and \
                            (not CP.openpilotLongitudinalControl or self.radar_long_race)
     self.radar_lead: dict | None = None
@@ -452,8 +452,7 @@ class CarState(CarStateBase, CarStateExt):
       # Radar-alive and relay-open detection for the deferred radar disable (see carcontroller).
       pt_messages += [("ACC_CONTROL", float('nan')), ("STEERING_CONTROL", float('nan'))]
     elif self.pt_steer_bypass:
-      # the radar's STEERING_CONTROL on the powertrain bus, read via vl_all (which does not auto-subscribe).
-      # NaN frequency: it must not gate canValid, the stock stream is the radar's to keep alive.
+      # Stock radar STEERING_CONTROL on the PT bus (NaN freq so it does not gate canValid).
       pt_messages += [("STEERING_CONTROL", float('nan'))]
     if self.CP.flags & HondaFlags.BOSCH_RADARLESS:
       # HUD_OBJECTS is polled by the HudObjectTracker, but not every radarless camera emits it,
@@ -466,8 +465,8 @@ class CarState(CarStateBase, CarStateExt):
     if CP.flags & HondaFlags.HAS_BSM:
       parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], [], CanBus(CP).radar)
     if self.pt_steer_bypass or self.radar_long_race:
-      # the bypass has to follow the radar's counter wherever it goes, and the continuity of the radar's
-      # stream is not a canValid matter for openpilot, so skip the parser's counter check on it
+      # Panda races radar_counter + 1; both radar and openpilot STEERING_CONTROL can appear on the PT bus,
+      # so do not fail canValid on radar counter gaps or duplicates.
       parsers[Bus.pt].message_states[0xE4].ignore_counter = True
     if self.radar_long_race:
       for addr in (0x1DF, 0x30C, 0x33D):
